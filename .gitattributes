@@ -1,3 +1,10 @@
 * text=auto eol=lf
 *.png binary
 *.jpg binary
+
+# Count the default app and packer. Leave .blood files eligible for detection
+# when GitHub Linguist adds Blood to its language registry.
+/src/** -linguist-detectable
+/tools/*.cs -linguist-detectable
+/build.ps1 -linguist-detectable
+/build-blood.ps1 -linguist-detectable

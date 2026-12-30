@@ -1,5 +1,7 @@
 # Nocturne
 
+[![Built with Blood](docs/blood.svg)](blood/)
+
 **[Download Nocturne-Blood.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe)** · [Release notes](https://github.com/a085555/Nocturne/releases/latest) · [Build from source](#build-from-source)
 
 Nocturne draws 15 animated ASCII wallpapers behind your Windows desktop icons. Guide a blinking eye with the cursor, tilt the rings of a planet or watch lightning ripple across a lake. Choose a palette, change the character size and apply the scene to one monitor or all of them.
