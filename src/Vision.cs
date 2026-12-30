@@ -15,6 +15,7 @@ namespace Nocturne
         });
         public static readonly bool HasClip = Array.IndexOf(Assembly.GetExecutingAssembly().GetManifestResourceNames(), "vision.bin") >= 0;
         static double Luma(byte b) { return b >= 128 ? .98 : b / 63.0; }
+        static double Red(byte b) { return b <= 128 ? 0 : Sat((b - 128) / 42.0); }
         void Vision(Motion m)
         {
             const int w = 498, h = 210;
@@ -29,18 +30,23 @@ namespace Nocturne
             int offset = Min(count - 1, (int)Round(frame)) * w * h;
             double fade = Ease((14 - time) * 5) * Ease(time * 5 + .12);
             double fit = Min(Width * .9 / w, Height * .865 / h) * (1 + .013 * Sin(t * 1.8));
-            int moveX = (int)Round((8 * m.X + .88 * Sin(t * 1.8)) * Ease(time * 1.44));
-            int moveY = (int)Round((6 * m.Y + .7 * Cos(t * 1.17)) * Ease(time * 1.44));
+            double moveX = (8 * m.X + .88 * Sin(t * 1.8)) * Ease(time * 1.44);
+            double moveY = (6 * m.Y + .7 * Cos(t * 1.17)) * Ease(time * 1.44);
             double drift = .009 * m.X;
             for (int i = 0; i < Columns; i++)
             {
-                double fx = (i - (Columns - 1) * .5) * cw / fit + w * (.5 - drift);
+                double fx = (i - (Columns - 1) * .5) * cw / fit + w * (.5 - drift) - .5;
                 int x = (int)fx;
                 if (x < 1 || x >= w - 1) continue;
+                double ax = fx - x;
+                double px = Max(0, Min(w - 2, fx - moveX));
+                int u = (int)px;
+                double bx = px - u;
                 double trail = Pow(Hash(i, 175), 8);
                 for (int j = 0; j < Rows; j++)
                 {
-                    int y = (int)((j - (Rows - 1) * .5) * ch / fit + h * (.5 - .009 * m.Y));
+                    double fy = (j - (Rows - 1) * .5) * ch / fit + h * (.5 - .009 * m.Y) - .5;
+                    int y = (int)fy;
                     double grain = Hash(i, j);
                     if (y < 1 || y >= h - 1)
                     {
@@ -49,13 +55,20 @@ namespace Nocturne
                         continue;
                     }
                     int p = offset + x + w * y;
-                    double l = (Luma(reel[p]) * 4 + Luma(reel[p + 1]) + Luma(reel[p - 1]) + Luma(reel[p + w]) + Luma(reel[p - w])) * .125;
-                    int u = Max(0, Min(w - 1, x - moveX)), v = Max(0, Min(h - 1, y - moveY));
+                    // Sample each layer at its own subpixel position, so the pupils
+                    // and contours move continuously across the finer grid.
+                    double ay = fy - y;
+                    double l = (Luma(reel[p]) * (1 - ax) + Luma(reel[p + 1]) * ax) * (1 - ay)
+                        + (Luma(reel[p + w]) * (1 - ax) + Luma(reel[p + w + 1]) * ax) * ay;
+                    double py = Max(0, Min(h - 2, fy - moveY));
+                    int v = (int)py;
+                    double by = py - v;
                     int q = offset + u + w * v;
-                    double red = Sat((reel[q] - 128) / 42.0) * Ease((l - .24) * 2.1);
+                    double red = ((Red(reel[q]) * (1 - bx) + Red(reel[q + 1]) * bx) * (1 - by)
+                        + (Red(reel[q + w]) * (1 - bx) + Red(reel[q + w + 1]) * bx) * by) * Ease((l - .24) * 2.1);
                     double feather = Ease(Min(x, w - 1 - x) / 64.0) * Ease(y / 17.0) * Ease((h - 1 - y) / 8.0);
                     double a1 = fade * feather;
-                    double luminosity = Sat(Pow(Sat((l - .057) * 1.23), .595)) * (.87 + .13 * grain);
+                    double luminosity = Pow(Sat((l - .057) * 1.23), .52) * (.87 + .13 * grain);
                     double b = luminosity * a1;
                     double pulse = .86 + .13 * Sin(3 * t + fx * .035);
                     double cold = b * (1 - red);

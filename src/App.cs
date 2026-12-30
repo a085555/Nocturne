@@ -16,7 +16,7 @@ using System.Windows.Interop;
 using Forms = System.Windows.Forms;
 using static System.Math;
 [assembly: AssemblyTitle("Nocturne")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 [assembly: AssemblyProduct("Nocturne")]
 [assembly: AssemblyDescription("Animated ASCII wallpapers for Windows")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
@@ -142,10 +142,13 @@ namespace Nocturne
             Btn("Stop").Click += delegate { Stop(); Save(); };
             Btn("Reset").Click += delegate
             {
-                draft.Palette = 0; draft.Speed = draft.Size = 100; draft.Track = draft.AutoPause = true;
+                draft.Palette = 0; draft.Speed = 100; draft.Size = Options.DefaultSize; draft.Track = draft.AutoPause = true;
                 Sync();
             };
             Btn("Display").Click += delegate { ChooseDisplay(); };
+            var sizeSlider = Get<Slider>("Size");
+            sizeSlider.Minimum = Options.MinSize;
+            sizeSlider.Maximum = Options.MaxSize;
             foreach (string name in new[] { "Size", "Speed" }) Get<Slider>(name).ValueChanged += delegate { Change(); };
             foreach (string name in new[] { "Track", "AutoPause" }) Check(name).Click += delegate { Change(); };
             BuildShelf();
@@ -385,7 +388,8 @@ namespace Nocturne
             if (area.IsMouseOver && area.ActualWidth > 0 && area.ActualHeight > 0)
             { x = 2 * p.X / area.ActualWidth - 1; y = 2 * p.Y / area.ActualHeight - 1; }
             if (!paused) gaze.Move(dt, draft.Speed / 100.0, x, y, draft.Track);
-            int w = 1152, h = 648;
+            // Keep the preview grid close to a 1080p desktop, even on the fine end of the slider.
+            int w = 1600, h = 900;
             if (big != null)
             {
                 var b = Forms.Screen.FromHandle(new WindowInteropHelper(big).Handle).Bounds;

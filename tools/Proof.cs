@@ -19,7 +19,7 @@ namespace Nocturne
             if (args.Length > 0 && args[0] == "--exercise") { Exercise(); return; }
             for (int s = 0; s < Studio.Names.Length; s++)
             {
-                var v = new Canvas(1600, 900, 9);
+                var v = new Canvas(1600, 900, Monitor.Cell(1600, 900, Options.DefaultSize));
                 var m = new Motion { Time = 1.74 };
                 v.Paint(s, m, 0, 1);
                 using (var b = v.Snapshot()) b.Save("previews/scene-" + s + ".png", ImageFormat.Png);
@@ -31,7 +31,7 @@ namespace Nocturne
         static void Movie()
         {
             const int w = 1280, h = 720;
-            var pixels = new Canvas(w, h, 7);
+            var pixels = new Canvas(w, h, Monitor.Cell(w, h, Options.DefaultSize));
             var bytes = new byte[w * h * 4];
             string file = Canvas.HasClip ? "previews/The-Almighty.mp4" : "previews/Nocturne.mp4";
             var start = new ProcessStartInfo("ffmpeg", "-loglevel error -y -f rawvideo -pix_fmt bgr0 -s 1280x720 -framerate 30 -i pipe:0 -an -c:v libx264 -preset fast -threads 4 -crf 17 -pix_fmt yuv420p -movflags +faststart " + file)
@@ -67,7 +67,9 @@ namespace Nocturne
             {
                 int w = sizes[k, 0], h = sizes[k, 1];
                 var b = Monitor.Buffer(w, h);
-                var canvas = new Canvas(b.Width, b.Height, Monitor.Cell(b.Width, b.Height, 100));
+                var canvas = new Canvas(b.Width, b.Height, Monitor.Cell(b.Width, b.Height, Options.DefaultSize));
+                if (canvas.CellHeight >= Monitor.Cell(b.Width, b.Height, 100)) throw new Exception("Default grid did not get finer");
+                Console.WriteLine("Grid {0} × {1} at {2}px",canvas.Columns,canvas.Rows,canvas.CellHeight);
                 if (Math.Abs(canvas.Width / (double)canvas.Height - w / (double)h) > .006) throw new Exception("Aspect ratio error");
                 for (int s = 0; s < Studio.Names.Length; s++)
                 {
@@ -86,12 +88,12 @@ namespace Nocturne
                 }
                 Console.WriteLine("{0} x {1} -> {2} x {3}, all {4} animated and reactive", w, h, b.Width, b.Height, Studio.Names.Length);
             }
-            foreach (int size in new[] { 70, 180 }) for (int s = 0; s < Studio.Names.Length; s++)
+            foreach (int size in new[] { Options.MinSize, Options.MaxSize }) for (int s = 0; s < Studio.Names.Length; s++)
             {
                 var content = new Canvas(1366, 768, Monitor.Cell(1366, 768, size));
                 for (int p = 0; p < 7; p++) content.Paint(s, new Motion { Time = 1.4 }, p, 1);
             }
-            var preset = new Options { Scene = 7, Palette = 5, Size = 80, Speed = 165, AutoPause = false, Track = false, Display = @"\\.\DISPLAY2" };
+            var preset = new Options { Scene = 7, Palette = 5, Size = Options.MinSize, Speed = 165, AutoPause = false, Track = false, Display = @"\\.\DISPLAY2" };
             var saved = new Options(); saved.Read(preset.Lines());
             if (!saved.Lines().SequenceEqual(preset.Lines())) throw new Exception("Settings did not round trip.");
             Console.WriteLine("Palette, size and preference checks passed.");
@@ -201,7 +203,10 @@ namespace Nocturne
                 }
                 foreach (string item in new[] { "Size", "Speed" }) studio.Get<System.Windows.Controls.Slider>(item).Value = 135;
                 foreach (string item in new[] { "Pause", "Pause", "Reset" }) studio.Get<System.Windows.Controls.Button>(item).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                if (studio.Get<System.Windows.Controls.Slider>("Size").Value != 100) throw new Exception("Reset failed");
+                var sizeSlider = studio.Get<System.Windows.Controls.Slider>("Size");
+                if (sizeSlider.Value != Options.DefaultSize || sizeSlider.Minimum != Options.MinSize ||
+                    sizeSlider.Maximum != Options.MaxSize || studio.Get<System.Windows.Controls.Slider>("Speed").Value != 100)
+                    throw new Exception("Reset or character size range failed");
                 Console.WriteLine("Gallery / motion / reset passed");
             }
             app.Shutdown();

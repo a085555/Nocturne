@@ -81,7 +81,9 @@ namespace Nocturne
                 double grain = Hash(i, j), spark = .97 + .155 * grain;
                 double v = (.72 * Max(red, Max(green, blue)) + .11 * red + .1 * green + .07 * blue);
                 if (v < .044) continue;
-                double b = Pow(v, .79) * (.84 + .22 * grain);
+                // Keep narrow folds and rim lights legible in the deep shadows.
+                double b = Pow(v, .71) * (.84 + .22 * grain);
+                spark *= 1 + .61 * Square(1 - v);
                 Mark(i, j, Tone(b, grain), RGB(spark * red + .05 * b, spark * green + .04 * b, spark * blue + .04 * b), (int)(3 + b * 12));
             }
         }

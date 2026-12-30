@@ -145,7 +145,7 @@
                         <StackPanel Name="Swatches" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     </Grid>
                     <Grid Margin="0,5,0,0"><TextBlock Text="Character size"/><TextBlock Name="SizeText" HorizontalAlignment="Right" Foreground="{StaticResource muted}" FontFamily="Consolas"/></Grid>
-                    <Slider Name="Size" Minimum="70" Maximum="180" TickFrequency="5" SmallChange="5" LargeChange="10" Value="100"/>
+                    <Slider Name="Size" TickFrequency="5" SmallChange="5" LargeChange="10" ToolTip="Smaller characters add detail. Set to 100% for the original size."/>
                     <Grid Margin="0,9,0,0"><TextBlock Text="Motion speed"/><TextBlock Name="SpeedText" HorizontalAlignment="Right" Foreground="{StaticResource muted}" FontFamily="Consolas"/></Grid>
                     <Slider Name="Speed" Minimum="25" Maximum="200" TickFrequency="5" SmallChange="5" LargeChange="25" Value="100"/>
                     <CheckBox Name="Track" Content="React to cursor" Margin="0,7,0,0" IsChecked="True"/>

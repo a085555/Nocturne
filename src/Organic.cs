@@ -140,10 +140,11 @@ namespace Nocturne
                 if (r > .92) continue;
                 double a = Atan2(y, x) + .18 * Sin(.5 * t) + .49 * m.X, n = Hash(i, j);
                 double shade = 0, light = 0;
-                // Successive overlapping petal whorls, from the outer skirt to the bud.
-                for (int k = 6; k >= 0; k--)
+                // Find the innermost visible petal first. Skip any whorl that cannot reach this radius.
+                for (int k = 0; k <= 6; k++)
                 {
                     double ring = .103 + .106 * k;
+                    if (ring * 1.162 * (.88 + .17 * open) < r) continue;
                     double count = 3 + Floor(k * .62);
                     double ang = count * (a - .672 * k + .39 * r + .051 * Sin(t + .56 * k));
                     double curl = .5 + .5 * Cos(ang + .34 * Sin(ang));
@@ -155,6 +156,7 @@ namespace Nocturne
                     shade = (.13 + .43 * layer + .41 * rim + .145 * curl + .072 * n) * (.89 - .25 * Sin(a + .35 * k));
                     light = rim * (.22 + .65 * curl) + .26 * layer + .11 * n;
                     if (d > 1) shade *= .74;
+                    break;
                 }
                 if (shade > 0) Mark(i, j, Tone(shade + .15 * light, n), RGB(shade * 1.41 + .11 * light, .052 * shade + .41 * light, .25 * shade + .49 * light), 9);
             }

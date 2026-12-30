@@ -11,7 +11,8 @@ namespace Nocturne
 {
     sealed class Options
     {
-        public int Scene, Palette, Size = 100, Speed = 100;
+        public const int MinSize = 40, DefaultSize = 65, MaxSize = 180;
+        public int Scene, Palette, Size = DefaultSize, Speed = 100;
         public bool Track = true, AutoPause = true;
         public string Display = "";
         public Options Copy() { return (Options)MemberwiseClone(); }
@@ -33,7 +34,7 @@ namespace Nocturne
                 {
                     case "Scene": if (number && n >= 0 && n < Studio.Names.Length) Scene = n; break;
                     case "Palette": if (number && n >= 0 && n < 7) Palette = n; break;
-                    case "Size": if (number) Size = Max(70, Min(180, n)); break;
+                    case "Size": if (number) Size = Max(MinSize, Min(MaxSize, n)); break;
                     case "Speed": if (number) Speed = Max(25, Min(200, n)); break;
                     case "Cursor": if (boolean) Track = flag; break;
                     case "FullscreenPause": if (boolean) AutoPause = flag; break;
@@ -83,7 +84,7 @@ namespace Nocturne
             // Relative to the smaller dimension, with a safety cap on work for
             // very wide displays. Density is independent of Windows UI scale.
             double px = Max(Min(w, h) / 101.0, Sqrt(w * (double)h / 24500.0));
-            return Max(5, Min(34, (int)Round(px * percent * .01)));
+            return Max(4, Min(34, (int)Round(px * percent * .01)));
         }
     }
     static class Native
@@ -189,6 +190,7 @@ namespace Nocturne
         readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
         readonly Native.Header format;
         Canvas front, back;
+        double elapsed;
         bool disposed;
 
         public Surface(ShellLayer layer, Monitor screen, Options options)
@@ -237,11 +239,15 @@ namespace Nocturne
         }
         public void Tick(double dt, Point cursor, Options options)
         {
-            if (Busy || disposed || Covered) return;
+            if (disposed || Covered) return;
+            // At high density a frame can span multiple ticks. Keep motion in real time.
+            elapsed += dt;
+            if (Busy) return;
             var b = Target.Bounds;
             double x = Max(-1, Min(1, 2.0 * (cursor.X - b.Left) / b.Width - 1));
             double y = Max(-1, Min(1, 2.0 * (cursor.Y - b.Top) / b.Height - 1));
-            motion.Move(dt, options.Speed / 100.0, x, y, options.Track);
+            motion.Move(elapsed, options.Speed / 100.0, x, y, options.Track);
+            elapsed = 0;
             Busy = true;
             Task.Run(delegate
             {

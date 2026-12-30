@@ -54,7 +54,13 @@ namespace Nocturne
             }
             return masks;
         }
-        public Typecase(int height)
+        // Share immutable masks across monitors, preview and frame buffers.
+        static readonly Typecase[] cache = new Typecase[H + 1];
+        public static Typecase At(int height)
+        {
+            lock (cache) return cache[height] ?? (cache[height] = new Typecase(height));
+        }
+        Typecase(int height)
         {
             Width = (int)Round(height * .69); Height = height;
             for (int i = 32; i < 127; ++i)
@@ -62,10 +68,21 @@ namespace Nocturne
                 var mask = Masks[i] = new int[Width * height];
                 for (int y = 0; y < height; ++y) for (int x = 0; x < Width; ++x)
                 {
-                    int a = 0, n = 0;
-                    for (int v = y * H / height; v < (y + 1) * H / height; ++v)
-                        for (int u = x * W / Width; u < (x + 1) * W / Width; ++u) { a += Source[i][v * W + u]; n++; }
-                    mask[y * Width + x] = Min(256, (int)(Pow(a / (255.0 * n), .77) * 305));
+                    // Area-weighted downsampling avoids losing a stem or a dot
+                    // when one glyph spans only three to five pixels across.
+                    int sum = 0;
+                    for (int v = y * H / height; v * height < (y + 1) * H; ++v)
+                    {
+                        int dy = Min((v + 1) * height, (y + 1) * H) - Max(v * height, y * H);
+                        for (int u = x * W / Width; u * Width < (x + 1) * W; ++u)
+                        {
+                            int dx = Min((u + 1) * Width, (x + 1) * W) - Max(u * Width, x * W);
+                            sum += Source[i][v * W + u] * dx * dy;
+                        }
+                    }
+                    double alpha = Pow(sum / (255.0 * W * H), .77) * 305;
+                    if (height < 9) alpha += (alpha - 90) * (9 - height) * .047;
+                    mask[y * Width + x] = Max(0, Min(256, (int)alpha));
                 }
             }
         }
@@ -84,7 +101,7 @@ namespace Nocturne
         public Canvas(int w, int h, int cell)
         {
             Width = w; Height = h;
-            type = new Typecase(cell);
+            type = Typecase.At(cell);
             cw = type.Width; ch = type.Height; Columns = w / cw; Rows = h / ch;
             Pixels = new int[w * h];
         }

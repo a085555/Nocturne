@@ -20,6 +20,7 @@ namespace Nocturne
         {
             double t = m.Time, tilt = -.182 + .057 * Sin(t * .31) + m.Y * .265;
             double cs = Cos(tilt), sn = Sin(tilt), bend = m.Y * .127 + .027 * Sin(.54 * t);
+            double h = 1 + Cos(t * .37) * .12 + m.Y * .36;
             Stars(m);
             for (int j = 0; j < Rows; j++) for (int i = 0; i < Columns; i++)
             {
@@ -30,7 +31,8 @@ namespace Nocturne
                 double d = x * x + y * y;
                 if (d > 3.25) continue;
                 double r = Sqrt(d), rand = Hash(i, j);
-                double h = 1 + Cos(t * .37) * .12 + m.Y * .36;
+                // Beyond these limits even the outer halo and near-side dust have faded.
+                if (r > .98 && Abs(y) > .32 * h + .06) continue;
                 double a = Atan2(y, x);
                 double peak = Bell((r - .37) / .019) + .31 * Bell((r - .373) / .053);
                 double diskR = Sqrt(x * x + Square(y / (.17 * h)));
@@ -136,7 +138,8 @@ namespace Nocturne
                 double angle = 1.94 * k + .21 * t / (1 + .35 * k);
                 double x = Cos(angle) * (.79 + k * .22), y = Sin(angle) * (.52 + .095 * k) + .092 * m.Y;
                 double size = .051 + .018 * k;
-                for (int j = -8; j <= 8; j++) for (int i = -13; i <= 13; i++)
+                int rx = (int)Ceiling(size / stepX), ry = (int)Ceiling(size / stepY);
+                for (int j = -ry; j <= ry; j++) for (int i = -rx; i <= rx; i++)
                 {
                     double u = i * stepX / size, v = j * stepY / size;
                     if (u * u + v * v > 1) continue;

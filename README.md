@@ -46,6 +46,14 @@ The switch adds or removes a shortcut in the current user's Startup folder. Turn
 
 Number keys select scenes in the open collection. **0** selects the tenth original. The pause button affects both the gallery and the running wallpaper. **Pause in full screen** suspends wallpaper rendering on the screen covered by a full-screen foreground window.
 
+## Character detail
+
+The default **65%** character size fits about 2.5 times as many ASCII cells as the original 100% setting on a 1080p screen. The artwork stays the same size. Move **Character size** toward **40%** for the finest grid or back to **100%** for larger letters, then select **Apply wallpaper**. Smaller characters can use more CPU. Nocturne rounds to whole pixels, so some nearby slider positions share a size.
+
+Existing installations keep their saved values. Choose **65%** manually to try the new default without changing your other settings.
+
+![Crimson Eye at 100% and 65% character size, shown at the same scale](docs/detail.png)
+
 ## Display support
 
 Nocturne reads display bounds and DPI, accounts for offsets between monitors, and checks for display changes. On a single selected display, disconnecting it stops the wallpaper. With all displays selected the app rebuilds the surfaces for the remaining screens. Above 8,294,400 pixels per display, it scales an aspect-matched buffer to bound memory consumption.
