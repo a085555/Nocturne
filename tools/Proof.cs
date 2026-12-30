@@ -105,7 +105,9 @@ namespace Nocturne
         static void Exercise()
         {
             var app = new System.Windows.Application();
-            using (var studio = new Studio(true))
+            var settings = Path.GetFullPath("build/test-session.ini");
+            new Preferences { Selection = new Options { Scene = 2, Palette = 3, Speed = 135 }, Applied = new Options { Scene = 1 } }.Save(settings);
+            using (var studio = new Studio(true, true, settings))
             {
                 var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(330) };
                 int step = 0;
@@ -116,7 +118,14 @@ namespace Nocturne
                     {
                         switch (step++)
                         {
-                            case 0: click("Apply"); break;
+                            case 0:
+                                if (studio.Window.IsVisible || studio.LiveSurfaces != Monitor.List().Length)
+                                    throw new Exception("Sign-in restore failed");
+                                if (studio.Get<System.Windows.Controls.TextBlock>("SceneTitle").Text != Studio.Names[2]
+                                    || !studio.Get<System.Windows.Controls.TextBlock>("Status").Text.Contains(Studio.Names[1])
+                                    || studio.Get<System.Windows.Controls.Slider>("Speed").Value != 135)
+                                    throw new Exception("Preview differs from saved state");
+                                studio.Restore(); click("Apply"); break;
                             case 1:
                                 if (studio.LiveSurfaces == 0) throw new Exception("Apply failed");
                                 click("Close"); break;
@@ -124,7 +133,7 @@ namespace Nocturne
                                 if (studio.Window.IsVisible || studio.LiveSurfaces == 0) throw new Exception("Hide failed");
                                 studio.Restore(); break;
                             case 3:
-                                var next = (System.Windows.Controls.Button)studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Shelf").Children[2];
+                                var next = (System.Windows.Controls.Button)studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Shelf").Children[0];
                                 next.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent)); click("Apply"); break;
                             case 4: if (studio.LiveSurfaces == 0) throw new Exception("Switch failed"); click("Pause"); break;
                             case 5: click("Pause"); studio.UpdateScreens(Monitor.List().Take(1).ToArray()); break;
@@ -144,9 +153,19 @@ namespace Nocturne
                 timer.Start();
                 app.Run(studio.Window);
             }
+            var after = new Preferences(); after.Load(settings);
+            if (after.Applied != null || after.Selection.Scene != 0 || after.Selection.Palette != 3) throw new Exception("Stopped wallpaper was not remembered");
+            Console.WriteLine("Restored at sign-in, remembered preview and explicit stop.");
         }
         static void StudioTest()
         {
+            var dir = Directory.CreateDirectory(Path.GetFullPath("build/shortcut-test"));
+            var shortcut = new SignInShortcut(dir.FullName);
+            shortcut.Set(true);
+            if (!shortcut.Enabled) throw new Exception("Shortcut creation or target check failed.");
+            shortcut.Set(false);
+            if (shortcut.Enabled) throw new Exception("Shortcut removal failed.");
+            Console.WriteLine("Sign-in shortcut creation, target, arguments and removal passed in test folder.");
             var app = new System.Windows.Application();
             using (var studio = new Studio(true))
             {

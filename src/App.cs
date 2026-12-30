@@ -26,7 +26,7 @@ namespace Nocturne
     internal static class Program
     {
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
             bool first;
             using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\Nocturne-Desktop-1", out first))
@@ -35,7 +35,7 @@ namespace Nocturne
                 try
                 {
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-                    using (var studio = new Studio(false))
+                    using (var studio = new Studio(false, args.Contains("--sign-in")))
                     {
                         var handle = System.Threading.ThreadPool.RegisterWaitForSingleObject(signal,
                           (o, b) => app.Dispatcher.BeginInvoke(new Action(studio.Restore)), null, -1, false);
@@ -60,6 +60,9 @@ namespace Nocturne
         static readonly string[] Palettes = { "Original", "Crimson", "Amber", "Ice", "Ultraviolet", "Silver", "Mint" };
         static readonly string[] Colors = { "#FFFFFF", "#FF394C", "#FFAE48", "#50DFFF", "#BB93FF", "#E9EBEF", "#56FFAE" };
         readonly string settings = Path.ChangeExtension(Assembly.GetExecutingAssembly().Location, ".ini");
+        readonly SignInShortcut shortcut = new SignInShortcut(Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+        double saveAfter = double.PositiveInfinity;
+        bool remember;
         readonly bool test;
         public readonly Window Window;
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background);
@@ -88,13 +91,33 @@ namespace Nocturne
         Button Btn(string n) { return Get<Button>(n); }
         TextBlock Text(string n) { return Get<TextBlock>(n); }
         CheckBox Check(string n) { return Get<CheckBox>(n); }
-        public Studio(bool testing)
+        public Studio(bool testing, bool login = false, string testSettings = null)
         {
             test = testing;
-            if (!test && Canvas.HasClip) draft.Scene = 15;
+            if (test && testSettings != null) settings = testSettings;
+            var saved = new Preferences();
+            if (!test && Canvas.HasClip) saved.Selection.Scene = 15;
             using (var xml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))
                 Window = (Window)XamlReader.Load(xml);
-            if (!test) try { if (File.Exists(settings)) draft.Read(File.ReadAllLines(settings)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (!test || testSettings != null) try { saved.Load(settings); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            draft = saved.Selection;
+            Check("Startup").Click += delegate
+            {
+                try
+                {
+                    if (test) return;
+                    shortcut.Set(Check("Startup").IsChecked == true);
+                    Check("Startup").IsChecked = shortcut.Enabled;
+                    Save();
+                }
+                catch (Exception e)
+                {
+                    Check("Startup").IsChecked = Check("Startup").IsChecked != true;
+                    MessageBox.Show(Window, e.GetBaseException().Message, "Could not change Windows startup", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            if (!test) try { Check("Startup").IsChecked = shortcut.Enabled; }
+                catch (Exception) { Check("Startup").IsEnabled = false; Check("Startup").ToolTip = "The Windows Startup shortcut is unavailable."; }
             screens = Monitor.List(); screenState = Monitor.Signature(screens);
             Fit(screens[0]);
             if (draft.Display != "" && !screens.Any(s => s.Device == draft.Display)) draft.Display = "";
@@ -116,7 +139,7 @@ namespace Nocturne
             Btn("Expand").Click += delegate { FullPreview(); };
             Btn("Pause").Click += delegate { Pause(); };
             Btn("Apply").Click += delegate { Apply(draft); };
-            Btn("Stop").Click += delegate { Stop(); };
+            Btn("Stop").Click += delegate { Stop(); Save(); };
             Btn("Reset").Click += delegate
             {
                 draft.Palette = 0; draft.Speed = draft.Size = 100; draft.Track = draft.AutoPause = true;
@@ -134,7 +157,24 @@ namespace Nocturne
             BuildSwatches();
             SetupTray();
             Sync();
+            if (saved.Paused) Pause();
             Preview(0);
+            remember = !test || testSettings != null;
+            if (saved.Applied != null)
+            {
+                if (login) { Window.ShowActivated = false; Window.WindowState = WindowState.Minimized; }
+                Window.Loaded += delegate
+                {
+                    if (saved.Applied.Display != "" && !screens.Any(s => s.Device == saved.Applied.Display))
+                    {
+                        Restore(); Text("Status").Text = "Saved display unavailable  ·  Choose a display";
+                        return;
+                    }
+                    Apply(saved.Applied);
+                    if (login && active != null) Window.Hide();
+                    else if (login) Restore();
+                };
+            }
             timer.Interval = TimeSpan.FromMilliseconds(31);
             timer.Tick += Tick;
             if (!test) timer.Start();
@@ -265,6 +305,15 @@ namespace Nocturne
             Text("SizeText").Text = draft.Size + "%";
             Text("SpeedText").Text = (draft.Speed / 100.0).ToString("0.##") + "×";
             dirty = true;
+            if (remember) saveAfter = time.Elapsed.TotalSeconds + .4;
+        }
+        void Save()
+        {
+            if (!remember) return;
+            saveAfter = double.PositiveInfinity;
+            try { new Preferences { Selection = draft, Applied = active, Paused = paused }.Save(settings); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            { Text("Status").Text = "Preferences could not be saved  ·  Check the app folder"; }
         }
         void Sync()
         {
@@ -362,6 +411,7 @@ namespace Nocturne
             Btn("Pause").ToolTip = paused ? "Resume motion" : "Pause motion";
             Text("LiveLabel").Text = paused ? "PAUSED" : "LIVE PREVIEW";
             Get<System.Windows.Shapes.Ellipse>("LiveDot").Fill = paused ? Brushes.Silver : ColorOf("#FF6373");
+            Save();
         }
         void Apply(Options options)
         {
@@ -390,12 +440,7 @@ namespace Nocturne
             Text("Status").Text = "On desktop  /  " + Names[next.Scene] + "  ·  Close to tray";
             tray.Text = "Nocturne — " + Names[next.Scene];
             tray.Visible = true;
-            if (!test)
-            {
-                try { File.WriteAllLines(settings, next.Lines()); }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                { Text("Status").Text = "Wallpaper running  ·  Preferences could not be saved"; }
-            }
+            Save();
         }
         void Stop()
         {
@@ -429,14 +474,14 @@ namespace Nocturne
                 pauseItem.Text = paused ? "Resume motion" : "Pause motion";
                 for (int i = 0; i < Names.Length; i++) ((Forms.ToolStripMenuItem)scenes.DropDownItems[i]).Checked = active != null && active.Scene == i;
             };
-            trayMenu.Items.Add("Stop wallpaper", null, delegate { Stop(); Restore(); });
+            trayMenu.Items.Add("Stop wallpaper", null, delegate { Stop(); Save(); Restore(); });
             trayMenu.Items.Add(new Forms.ToolStripSeparator());
             trayMenu.Items.Add("Exit Nocturne", null, delegate { exit = true; Window.Close(); });
         }
         public void Restore()
         {
             if (exit) return;
-            Window.Show(); Window.WindowState = WindowState.Normal; Window.Activate(); dirty = true;
+            Window.ShowActivated = true; Window.Show(); Window.WindowState = WindowState.Normal; Window.Activate(); dirty = true;
         }
         internal void UpdateScreens(Monitor[] list)
         {
@@ -453,6 +498,7 @@ namespace Nocturne
         {
             double now = time.Elapsed.TotalSeconds, dt = Min(.1, now - last);
             last = now;
+            if (now >= saveAfter) Save();
             if (now >= screenCheck)
             {
                 screenCheck = now + 1.65;
@@ -482,7 +528,7 @@ namespace Nocturne
         }
         public void Dispose()
         {
-            timer.Stop(); Stop(); trayMenu.Dispose();
+            timer.Stop(); if (!double.IsPositiveInfinity(saveAfter)) Save(); Stop(); trayMenu.Dispose();
             var icon = tray.Icon; tray.Dispose(); if (icon != null) icon.Dispose();
         }
     }

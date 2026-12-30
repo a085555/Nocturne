@@ -7,7 +7,7 @@ foreach ($name in 'build','dist','previews') {
 $framework = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $sdk = (Get-Command dotnet.exe).Source | Split-Path
 $compiler = Join-Path $sdk "sdk\$(& dotnet --version)\Roslyn\bincore\csc.dll"
-$refs = @('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xaml','System.Xml','WPF\PresentationFramework','WPF\PresentationCore','WPF\WindowsBase')
+$refs = @('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xaml','System.Xml','Microsoft.CSharp','WPF\PresentationFramework','WPF\PresentationCore','WPF\WindowsBase')
 $common = @('/noconfig','/nostdlib+','/nologo','/optimize+','/platform:anycpu','/langversion:latest','/deterministic+') + @($refs | ForEach-Object {"/r:$framework\$_.dll"})
 function Invoke-Compiler {
     & dotnet $compiler @common @args

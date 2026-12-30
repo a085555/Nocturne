@@ -102,6 +102,7 @@
                 <TextBlock Name="Status" Foreground="{StaticResource muted}" Text="ASCII wallpapers" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
+                <CheckBox Name="Startup" Width="174" Content="Start with Windows" Margin="0,0,23,0" ToolTip="Open at sign-in and restore the last active wallpaper. Turn off before moving the app."/>
                 <Button Name="Stop" Content="Stop wallpaper" Height="32" Width="132" Visibility="Collapsed" Margin="0,0,16,0" Background="#28282F"/>
                 <Button Name="Minimize" Content="&#xE921;" FontFamily="Segoe MDL2 Assets" FontSize="13" Height="36" Width="41" ToolTip="Minimize"/>
                 <Button Name="Close" Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="13" Height="36" Width="41" ToolTip="Close"/>

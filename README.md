@@ -13,7 +13,13 @@ Nocturne draws animated ASCII wallpapers behind the Windows desktop icons. Choos
 3. Pick a monitor or **All displays**, then select **Apply wallpaper**. All displays shows the same scene fitted independently to each screen.
 4. Close the gallery to keep the wallpaper running in the notification area. Click the eye icon to reopen the gallery, or right-click it to change scenes, pause or exit.
 
-**Stop wallpaper** and **Exit Nocturne** reveal the existing Windows background. Nocturne remembers applied options in an INI file beside the executable. On launch it opens the gallery and waits for you to apply the selected scene. It does not install a service or set itself to start with Windows.
+Nocturne saves the selected preview, the last applied wallpaper and its settings in an INI file beside the executable. **Exit Nocturne** reveals your Windows background until the next launch. **Stop wallpaper** keeps the wallpaper off on future launches until you choose Apply again.
+
+### Start with Windows
+
+Use the **Start with Windows** switch at the top of the gallery to launch at sign-in. It is off by default. An active wallpaper resumes in the tray. If there is no active wallpaper, the gallery opens on the saved selection. Opening the executable yourself brings up the gallery.
+
+The switch adds or removes a shortcut in the current user's Startup folder. Turn it off before moving or deleting the executable. To reset all preferences, exit and remove the INI file beside the executable.
 
 ## Scenes
 
