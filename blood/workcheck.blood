@@ -1,0 +1,266 @@
+namespace nocturne
+
+// Exercise the real input and composition paths on memory DCs. Each size gets
+// a new studio with no window, attached wallpapers, preferences or user media.
+priv fn check_studio(r: Rect, dpi: i32) -> Studio {
+    let primary = Screen { id: 1, x: 0, y: 0, w: 2560, h: 1440, left: 0, top: 0,
+        work_w: 2560, work_h: 1400, dpi, refresh_hz: 120 }
+    let portrait = Screen { id: 2, x: -1080, y: 0, w: 1080, h: 1920, left: -1080, top: 0,
+        work_w: 1080, work_h: 1880, dpi: 96, refresh_hz: 60 }
+    Studio { ui: workspace(r, dpi, true), hwnd: 0, bounds: r, full: 0, big: primary,
+        screens: [primary, portrait], state: initial(), walls: desktop(), gaze: motion(),
+        pace: pace(), edit: editor(""), on_login: false, hidden: false, done: false,
+        dirty: true, sliders_dirty: false, repaint: true, hover: 0, painted_hover: 0,
+        held: 0, grip: Point { x: 0, y: 0 } }
+}
+
+priv fn check_target(app: Studio, id: i32) -> Rect {
+    if id >= 350 && id < 358 { return monitor_rect(app, id - 350) }
+    if id >= 300 && id <= 325 { return canvas_option(app, id) }
+    action_rect(app, id, 25)
+}
+
+// Round trip the centre through physical screen coordinates as input does.
+priv fn check_hit(app: Studio, id: i32, mut log: str) -> bool {
+    let b = check_target(app, id)
+    let p = point_for(app, b)
+    let x = (p.x - app.bounds.x) * app.ui.w / app.bounds.w
+    let y = (p.y - app.bounds.y) * app.ui.h / app.bounds.h
+    let found = hit(app, x, y, 25)
+    if found == id && b.w > 0 && b.h > 0 && b.x >= 0 && b.y >= 0 &&
+        b.x + b.w <= app.ui.w && b.y + b.h <= app.ui.h { return true }
+    log.push("target=$id hit=$found x=$x y=$y\n")
+    false
+}
+
+priv fn check_traversal(mut app: Studio, mut log: str) -> bool {
+    // Every keyboard stop must have a visible, clickable control, including
+    // the last page's partial row. Check reverse traversal and wraparound.
+    let before = app.ui.focus
+    defer { app.ui.focus = before }
+    app.ui.focus = 0
+    let first = next_focus(app, 25, false)
+    let last = next_focus(app, 25, true)
+    let previous = last
+    for k in 0i32..64 {
+        let id = next_focus(app, 25, false)
+        if id == first && k > 0 { return first == 12 && previous == 1 && last == previous }
+        if !check_hit(app, id, mut log) { return false }
+        app.ui.focus = id
+        if next_focus(app, 25, true) != previous { return false }
+        previous = id
+    }
+    false
+}
+
+priv fn check_path(mut app: Studio, lib: Library, ids: [i32], mut log: str) -> bool needs { Win, Shell, Login } {
+    for id in ids {
+        // Never dispatch a hit result. Only send known in-memory actions.
+        if !(id == 9 || id == 12 || id == 14 || id == 17 || id == 19 || id == 77 ||
+            id == 316 || id == 325 || id == 352 || (id >= 100 && id < 125)) { return false }
+        if !check_hit(app, id, mut log) { return false }
+        let cursor = point_for(app, check_target(app, id))
+        click(mut app, lib, id, cursor)
+        if id >= 100 && id < 125 && app.state.draft.scene != id - 100 { return false }
+    }
+    true
+}
+
+priv fn check_inputs(mut app: Studio, lib: Library, scale: i32, mut log: str) -> bool needs { Win, Shell, Login } {
+    let w = app.ui.w
+    let h = app.ui.h
+    if hit(app, -1, 0, 25) != 0 || hit(app, w, h, 25) != 0 ||
+        hit(app, 1, 1, 25) != 405 || hit(app, w - 1, h - 1, 25) != 410 ||
+        hit(app, rail(app) + 1, TOOLBAR + 12, 25) != 0 { return false }
+    let gap = card_rect(dock(app), 0)
+    if hit(app, gap.x + gap.w + 3, gap.y + 10, 25) != 0 { return false }
+    let centre_pt = centre(preview_rect(app))
+    if hit(app, centre_pt.x, centre_pt.y, 25) != 21 || !check_traversal(mut app, mut log) { return false }
+    let prior = snapshot(app.state)
+    let cursor = point_for(app, preview_rect(app))
+    click(mut app, lib, 21, cursor)
+    if app.state != prior || app.held != 0 || app.full != 0 { return false }
+    if scale == 100 {
+        if !check_path(mut app, lib, [12], mut log) || !app.state.paused { return false }
+        return check_path(mut app, lib, [12], mut log) && app.state == prior
+    }
+    if scale == 125 {
+        if !check_path(mut app, lib, [14, 114], mut log) || app.edit.tab != 1 ||
+            !check_traversal(mut app, mut log) || !check_path(mut app, lib, [9], mut log) { return false }
+        for id in 350i32..353 { if !check_hit(app, id, mut log) { return false } }
+        monitor_step(mut app, -1)
+        let blocked = centre(sidebar_rect(app, 10))
+        return app.ui.menu && app.ui.focus == 352 && app.state.draft.display == 0 &&
+            hit(app, blocked.x, blocked.y, 25) == 0
+    }
+    if scale == 150 {
+        if !check_path(mut app, lib, [19, 117], mut log) || app.edit.page != 1 ||
+            !check_traversal(mut app, mut log) { return false }
+        let blank = centre(card_rect(dock(app), 5))
+        app.ui.focus = 116
+        app.ui.focus = next_focus(app, 25, false)
+        return app.ui.focus == 117 && hit(app, blank.x, blank.y, 25) == 0
+    }
+    if scale == 175 {
+        if !check_path(mut app, lib, [104, 9, 352], mut log) || app.ui.menu ||
+            canvas_size(app.state.draft, app.screens) != (1080, 1920) { return false }
+        if !check_path(mut app, lib, [77, 316, 325, 77], mut log) || !app.edit.canvas.open { return false }
+        for id in canvas_ids(app) { if !check_hit(app, id, mut log) { return false } }
+        return app.edit.canvas.choice == 316 && app.state.draft.crop.width == 1080 &&
+            app.state.draft.crop.height == 1920 && preview_rect(app).w < preview_rect(app).h
+    }
+    if !check_path(mut app, lib, [105, 17], mut log) || app.edit.tab != 3 ||
+        !check_traversal(mut app, mut log) { return false }
+    app.ui.focus = 16
+    app.ui.focus = next_focus(app, 25, false)
+    app.ui.focus == 60 && app.edit.items.is_empty() && app.state.draft.scene == 5
+}
+
+priv fn check_surface(lib: Library, images: [Sheet], w: i32, h: i32, scale: i32, hover: i32, mut log: str) -> bool
+    needs { Win, Gdi, Art, Shell, Login, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    let name = "work-$scale.bgra"
+    let r = box(31, 47, w * scale / 100, h * scale / 100)
+    let app = check_studio(r, 96 * scale / 100)
+    select_scene(mut app, 0)
+    log.push("$name ${r.w}x${r.h} logical=${app.ui.w}x${app.ui.h} scale=$scale\n")
+    if app.ui.w != w || app.ui.h != h || !check_inputs(mut app, lib, scale, mut log) ||
+        !check_hit(app, hover, mut log) { return false }
+    let cursor = point_for(app, check_target(app, hover))
+    let studio = sheet(r.w, r.h)
+    defer dispose(studio)
+    let view = viewport(r.w, r.h)
+    defer { dispose_view(view) }
+    let slot = job(lib, 1600, 900, app.state.draft.size)
+    app.gaze.time = 1.74
+    prepare_preview(mut app, lib, mut slot, 0.016, cursor)
+    render_job(mut slot, lib)
+    compose(app, slot.frame, mut view, studio, images)
+    let a = view.art
+    let art_ok = slot.ready && a.w > 0 && a.h > 0 && a.x >= 0 && a.y >= 0 &&
+        a.x + a.w <= view.tile.w && a.y + a.h <= view.tile.h &&
+        view.samples.len() == (a.w * a.h).to_u64() && signature(view.samples) > 0
+    let safe = !app.done && !app.hidden && !app.on_login && !app.state.resume && !app.state.paused &&
+        !app.edit.loading && !app.edit.exporting && app.walls.surfaces.is_empty() && app.held == 0 &&
+        app.hwnd == 0 && app.full == 0 && app.state.applied == defaults()
+    log.push("scene=${app.state.draft.scene} focus=${app.ui.focus} hover=${app.hover} preview=${a.w}x${a.h} art=$art_ok safe=$safe\n")
+    capture_sheet(studio, name)?
+    safe && art_ok && app.hover == hover
+}
+
+priv fn workspace_check(mut app: Studio, lib: Library, images: [Sheet], mut log: str) -> bool
+    needs { Win, Gdi, Art, Shell, Login, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    if images.len() < 25 { return false }
+    let original = snapshot(app.state)
+    let public_lib = Library { points: lib.points.view_of().to_vec(), reel: [],
+        font: lib.font.view_of().to_vec(), imports: [] }
+    let ok = true
+    for (w, h, scale, hover) in [(1024i32, 720i32, 100i32, 12i32), (1232, 844, 125, 351),
+        (1440, 840, 150, 118), (1024, 720, 175, 316), (1024, 720, 200, 17)] {
+        if !check_surface(public_lib, images[0..25], w, h, scale, hover, mut log)? {
+            log.push("failed scale=$scale\n")
+            ok = false
+        }
+    }
+    log.push("workspace=$ok\n")
+    ok && app.state == original
+}
+
+test "typed motion multipliers and percentages agree" {
+    assert speed_input("1.25") == 125 && speed_input("125") == 125
+    assert speed_input("1.5") == 150 && speed_input("0.25") == 25
+    assert speed_input(".75") == 75 && speed_input("2") == 200
+    assert speed_input("3.3") > 200 && speed_input("0.12") < 25
+}
+test "monitor navigation remains bounded after an inert menu click" {
+    let app = check_studio(box(0,0,1120,750),96)
+    app.ui.menu = true
+    app.ui.focus = 0
+    monitor_step(mut app,-1)
+    assert app.ui.first == 0 && app.ui.focus == 352
+    monitor_step(mut app,1)
+    assert app.ui.focus == 350
+}
+test "paused and reduced-motion interfaces settle after interaction" {
+    let app = check_studio(box(0,0,1232,844),96)
+    let lib = Library { points: [], reel: [], font: [], imports: [] }
+    app.state.paused = true
+    let p = point_for(app,sidebar_rect(app,7))
+    tick_ui(mut app,lib,p,0.6)
+    assert app.hover == 7 && app.ui.toggles[0] == 1.0
+    app.dirty = false
+    tick_ui(mut app,lib,p,0.6)
+    assert !app.dirty && app.ui.zones == 0
+    app.ui.reduced = false
+    app.state.draft.track = false
+    tick_ui(mut app,lib,p,0.07)
+    assert app.ui.toggles[0] > 0.0 && app.ui.toggles[0] < 1.0 && app.ui.zones == 4
+    tick_ui(mut app,lib,p,0.15)
+    assert app.ui.toggles[0] == 0.0
+}
+test "per-monitor layout preserves proportions even on small work areas" {
+    for (w,h,dpi) in [(800i32,550i32,96i32),(1366,700,120),(1920,1010,144),(2560,1370,168),(3840,2100,192)] {
+        let app = check_studio(box(-w,0,w,h),dpi)
+        assert app.ui.w >= 1024 && app.ui.h >= 720
+        assert std.f64.abs(app.ui.w.to_f64()/app.ui.h.to_f64() - w.to_f64()/h.to_f64()) < 0.004
+        assert sidebar_rect(app,77).y+37 <= sidebar_rect(app,10).y
+        assert rail(app) >= 712 && stage(app).h >= 400
+    }
+}
+
+// Exercise keyboard edits through the event handlers. These controls only
+// change the disposable in-memory draft, never the Windows sign-in entry.
+priv fn inspect_commands(lib: Library, mut log: str) -> bool needs { Win, Shell, Login } {
+    let app = check_studio(box(-800,50,1232,844),96)
+    let p = point_for(app,stage(app))
+    for id in [30i32,31,32,33,34,35,36,30] {
+        click(mut app,lib,id,p)
+        if app.state.draft.palette != id-30 { return false }
+    }
+    click(mut app,lib,58,p)
+    for code in [49u64,50,48,13] { keyboard(mut app,lib,code) }
+    click(mut app,lib,59,p)
+    for code in [49u64,190,50,53,13] { keyboard(mut app,lib,code) }
+    if app.state.draft.size != 120 || app.state.draft.speed != 125 { return false }
+    click(mut app,lib,7,p)
+    click(mut app,lib,8,p)
+    if app.state.draft.track || app.state.draft.auto_pause { return false }
+    for id in [5i32,6] {
+        app.held = id
+        let r = sidebar_rect(app,id)
+        let right = point_for(app,box(r.x+r.w,r.y,1,1))
+        drag(mut app,right)
+        app.held = 0
+    }
+    if app.state.draft.size != 180 || app.state.draft.speed != 200 { return false }
+    click(mut app,lib,4,p)
+    if app.state.draft != defaults() { return false }
+    click(mut app,lib,77,p)
+    for id in [312i32,323,320] { canvas_action(mut app,id) }
+    for code in [49u64,50,56,48] { keyboard(mut app,lib,code) }
+    canvas_action(mut app,322)
+    if (app.edit.canvas.width,app.edit.canvas.height) != (720,1280) { return false }
+    canvas_action(mut app,320)
+    keyboard(mut app,lib,49)
+    canvas_action(mut app,325)
+    if !app.edit.canvas.open { return false }
+    keyboard(mut app,lib,27)
+    if app.edit.canvas.open || app.state.draft.crop.width != 0 { return false }
+    click(mut app,lib,38,p)
+    for channel in 0i32..3 {
+        colour_action(mut app,43+channel)
+        for code in [49u64,55] { keyboard(mut app,lib,code) }
+    }
+    if app.state.draft.custom != 0x111111 { return false }
+    for id in [40i32,41] {
+        app.held = id
+        let q = point_for(app,colour_rect(app,id))
+        drag(mut app,q)
+        app.held = 0
+    }
+    if app.state.draft.custom == 0x111111 { return false }
+    colour_action(mut app,57)
+    colour_action(mut app,39)
+    if app.edit.picker || app.state.draft.palette != 0 { return false }
+    log.push("inspector=true\n")
+    true
+}

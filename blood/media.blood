@@ -119,14 +119,16 @@ priv fn border_ink(image: Media) -> i32 {
     (r / 32 << 16) | (g / 32 << 8) | (b / 32)
 }
 
-priv fn sample_image(lib: Library, o: Options, m: Motion, x: i32, y: i32) -> i32 {
+priv fn sample_image(lib: Library, o: Options, m: Motion, x: i32, y: i32, rect: Rect) -> i32 {
     for entry in lib.imports {
         if entry.id != o.media { continue }
-        let cam = camera(o, m, 1600, 900, entry.image)
-        let yy = (y - 68).to_f64() * 900.0 / 395.0
-        if std.f64.abs(yy - 450.0) > cam.half_h || std.f64.abs((x - 28).to_f64() * 1600.0 / 704.0 - 800.0) > cam.half_w { return -1 }
-        let u = cam.dx + ((x - 28).to_f64() * 1600.0 / 704.0 - 800.0) * cam.scale + sidestep(cam, yy, 900)
-        let v = cam.dy + (yy - 450.0) * cam.scale
+        let cam = camera(o,m,rect.w,rect.h,entry.image)
+        let yy = (y-rect.y).to_f64()
+        let xx = (x-rect.x).to_f64() - rect.w.to_f64()*0.5
+        let dy = yy - rect.h.to_f64()*0.5
+        if std.f64.abs(dy) > cam.half_h || std.f64.abs(xx) > cam.half_w { return -1 }
+        let u = cam.dx + xx*cam.scale + sidestep(cam,yy,rect.h)
+        let v = cam.dy + dy*cam.scale
         if u < 0.0 || v < 0.0 || u >= entry.image.width.to_f64() || v >= entry.image.height.to_f64() { return -1 }
         let base = frame_at(lib, o, m.time) * entry.image.height * entry.image.width
         return on_black(entry.image.pixels[(base + v.to_i32() * entry.image.width + u.to_i32()).to_u64()])

@@ -1,0 +1,102 @@
+namespace nocturne
+
+// GDI+ inherits the DC mapping, including the popover layer origin.
+priv fn vector_pen(dc: u64, x: i32, y: i32) -> Brushwork needs { Art, Gdi } {
+    let graphics: u64 = 0
+    let pen: u64 = 0
+    let brush: u64 = 0
+    let _ = Gdi.graphics(dc, mut graphics)
+    let _ = Art.smooth(graphics, 4)
+    let _ = Art.pen(0xffffffff, 1.0, 0, mut pen)
+    let _ = Gdi.cap(pen, 2, 2, 0)
+    let _ = Art.fill(0xffffffff, mut brush)
+    let g = Brushwork { dc: graphics, pen, brush }
+    translate(g,x.to_f64(),y.to_f64())
+    g
+}
+
+priv fn end_vector(g: Brushwork) needs { Art } {
+    let _ = Art.dispose_pen(g.pen)
+    let _ = Art.dispose_brush(g.brush)
+    let _ = Art.dispose_dc(g.dc)
+}
+
+priv fn rounded_path(w: i32, h: i32, diameter: i32) -> u64 needs { Art } {
+    let r = std.num.min(std.num.min(w-1, h-1), diameter).to_f32() * 0.5
+    let t = r * 0.447715
+    let a = (w - 1).to_f32()
+    let b = (h - 1).to_f32()
+    let pts = [r,0.0, a-r,0.0, a-t,0.0, a,t, a,r, a,b-r, a,b-t, a-t,b, a-r,b,
+        r,b, t,b, 0.0,b-t, 0.0,b-r, 0.0,r, 0.0,t, t,0.0, r,0.0]
+    let kinds: Vec<u8> = [0,1,3,3,3,1,3,3,3,1,3,3,3,1,3,3,131]
+    let path: u64 = 0
+    let _ = Art.path(pts, kinds, 17, 0, mut path)
+    path
+}
+priv fn outline(dc: u64, r: Rect, radius: i32, fill: u32, edge: u32, width: f32) needs { Gdi, Art } {
+    let g = vector_pen(dc, r.x, r.y)
+    let path = rounded_path(r.w, r.h, radius)
+    if fill != 0xffffffff {
+        let _ = Art.set_fill(g.brush, fill | 0xff000000)
+        let _ = Art.fill_path(g.dc, g.brush, path)
+    }
+    let _ = Art.set_pen(g.pen, edge | 0xff000000)
+    let _ = Art.set_width(g.pen, width)
+    let _ = Gdi.path(g.dc, g.pen, path)
+    let _ = Art.dispose_path(path)
+    end_vector(g)
+}
+
+priv fn icon_lines(g: Brushwork, c: i32, pts: [i32]) needs { Art } {
+    let i = 0u64
+    while i + 3 < pts.len() {
+        line(g, c, 1.45, pts[i].to_f64(), pts[i+1].to_f64(), pts[i+2].to_f64(), pts[i+3].to_f64(), 255)
+        i += 4
+    }
+}
+
+priv fn glyph_icon(dc: u64, id: i32, x: i32, y: i32, color: u32) needs { Gdi, Art } {
+    let g = vector_pen(dc, x, y)
+    let c = color.to_i32()
+    if id == 0 {
+        // Almond silhouette with a cut-out iris and asymmetric glint.
+        for side in [-1.0f64,1.0] {
+            curve(g, c, 2.6, -14.0,0.0, -6.0,12.0*side, 6.0,12.0*side, 14.0,0.0,255)
+        }
+        oval(g,c,0.0,0.0,5.9,5.9,255)
+        oval(g,0x101116,0.0,0.0,1.65,4.8,255)
+        oval(g,0xffffff,-2.8,-2.5,1.25,1.25,255)
+    } else if id == 1 { icon_lines(g,c,[-5,-5,5,5, -5,5,5,-5]) }
+    else if id == 2 { icon_lines(g,c,[-5,0,5,0]) }
+    else if id == 4 {
+        curve(g,c,1.5, -6.0,-2.0,-4.0,-9.0,6.0,-7.0,6.0,0.0,255)
+        curve(g,c,1.5, 6.0,0.0,6.0,6.5,-2.0,8.5,-5.0,4.0,255)
+        icon_lines(g,c,[-6,-6,-6,-2, -6,-2,-2,-2])
+    } else if id == 18 { icon_lines(g,c,[2,-5,-3,0, -3,0,2,5]) }
+    else if id == 19 { icon_lines(g,c,[-2,-5,3,0, 3,0,-2,5]) }
+    else if id == 22 { icon_lines(g,c,[-6,0,-2,4, -2,4,6,-4]) }
+    else if id == 23 { icon_lines(g,c,[-5,0,5,0, 0,-5,0,5]) }
+    else if id == 24 { icon_lines(g,c,[-4,-2,0,2, 0,2,4,-2]) }
+    else if id == 25 {
+        icon_lines(g,c,[-7,-5,7,-5, 7,-5,7,4, 7,4,-7,4, -7,4,-7,-5, 0,4,0,7, -3,7,3,7])
+    } else if id == 26 || id == 27 {
+        icon_lines(g,c,[-5,-1,5,-1, 5,-1,5,6, 5,6,-5,6, -5,6,-5,-1, 0,2,0,3])
+        curve(g,c,1.45,-3.5,-1.0,-4.0,-9.0,3.5,-9.0,3.5,if id == 26 { -1.0 } else { -4.0 },255)
+    } else if id == 28 { icon_lines(g,c,[-6,-3,6,-3, 3,-6,6,-3, 6,3,-6,3, -6,3,-3,6]) }
+    else if id == 29 { icon_lines(g,c,[-5,-5,5,-5, 5,-5,5,5, 5,5,-5,5, -5,5,-5,-5]) }
+    else if id == 37 { icon_lines(g,c,[-6,-3,3,-3, 3,-3,3,6, 3,6,-6,6, -6,6,-6,-3, -3,-6,6,-6, 6,-6,6,3]) }
+    else if id == 38 {
+        icon_lines(g,c,[-6,6,-5,2, -5,2,3,-6, 3,-6,6,-3, 6,-3,-2,5, -2,5,-6,6, 0,-3,3,0])
+    } else if id == 77 {
+        icon_lines(g,c,[-7,0,-7,-5, -7,-5,-2,-5, 2,-5,7,-5, 7,-5,7,0, 7,3,7,6, 7,6,2,6, -2,6,-7,6, -7,6,-7,3])
+    } else if id == 10 { icon_lines(g,c,[-6,0,-2,4, -2,4,6,-4]) }
+    else if id == 5 {
+        icon_lines(g,c,[-7,-3,-4,-3, 0,-3,7,-3, -7,4,1,4, 5,4,7,4])
+        oval(g,c,-2.0,-3.0,2.25,2.25,255)
+        oval(g,c,3.0,4.0,2.25,2.25,255)
+    } else if id == 6 { icon_lines(g,c,[-8,0,-5,0, -5,0,-2,-6, -2,-6,2,6, 2,6,5,0, 5,0,8,0]) }
+    else if id == 8 {
+        icon_lines(g,c,[-6,-5,6,-5, 6,-5,6,6, 6,6,-6,6, -6,6,-6,-5, -6,-1,6,-1, -2,0,-2,6])
+    }
+    end_vector(g)
+}

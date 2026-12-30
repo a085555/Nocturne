@@ -52,11 +52,3 @@ priv fn tray_menu(hwnd: u64, s: Settings, scenes: i32) -> i32 needs { Shell, Win
     item(menu, 4, "Exit Nocturne", false)
     choose(menu, hwnd)
 }
-
-priv fn screen_menu(hwnd: u64, screens: [Screen], selected: i32) -> i32 needs { Shell, Win } {
-    let menu = Shell.menu()
-    item(menu, 1, display_name(screens, 0), selected == 0)
-    for s in screens { item(menu, s.id + 1, display_name(screens, s.id), selected == s.id) }
-    let result = choose(menu, hwnd)
-    if result == 0 { selected } else { result - 1 }
-}

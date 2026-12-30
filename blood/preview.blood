@@ -1,10 +1,79 @@
 namespace nocturne
 
-// Compose the static controls only when they change. For animation, present
-// just the preview rectangle at native display resolution. Sample each
-// quadrant of a destination pixel to retain detail in fine ASCII strokes.
+// Keep one native-pixel stage and one slim working strip for the controls.
+// The old image exists only during a transition. It has neither controls
+// nor a gradient, so a fast second selection can fade from the exact mix.
 priv struct Viewport {
-    tile: Sheet, left: i32, top: i32, cols: Vec<u64>, rows: Vec<u64>, samples: Vec<u32>
+    tile: Sheet, hud: Sheet, left: i32, top: i32
+    cols: Vec<u64>, rows: Vec<u64>, samples: Vec<u32>, band: Vec<u32>
+    prev: Vec<u32>, from: Rect, mix: Vec<u32>, started: f64, scene: i32, media: i32
+    sw: i32, sh: i32, art: Rect, clear_matte: bool
+}
+
+priv fn viewport(_w: i32, _h: i32) -> Viewport needs { Win, Gdi } {
+    // Layout is not final until the first composition, including after a
+    // per-monitor DPI change. Defer the full-size surfaces until then.
+    Viewport { tile: sheet(1, 1), hud: sheet(1, 1), left: 0, top: 0,
+        cols: [], rows: [], samples: [], band: [], prev: [], from: empty_box(), mix: [], started: 0.0,
+        scene: -1, media: 0, sw: 0, sh: 0, art: Rect { x: 0, y: 0, w: 0, h: 0 }, clear_matte: true }
+}
+
+priv fn dispose_view(view: Viewport) needs { Gdi } {
+    dispose(view.hud)
+    dispose(view.tile)
+}
+
+priv fn device_coord(x: i32, logical: i32, physical: i32) -> i32 {
+    ((x.to_i64() * physical.to_i64() + logical.to_i64() / 2) / logical.to_i64()).to_i32()
+}
+
+priv fn fit_view(mut view: Viewport, app: Studio, f: Frame) needs { Win, Gdi } {
+    let s = stage(app)
+    let client = app.bounds
+    let x = device_coord(s.x, app.ui.w, client.w)
+    let y = device_coord(s.y, app.ui.h, client.h)
+    let w = std.num.max(1, device_coord(s.x + s.w, app.ui.w, client.w) - x)
+    let h = std.num.max(1, device_coord(s.y + s.h, app.ui.h, client.h) - y)
+    let band = std.num.clamp(device_coord(120, app.ui.h, client.h), 1, h)
+    if view.tile.w != w || view.tile.h != h {
+        dispose(view.tile)
+        view.tile = sheet(w, h)
+        view.scene = -1
+        view.clear_matte = true
+    }
+    if view.hud.w != w || view.hud.h != band {
+        dispose(view.hud)
+        view.hud = sheet(w, band)
+    }
+    view.left = x
+    view.top = y
+    let (cw, ch) = canvas_size(app.state.draft, app.screens)
+    let a = art_bounds(Rect { x: 0, y: 0, w, h }, cw, ch)
+    let resized = a.w != view.art.w || a.h != view.art.h
+    let o = app.state.draft
+    let changed = view.scene != o.scene || (o.scene == CREATED && view.media != o.media)
+    if changed && view.scene >= 0 && !app.ui.reduced && app.ui.elapsed > 0.0 {
+        view.prev = view.samples.view_of().to_vec()
+        view.from = view.art
+        view.started = app.ui.elapsed
+    } else if resized || view.scene < 0 {
+        view.prev = []
+        view.mix = []
+    }
+    view.scene = o.scene
+    view.media = o.media
+    if resized {
+        view.samples = Vec.filled((a.w * a.h).to_u64(), 0)
+        view.clear_matte = true
+    }
+    if resized || view.sw != f.grid.width || view.sh != f.grid.height {
+        view.sw = f.grid.width
+        view.sh = f.grid.height
+        let factor = if wide_filter(a.w, a.h, view.sw, view.sh) { 2 } else { 1 }
+        view.cols = sampling_axis(a.w * factor, view.sw)
+        view.rows = sampling_axis(a.h * factor, view.sh)
+    }
+    view.art = a
 }
 
 priv fn sampling_axis(n: i32, source: i32) -> Vec<u64> {
@@ -13,23 +82,38 @@ priv fn sampling_axis(n: i32, source: i32) -> Vec<u64> {
     axis
 }
 
-priv fn viewport(w: i32, h: i32) -> Viewport needs { Win, Gdi } {
-    let left = 28 * w / 1120
-    let top = 68 * h / 818
-    let tw = 732 * w / 1120 - left
-    let th = 463 * h / 818 - top
-    Viewport { tile: sheet(tw, th), left, top, cols: sampling_axis(tw, 1600), rows: sampling_axis(th, 900),
-        samples: Vec.filled((tw * th).to_u64(), 0) }
+// The normal 2x2 filter samples each quadrant. For a distant miniature
+// of the source, sample 4x4 instead to keep thin diagonal strokes visible.
+// No channel can exceed 4080, so pairs remain independent in a u32.
+priv fn wide_filter(w: i32, h: i32, sw: i32, sh: i32) -> bool {
+    sw * 10 >= 27 * w && sh * 10 >= 27 * h
 }
 
-// Four 8-bit channels sum to at most 1020. Red and blue have eight
-// unused bits between them, so these pairwise sums stay within a u32.
 @overflow(wrap)
-priv fn sample_rows(mut out: [u32], first: u64, width: u64, rows: [u64], cols: [u64], src: [u32]) {
+priv fn sample_strip(mut out: [u32], first: u64, width: u64, stride: u64, rows: [u64], cols: [u64], src: [u32]) {
     let k: u64 = 0
+    if cols.len() == 4 * width {
+        for j in first..(first + out.len() / width) {
+            for i in 0..width {
+                let rb: u32 = 0
+                let green: u32 = 0
+                for n in 0u64..4 {
+                    let row = rows[j * 4 + n] * stride
+                    for p in 0u64..4 {
+                        let c = src[row + cols[i * 4 + p]]
+                        rb += c & 0xff00ff
+                        green += c & 0xff00
+                    }
+                }
+                out[k] = ((rb >> 4) & 0xff00ff) | ((green >> 4) & 0xff00)
+                k += 1
+            }
+        }
+        return
+    }
     for j in first..(first + out.len() / width) {
-        let hi = rows[j * 2] * 1600
-        let lo = rows[j * 2 + 1] * 1600
+        let hi = rows[j * 2] * stride
+        let lo = rows[j * 2 + 1] * stride
         for i in 0..width {
             let x = cols[i * 2]
             let y = cols[i * 2 + 1]
@@ -45,41 +129,98 @@ priv fn sample_rows(mut out: [u32], first: u64, width: u64, rows: [u64], cols: [
     }
 }
 
-priv fn downsample(mut dst: [u32], width: u64, rows: [u64], cols: [u64], src: [u32]) needs { std.tasks.Tasks } {
-    // Whole rows let every worker reuse the same horizontal sampling table.
+priv fn sample_surface(mut dst: [u32], width: u64, stride: u64, rows: [u64], cols: [u64], src: [u32]) needs { std.tasks.Tasks } {
     let band = std.num.max(32, (dst.len() / width + 7) / 8)
     std.tasks.par_for_chunks_mut(mut dst, width * band) { i, mut chunk =>
-        sample_rows(mut chunk, i * band, width, rows, cols, src)
+        sample_strip(mut chunk, i * band, width, stride, rows, cols, src)
     }
 }
 
-// The source may be white. Darken only the gallery overlay area, never
-// the wallpaper or the exported frame.
+// The verification and workload fixtures use a fixed 1600x900 source.
+priv fn sample_rows(mut dst: [u32], first: u64, width: u64, rows: [u64], cols: [u64], src: [u32]) {
+    sample_strip(mut dst, first, width, 1600, rows, cols, src)
+}
+priv fn downsample(mut dst: [u32], width: u64, rows: [u64], cols: [u64], src: [u32]) needs { std.tasks.Tasks } {
+    sample_surface(mut dst, width, 1600, rows, cols, src)
+}
+
+priv fn preview_pixels(dc: u64, x: i32, y: i32, w: i32, h: i32, data: [u32]) needs { Win } {
+    let header = Header { size: 40, width: w, height: -h, planes: 1, bits: 32, compression: 0,
+        length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let _ = Win.copy_rows(dc, x, y, w.to_u32(), h.to_u32(), 0, 0, 0, h.to_u32(), data, header, 0)
+}
+
+priv const SCENE_FADE: f64 = 0.212
+
+// Two differently framed images are composited in stage space. Neither
+// image is stretched to the other's proportions, even for a portrait GIF.
 @overflow(wrap)
-priv fn preview_shade(mut pixels: [u32], width: i32, height: i32) {
-    let n = height * 29 / 100
-    for y in 0..n {
-        let a = 256 - (204.0 * ease((n - y).to_f64() / n.to_f64())).to_u32()
-        let first = (height - y - 1) * width
-        for x in 0..width {
-            let k = (first + x).to_u64()
-            let c = pixels[k]
-            pixels[k] = ((((c & 0xff00ff) * a) >> 8) & 0xff00ff) | ((((c & 0xff00) * a) >> 8) & 0xff00)
+priv fn dissolve_matte(mut mixed: [u32], width: i32, src: [u32], old: Rect, mut dst: [u32], art: Rect, amount: u32) {
+    for i in 0..mixed.len() { mixed[i] = 0 }
+    for y in 0..old.h {
+        let row = ((y + old.y) * width + old.x).to_u64()
+        let first = (y * old.w).to_u64()
+        for x in 0..old.w.to_u64() { mixed[row + x] = mix_ink(src[first + x], 0, amount) }
+    }
+    for y in 0..art.h {
+        let row = ((y + art.y) * width + art.x).to_u64()
+        let first = (y * art.w).to_u64()
+        for x in 0..art.w.to_u64() {
+            let p = mixed[row + x] + mix_ink(0, dst[first + x], amount)
+            mixed[row + x] = p
+            dst[first + x] = p
         }
     }
 }
-priv fn preview(mut view: Viewport, f: Frame, s: Settings, ed: Editor) needs { Gdi, Win, std.tasks.Tasks } {
-    downsample(mut view.samples, view.tile.w.to_u64(), view.rows, view.cols, f.pixels)
-    let t = view.tile
-    if s.draft.scene == CREATED { preview_shade(mut view.samples, t.w, t.h) }
-    let header = Header { size: 40, width: t.w, height: -t.h, planes: 1, bits: 32, compression: 0,
-        length: 0, xp: 0, yp: 0, used: 0, important: 0 }
-    let _ = Win.copy_rows(t.dc, 0, 0, t.w.to_u32(), t.h.to_u32(), 0, 0, 0, t.h.to_u32(), view.samples, header, 0)
-    let _ = Gdi.mapping(t.dc, 8)
-    let _ = Gdi.extent(t.dc, 704, 395, 0)
-    let _ = Gdi.viewport(t.dc, t.w, t.h, 0)
-    let _ = Gdi.origin(t.dc, 28, 68, 0)
-    overlay(t.dc, s, ed)
-    let _ = Gdi.origin(t.dc, 0, 0, 0)
-    let _ = Gdi.mapping(t.dc, 1)
+
+priv fn mix_preview(mut view: Viewport, app: Studio, f: Frame) needs { Win, std.tasks.Tasks } {
+    let art = view.art
+    let now = app.ui.elapsed
+    if view.clear_matte {
+        let _ = Win.black(view.tile.dc, 0, 0, view.tile.w, view.tile.h, 0x42)
+        view.clear_matte = false
+    }
+    sample_surface(mut view.samples, art.w.to_u64(), view.sw.to_u64(), view.rows, view.cols, f.pixels)
+    if !view.prev.is_empty() {
+        let u = (now - view.started) / SCENE_FADE
+        if u >= 1.0 || app.ui.reduced {
+            view.prev = []
+            view.mix = []
+        } else {
+            let k = (256.0 * ease(u)).to_u32()
+            if art.w != view.from.w || art.h != view.from.h {
+                let tile = view.tile
+                let n = (tile.w * tile.h).to_u64()
+                if view.mix.len() != n { view.mix = Vec.filled(n, 0) }
+                dissolve_matte(mut view.mix, tile.w, view.prev, view.from, mut view.samples, art, k)
+                preview_pixels(tile.dc, 0, 0, tile.w, tile.h, view.mix)
+                view.clear_matte = true
+                return
+            }
+            for i in 0..view.samples.len() {
+                view.samples[i] = mix_ink(view.prev[i], view.samples[i], k)
+            }
+        }
+    }
+    preview_pixels(view.tile.dc, art.x, art.y, art.w, art.h, view.samples)
+}
+
+test "dynamic preview sampling never crosses a source row" {
+    let src: Vec<u32> = Vec.filled(28, 0)
+    for i in 0..src.len() { src[i] = (i / 4).to_u32() * 0x202020 }
+    let out: Vec<u32> = Vec.filled(7, 0)
+    sample_strip(mut out, 0, 1, 4, sampling_axis(14, 7), sampling_axis(2, 4), src)
+    for i in 0..out.len() { assert out[i] == (i * 0x202020).to_u32() }
+    let tiny: Vec<u32> = Vec.filled(1, 0)
+    sample_strip(mut tiny, 0, 1, 4, sampling_axis(2, 7), sampling_axis(2, 4), src)
+    assert tiny[0] == 0x606060
+}
+
+test "different canvas sizes dissolve in place with a black matte" {
+    let old: Vec<u32> = Vec.filled(2, 0xff0000)
+    let next: Vec<u32> = Vec.filled(2, 0x0000ff)
+    let mixed: Vec<u32> = Vec.filled(4, 0)
+    dissolve_matte(mut mixed, 2, old, box(0,0,2,1), mut next, box(0,0,1,2), 128)
+    assert mixed[0] == 0x7f007f && mixed[1] == 0x7f0000
+    assert mixed[2] == 0x00007f && mixed[3] == 0
 }

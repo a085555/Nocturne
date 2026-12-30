@@ -1,61 +1,60 @@
 namespace nocturne
 
-// Only the Apply button and unselected cards actually change under the mouse.
-priv fn hover_target(id: i32, selected: i32) -> i32 {
-    if id == 10 || (id >= 100 && id != selected + 100) { id } else { 0 }
+// The artwork, colour sampler and crop handles all use the same coordinates.
+// Fit inside the target, including when one side is a very narrow panorama.
+priv fn art_bounds(box: Rect, w: i32, h: i32) -> Rect {
+    let fit = std.num.min(box.w.to_f64() / w.to_f64(), box.h.to_f64() / h.to_f64())
+    let width = std.num.max(1, std.f64.round(w.to_f64() * fit).to_i32())
+    let height = std.num.max(1, std.f64.round(h.to_f64() * fit).to_i32())
+    Rect { x: box.x + (box.w - width) / 2, y: box.y + (box.h - height) / 2, w: width, h: height }
 }
 
-// Use physical mouse precision inside the preview. Ease back to neutral over
-// a margin outside it, so crossing an edge never snaps the gaze to the center.
-priv fn preview_target(x: f64, y: f64) -> (f64, f64) {
-    let u = (x - 380.0) / 352.0
-    let v = (y - 265.5) / 197.5
-    let falloff_x = ease((std.f64.abs(u) - 1.0) * 2.0)
-    let falloff_y = ease((std.f64.abs(v) - 1.0) * 1.5)
-    let gain = (1.0 - falloff_x) * (1.0 - falloff_y)
+priv fn preview_rect(app: Studio) -> Rect {
+    let (w, h) = canvas_size(app.state.draft, app.screens)
+    art_bounds(stage(app), w, h)
+}
+
+// Keep both controls reachable and the caption legible even when the
+// artwork is too narrow or shallow. The matte then carries the controls.
+priv fn player_bounds(app: Studio) -> Rect {
+    let r = preview_rect(app)
+    if r.w < 418 || r.h < 148 { stage(app) } else { r }
+}
+
+priv fn player_rect(app: Studio, id: i32) -> Rect {
+    let r = player_bounds(app)
+    let right = r.x + r.w - 16
+    Rect { x: right - (if id == 12 { 80 } else { 38 }), y: r.y + r.h - 54, w: 38, h: 38 }
+}
+
+// Sample at physical mouse precision. Outside the image, gently return the
+// gaze to the centre instead of snapping when crossing the edge of a matte.
+priv fn preview_target(r: Rect, x: f64, y: f64) -> (f64, f64) {
+    let u = 2.0 * (x - r.x.to_f64()) / r.w.to_f64() - 1.0
+    let v = 2.0 * (y - r.y.to_f64()) / r.h.to_f64() - 1.0
+    let dx = ease((std.f64.abs(u) - 1.0) * 2.0)
+    let dy = ease((std.f64.abs(v) - 1.0) * 1.5)
+    let gain = (1.0 - dx) * (1.0 - dy)
     (std.num.clamp(u, -1.0, 1.0) * gain, std.num.clamp(v, -1.0, 1.0) * gain)
 }
 
-priv fn redraw_hover(dc: u64, images: [Sheet], app: Studio, id: i32) needs { Gdi } {
-    if id == 10 { draw_apply(dc, app.hover) }
-    if id >= 100 { draw_card(dc, images, app.state, app.hover, id - 100) }
-}
-
-priv fn present_hover(dc: u64, studio: Sheet, r: Rect, id: i32, personal: bool) needs { Gdi } {
-    if id == 0 { return }
-    let area = if id == 10 { Rect { x: 774, y: 394, w: 298, h: 44 } } else { card(id - 100, personal) }
-    present_region(dc, studio, r, area)
-}
-
-priv fn present_region(dc: u64, studio: Sheet, r: Rect, area: Rect) needs { Gdi } {
-    // Clip in destination pixels and keep the scaling transform unchanged.
-    // Resizing a cropped card separately can shift its text at fractional DPI.
-    let x = area.x - 3
-    let y = area.y - 3
-    let w = area.w + 6
-    let h = area.h + 6
-    let left = (x * r.w + 560) / 1120
-    let top = (y * r.h + 409) / 818
-    let right = ((x + w) * r.w + 560) / 1120
-    let bottom = ((y + h) * r.h + 409) / 818
-    let saved = Gdi.save(dc)
-    if saved != 0 { let _ = Gdi.clip(dc, left, top, right, bottom) }
-    let _ = Gdi.stretch(dc, 0, 0, r.w, r.h, studio.dc, 0, 0, 1120, 818, 0xcc0020)
-    if saved != 0 { let _ = Gdi.restore(dc, saved) }
-}
-
-test "only visible hover changes need a repaint" {
-    assert hover_target(3, 0) == 0
-    assert hover_target(30, 0) == 0
-    assert hover_target(100, 0) == 0
-    assert hover_target(102, 0) == 102
-    assert hover_target(10, 0) == 10
+test "preview fitting respects portrait and extreme canvas ratios" {
+    let tile = Rect { x: 26, y: 51, w: 800, h: 480 }
+    let p = art_bounds(tile, 1080, 1920)
+    assert p.w == 270 && p.h == 480 && p.x == 291 && p.y == 51
+    let wide = art_bounds(tile, 3440, 1440)
+    assert wide.w == 800 && wide.h == 335 && wide.y == 123
+    let thin = art_bounds(tile, 128, 8192)
+    assert thin.w == 8 && thin.h == 480
+    let flat = art_bounds(tile, 8192, 128)
+    assert flat.w == 800 && flat.h == 13
 }
 
 test "preview follows the cursor continuously across the edge" {
-    let (x, y) = preview_target(732.0, 265.5)
-    let (near, _) = preview_target(733.0, 265.5)
-    let (far, _) = preview_target(990.0, 265.5)
+    let r = Rect { x: 81, y: 58, w: 704, h: 396 }
+    let (x, y) = preview_target(r, 785.0, 256.0)
+    let (near, _) = preview_target(r, 786.0, 256.0)
+    let (far, _) = preview_target(r, 998.0, 256.0)
     assert x == 1.0 && y == 0.0
     assert near > 0.999 && near < x
     assert far == 0.0

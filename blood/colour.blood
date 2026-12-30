@@ -14,9 +14,23 @@ priv fn read_swatches(text: str) -> Swatches {
 priv fn favourite(s: Swatches, k: i32) -> i32 {
     match k { 0 => s.a, 1 => s.b, 2 => s.c, 3 => s.d, 4 => s.e, _ => s.f }
 }
+priv fn colour_slot(mut s: Swatches, k: i32, c: i32) {
+    if k == 0 { s.a = c } else if k == 1 { s.b = c } else if k == 2 { s.c = c }
+    else if k == 3 { s.d = c } else if k == 4 { s.e = c } else if k == 5 { s.f = c }
+}
+priv fn pin_colour(mut s: Swatches, k: i32, c: i32) {
+    for j in 0i32..6 { if favourite(s, j) == c { colour_slot(mut s, j, -1) } }
+    colour_slot(mut s, k, c)
+}
 priv fn save_colour(mut s: Settings, c: i32) {
     let f = s.saved
     for i in 0i32..6 { if favourite(f, i) == c { return } }
+    for i in 0i32..6 {
+        if favourite(f, i) < 0 {
+            colour_slot(mut s.saved, i, c)
+            return
+        }
+    }
     s.saved = Swatches { a: c, b: f.a, c: f.b, d: f.c, e: f.d, f: f.e }
 }
 
@@ -53,7 +67,7 @@ priv fn hue_rgb(h: i32, s: i32, v: i32) -> i32 {
     }
     (r << 16) | (g << 8) | b
 }
-priv struct Wheel { h: i32, s: i32, v: i32, rgb: i32, focus: i32, typing: str }
+priv struct Wheel { h: i32, s: i32, v: i32, rgb: i32, focus: i32, typing: str, warning: i32, editing: bool }
 priv fn wheel(c: i32) -> Wheel {
     let r = c >> 16
     let g = (c >> 8) & 255
@@ -62,7 +76,7 @@ priv fn wheel(c: i32) -> Wheel {
     let d = v - std.num.min(r, std.num.min(g, b))
     let h = if d == 0 { 0 } else if v == r { (360 + 60 * (g - b) / d) % 360 }
         else if v == g { 120 + 60 * (b - r) / d } else { 240 + 60 * (r - g) / d }
-    Wheel { h, s: if v == 0 { 0 } else { (d * 255 + v / 2) / v }, v, rgb: c, focus: -1, typing: "" }
+    Wheel { h, s: if v == 0 { 0 } else { (d * 255 + v / 2) / v }, v, rgb: c, focus: -1, typing: "", warning: 0, editing: false }
 }
 priv fn choose_colour(mut app: Studio, c: i32) {
     app.state.draft.custom = c
@@ -70,50 +84,189 @@ priv fn choose_colour(mut app: Studio, c: i32) {
     app.edit.wheel = wheel(c)
     app.dirty = true
 }
-priv fn pick_drag(mut app: Studio, x: i32, y: i32) {
-    let j = std.num.clamp(y - 546, 0, 215)
-    let old_h = app.edit.wheel.h
-    let old_s = app.edit.wheel.s
-    let old_v = app.edit.wheel.v
-    if app.held == 41 { app.edit.wheel.h = j * 359 / 215 }
-    else {
-        app.edit.wheel.s = std.num.clamp(x - 48, 0, 291) * 255 / 291
-        app.edit.wheel.v = 255 - j * 255 / 215
+
+// Inspector popovers share the same surface, keyboard traversal and feedback.
+priv const POP_TINT: u32 = 0x3b2832
+priv fn pop_next(ids: [i32], id: i32, backwards: bool) -> i32 {
+    let n = ids.len()
+    for k in 0..n {
+        if ids[k] == id { return ids[(k + (if backwards { n - 1 } else { 1 })) % n] }
     }
-    if old_h == app.edit.wheel.h && old_s == app.edit.wheel.s && old_v == app.edit.wheel.v && app.state.draft.palette == 7 { return }
-    let c = hue_rgb(app.edit.wheel.h, app.edit.wheel.s, app.edit.wheel.v)
-    app.edit.wheel.rgb = c
-    app.state.draft.custom = c
-    app.state.draft.palette = 7
-    app.edit.wheel.focus = -1
+    if backwards { ids[n - 1] } else { ids[0] }
+}
+priv fn pop_wash(app: Studio, id: i32, base: u32) -> u32 {
+    if app.ui.press == id { EDGE } else { wash(app, id, base, HOT) }
+}
+priv fn popover_x(app: Studio) -> i32 { (app.ui.w + rail(app) - 296) / 2 }
+priv fn pop_base(dc: u64, x: i32, h: i32) needs { Art, Gdi } {
+    panel(dc,x-3,64,302,h+4,24,0x111217,0x111217)
+    panel(dc, x, 62, 296, h, 18, PANEL, EDGE)
+}
+priv fn pop_button(dc: u64, app: Studio, id: i32, r: Rect, title: str, primary: bool, enabled: bool) needs { Art, Gdi } {
+    let fill = if !enabled { EDGE } else if !primary { pop_wash(app, id, SURFACE) }
+        else if app.ui.press == id { 0xde526b } else { wash(app, id, CORAL, ACCENT_HOVER) }
+    panel(dc, r.x, r.y, r.w, r.h, 12, fill, if app.ui.focus == id { WHITE } else { fill })
+    let ink = if !enabled { MUTED } else if primary { BG } else { WHITE }
+    text_at(dc, r.x + r.w / 2, r.y + r.h / 2 - 9, 14, 600, ink, title, 6)
+}
+
+priv fn colour_height() -> i32 { 548 }
+priv fn colour_tip(id: i32) -> str {
+    match id {
+        39 => "Finish editing the colour", 40 => "Saturation and brightness · Arrow keys",
+        41 => "Hue · Left or right arrow", 42 => "Six hex digits · Ctrl+V to paste",
+        43 => "Red · 0 to 255", 44 => "Green · 0 to 255", 45 => "Blue · 0 to 255",
+        47 => "Recolour only the main feature", 48 => "Recolour the entire image",
+        49 => "Recolour everything outside the accent",
+        50 | 51 | 52 | 53 | 54 | 55 => "Choose a favourite or save to an empty slot",
+        56 => "Save this colour to favourites", 57 => "Restore the original colours", _ => ""
+    }
+}
+priv fn colour_rect(app: Studio, id: i32) -> Rect {
+    let x = popover_x(app)
+    match id {
+        39 => Rect { x: x + 168, y: 560, w: 112, h: 34 },
+        40 => Rect { x: x + 16, y: 110, w: 264, h: 176 },
+        41 => Rect { x: x + 16, y: 296, w: 264, h: 28 },
+        42 => Rect { x: x + 16, y: 351, w: 91, h: 32 },
+        43 | 44 | 45 => Rect { x: x + 114 + (id - 43) * 57, y: 351, w: 52, h: 32 },
+        47 | 48 | 49 => Rect { x: x + 18 + (id - 47) * 87, y: 430, w: 86, h: 28 },
+        56 => Rect { x: x + 204, y: 470, w: 76, h: 27 },
+        57 => Rect { x: x + 16, y: 560, w: 136, h: 34 },
+        _ => Rect { x: x + 13 + (id - 50) * 46, y: 502, w: 40, h: 40 }
+    }
+}
+priv fn colour_hit(app: Studio, x: i32, y: i32) -> i32 {
+    if x < popover_x(app) || x >= popover_x(app) + 296 || y < 62 || y >= 62 + colour_height() { return -1 }
+    for id in 39i32..58 {
+        if id == 46 { continue }
+        let r = colour_rect(app, id)
+        if x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h { return id }
+    }
+    0
+}
+priv fn colour_focus(mut app: Studio, id: i32) {
+    app.ui.focus = id
+    app.edit.wheel.focus = if id >= 42 && id <= 45 { id - 42 } else { -1 }
     app.edit.wheel.typing = ""
+    app.edit.wheel.warning = 0
+    app.edit.wheel.editing = false
     app.dirty = true
 }
-priv fn type_colour(mut app: Studio, code: u64) needs { Win } {
-    let k = app.edit.wheel.focus
-    if code == 27 || code == 13 {
-        app.edit.picker = false
+priv fn colour_action(mut app: Studio, id: i32) {
+    if id == 39 && app.edit.wheel.warning > 0 {
+        app.ui.focus = 42 + app.edit.wheel.focus
         app.dirty = true
         return
     }
+    if id == 39 {
+        app.edit.picker = false
+        colour_focus(mut app, 38)
+    } else {
+        if id >= 47 && id <= 49 {
+            app.state.draft.target_area = id - 47
+            if app.state.draft.palette == 0 {
+                app.state.draft.palette = 7
+                app.state.draft.custom = app.edit.wheel.rgb
+            }
+        } else if id >= 50 && id <= 56 {
+            let c = favourite(app.state.saved, id - 50)
+            if id == 56 { save_colour(mut app.state, app.edit.wheel.rgb) }
+            else if c < 0 { pin_colour(mut app.state.saved, id - 50, app.edit.wheel.rgb) }
+            else { choose_colour(mut app, c) }
+        } else if id == 57 {
+            app.state.draft.palette = 0
+        }
+        colour_focus(mut app, id)
+    }
+}
+priv fn colour_hsv(mut app: Studio, h: i32, s: i32, v: i32, id: i32) {
+    let wheel = app.edit.wheel
+    if h == wheel.h && s == wheel.s && v == wheel.v && app.state.draft.palette == 7 && app.ui.focus == id { return }
+    app.edit.wheel.h = h
+    app.edit.wheel.s = s
+    app.edit.wheel.v = v
+    app.edit.wheel.rgb = hue_rgb(h, s, v)
+    app.state.draft.custom = app.edit.wheel.rgb
+    app.state.draft.palette = 7
+    colour_focus(mut app, id)
+}
+priv fn pick_drag(mut app: Studio, x: i32, y: i32) {
+    let r = colour_rect(app, 40)
+    let px = std.num.clamp(x - r.x, 0, r.w - 1)
+    let py = std.num.clamp(y - r.y, 0, r.h - 1)
+    if app.held == 41 {
+        let h = (px * 359 + 131) / 263
+        let s = app.edit.wheel.s
+        let v = app.edit.wheel.v
+        colour_hsv(mut app, h, s, v, 41)
+    } else {
+        let h = app.edit.wheel.h
+        colour_hsv(mut app, h, (px * 255 + 131) / 263, 255 - (py * 255 + 87) / 175, 40)
+    }
+}
+priv fn colour_arrows(mut app: Studio, id: i32, code: u64, step: i32) {
+    let h = app.edit.wheel.h
+    let s = app.edit.wheel.s
+    let v = app.edit.wheel.v
+    let delta = if code == 37 || code == 40 { -step } else { step }
+    if id == 41 { colour_hsv(mut app, (h + 360 + delta) % 360, s, v, id) }
+    else if id == 40 {
+        if code == 37 || code == 39 { s = std.num.clamp(s + delta, 0, 255) }
+        else { v = std.num.clamp(v + delta, 0, 255) }
+        colour_hsv(mut app, h, s, v, id)
+    } else if id >= 43 && id <= 45 {
+        let shift = (45 - id) * 8
+        let c = app.edit.wheel.rgb
+        let channel = std.num.clamp(((c >> shift) & 255) + delta, 0, 255)
+        choose_colour(mut app, (c & (0xffffff ^ (255 << shift))) | (channel << shift))
+        colour_focus(mut app, id)
+    } else if id >= 47 && id <= 49 {
+        colour_action(mut app, 47 + (id - 47 + (if delta > 0 { 1 } else { 2 })) % 3)
+    } else if id >= 50 && id <= 55 {
+        colour_focus(mut app, 50 + (id - 50 + (if delta > 0 { 1 } else { 5 })) % 6)
+    }
+}
+priv fn type_colour(mut app: Studio, code: u64) needs { Win } {
+    let id = app.ui.focus
+    if code == 27 {
+        app.edit.picker = false
+        colour_focus(mut app, 38)
+        return
+    }
     if code == 9 {
-        app.edit.wheel.focus = (k + 1) % 4
-        app.edit.wheel.typing = ""
-        app.dirty = true
+        let order: Vec<i32> = [40, 41, 42, 43, 44, 45, 47, 48, 49, 56, 50, 51, 52, 53, 54, 55, 57, 39]
+        colour_focus(mut app, pop_next(order, id, Win.pressed(16) < 0))
+        return
+    }
+    if code == 13 || code == 32 {
+        if id >= 47 && id <= 57 { colour_action(mut app, id) }
+        else { colour_action(mut app, 39) }
+        return
+    }
+    if code >= 37 && code <= 40 {
+        colour_arrows(mut app, id, code, if Win.pressed(16) < 0 { 10 } else { 1 })
         return
     }
     if code == 86 && Win.pressed(17) < 0 {
         let pasted = clipboard_rgb(app.hwnd)
         if pasted >= 0 { choose_colour(mut app, pasted) }
+        colour_focus(mut app, 42)
+        if pasted < 0 { app.edit.wheel.warning = 3 }
         return
     }
-    if k < 0 { return }
+    let k = app.edit.wheel.focus
+    if k < 0 || id != 42 + k { return }
+    if code == 65 && Win.pressed(17) < 0 {
+        colour_focus(mut app, id)
+        return
+    }
     let digit = if code >= 96 && code <= 105 { code - 48 } else { code }
     let previous = app.edit.wheel.typing.clone()
     let value = ""
     let max: u64 = if k == 0 { 6 } else { 3 }
-    if code == 8 {
-        if previous.len() > 0 { value.push(previous[0..(previous.len() - 1)]) }
+    if code == 8 || code == 46 {
+        if code == 8 && previous.len() > 0 { value.push(previous[0..(previous.len() - 1)]) }
     } else if (digit >= 48 && digit <= 57) || (k == 0 && digit >= 65 && digit <= 70) {
         if previous.len() < max { value.push(previous) }
         let bank = "0123456789ABCDEF"
@@ -121,16 +274,22 @@ priv fn type_colour(mut app: Studio, code: u64) needs { Win } {
         value.push(bank[n..(n + 1)])
     } else { return }
     let c = app.edit.wheel.rgb
-    if k == 0 && value.len() == 6 { c = hex_value(value) }
-    if k > 0 && value.len() > 0 {
-        let n = number(value, 0, 0, 255)
-        if value.len() == 3 { value = "$n" }
-        let shift = (3 - k) * 8
-        c = (c & (0xffffff ^ (255 << shift))) | (n << shift)
+    let warning = 0i32
+    if k == 0 {
+        if value.len() == 6 { c = hex_value(value) } else { warning = 1 }
+    } else {
+        let n = number(value, -1, -1, 999)
+        if n < 0 || n > 255 || value.is_empty() { warning = 2 }
+        else {
+            let shift = (3 - k) * 8
+            c = (c & (0xffffff ^ (255 << shift))) | (n << shift)
+        }
     }
-    if k > 0 || value.len() == 6 { choose_colour(mut app, c) }
+    if warning == 0 { choose_colour(mut app, c) }
     app.edit.wheel.focus = k
     app.edit.wheel.typing = move value
+    app.edit.wheel.warning = warning
+    app.edit.wheel.editing = true
     app.dirty = true
 }
 priv fn clipboard_rgb(hwnd: u64) -> i32 needs { Win } {
@@ -150,9 +309,10 @@ priv fn clipboard_rgb(hwnd: u64) -> i32 needs { Win } {
     hex_value((std.sys.utf16_slice_to_utf8(chars[0..len]) ?? "").trim())
 }
 
-priv fn button(dc: u64, x: i32, y: i32, w: i32, h: i32, value: str, on: bool) needs { Gdi } {
-    panel(dc, x, y, w, h, 12, if on { 0x422732 } else { 0x272730 }, if on { CORAL } else { EDGE })
-    text_at(dc, x + w / 2, y + (h - 18) / 2, 13, 600, if on { 0xff9eab } else { WHITE }, value, 6)
+priv fn button(dc: u64, x: i32, y: i32, w: i32, h: i32, value: str, on: bool) needs { Art, Gdi } {
+    let fill = if on { POP_TINT } else { HOT }
+    panel(dc, x, y, w, h, 11, fill, fill)
+    text_at(dc, x + w / 2, y + h / 2 - 9, 14, 600, if on { ACCENT_HOVER } else { WHITE }, value, 6)
 }
 priv fn region_name(o: Options, k: i32) -> str {
     if k == 1 { return "All" }
@@ -161,59 +321,133 @@ priv fn region_name(o: Options, k: i32) -> str {
     if o.scene == CREATED { return if o.sample < 0 { "Auto" } else { "Sample" } }
     "Accent"
 }
-// Saturation and brightness change only the position of the marker.
+
+// The gradient is cached across drags. Only a change of hue rebuilds it.
+// Mask the four corners of each strip directly into the shared dib.
+priv fn colour_corner(x: i32, y: i32, h: i32, c: u32) -> u32 {
+    let dx = 5 - std.num.min(x, 263 - x)
+    let dy = 5 - std.num.min(y, h - 1 - y)
+    if dx <= 0 || dy <= 0 { return c }
+    let d = dx * dx + dy * dy
+    if d <= 23 { c } else if d >= 35 { PANEL } else { mix_ink(c, PANEL, ((d - 23) * 21).to_u32()) }
+}
 priv fn colour_plane(mut ed: Editor) {
-    if ed.plane_hue == ed.wheel.h { return }
-    let plane: Vec<u32> = Vec.filled(328 * 216, PANEL)
-    for y in 0i32..216 {
-        let v = 255 - y * 255 / 215
-        let band = hue_rgb(y * 359 / 215, 255, 255).to_u32()
-        for x in 0i32..292 { plane[(y * 328 + x).to_u64()] = hue_rgb(ed.wheel.h, x * 255 / 291, v).to_u32() }
-        for x in 306i32..328 { plane[(y * 328 + x).to_u64()] = band }
+    if ed.plane_hue == ed.wheel.h && ed.plane.len() == 264 * 208 { return }
+    if ed.plane.len() != 264 * 208 {
+        ed.plane = Vec.filled(264 * 208, PANEL)
+        for x in 0i32..264 {
+            let ink = hue_rgb((x * 359 + 131) / 263, 255, 255).to_u32()
+            for y in 0i32..16 { ed.plane[((192 + y) * 264 + x).to_u64()] = colour_corner(x, y, 16, ink) }
+        }
+    }
+    for y in 0i32..176 {
+        let v = 255 - (y * 255 + 87) / 175
+        for x in 0i32..264 {
+            let ink = hue_rgb(ed.wheel.h, (x * 255 + 131) / 263, v).to_u32()
+            ed.plane[(y * 264 + x).to_u64()] = colour_corner(x, y, 176, ink)
+        }
     }
     ed.plane_hue = ed.wheel.h
-    ed.plane = move plane
 }
-
-priv fn colour_panel(dc: u64, app: Studio) needs { Gdi, Win } {
+priv fn colour_knob(dc: u64, x: i32, y: i32, colour: u32, held: bool) needs { Art, Gdi } {
+    let r = if held { 9 } else { 8 }
+    panel(dc, x - r, y - r, 2 * r, 2 * r, 2 * r, WHITE, BG)
+    panel(dc, x - r + 3, y - r + 3, 2 * r - 6, 2 * r - 6, 2 * r - 6, colour, colour)
+}
+priv fn colour_field(dc: u64, app: Studio, id: i32, name: str, value: str) needs { Art, Gdi } {
+    let r = colour_rect(app, id)
+    let active = app.ui.focus == id
+    let typing = active && app.edit.wheel.editing
+    let fill = if active && !typing { POP_TINT } else { pop_wash(app, id, SURFACE) }
+    text_at(dc, r.x + r.w / 2, r.y - 21, 13, 500, MUTED, name, 6)
+    panel(dc, r.x, r.y, r.w, r.h, 10, fill, if active { CORAL } else { EDGE })
+    let text = if typing { "${app.edit.wheel.typing}|" } else { value.clone() }
+    mono(dc, r.x + r.w / 2, r.y + 8, 14, WHITE, if id == 42 { "#$text" } else { text }, 6)
+}
+priv fn colour_panel(dc: u64, app: Studio) needs { Art, Gdi, Win } {
+    let x = popover_x(app)
     let o = app.state.draft
     let cc = app.edit.wheel.rgb
-    text_at(dc, 27, 479, 20, 600, WHITE, "Colour studio", 0)
-    text_at(dc, 185, 484, 14, 400, MUTED, "Drag to preview or paste a hex code with Ctrl+V.", 0)
-    button(dc, 995, 477, 98, 32, "Done", true)
-    panel(dc, 27, 521, 1066, 270, 20, PANEL, EDGE)
-    let info = Header { size: 40, width: 328, height: -216, planes: 1, bits: 32, compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
-    let _ = Win.copy_rows(dc, 48, 546, 328, 216, 0, 0, 0, 216, app.edit.plane, info, 0)
-    let px = 48 + app.edit.wheel.s * 291 / 255
-    let py = 546 + (255 - app.edit.wheel.v) * 215 / 255
-    panel(dc, px - 7, py - 7, 15, 15, 15, 0x15151c, WHITE)
-    panel(dc, px - 4, py - 4, 9, 9, 9, cc.to_u32(), WHITE)
-    let hy = 546 + app.edit.wheel.h * 215 / 359
-    panel(dc, 351, hy - 3, 28, 7, 4, 0x111118, WHITE)
-    let captions = ["HEX", "R", "G", "B"]
-    let values = [hex_code(cc), "${cc >> 16}", "${(cc >> 8) & 255}", "${cc & 255}"]
-    for i in 0i32..4 {
-        let x = if i == 0 { 409 } else { 537 + (i - 1) * 64 }
-        let w = if i == 0 { 116 } else { 55 }
-        let active = i == app.edit.wheel.focus
-        label(dc, x, 551, captions[i.to_u64()])
-        panel(dc, x, 577, w, 42, 10, 0x121217, if active { CORAL } else { EDGE })
-        let value = if active { "${app.edit.wheel.typing}|" } else { values[i.to_u64()].clone() }
-        text_at(dc, x + w / 2, 588, 16, 600, WHITE, if i == 0 { "#$value" } else { value }, 6)
+    let focus = app.ui.focus
+    pop_base(dc, x, colour_height())
+    text_at(dc, x + 16, 75, 17, 600, WHITE, "Colour", 0)
+    let current = if o.palette == 0 { "Original" } else { "#${hex_code(cc)}" }
+    mono(dc, x + 246, 78, 14, MUTED, current, 2)
+    panel(dc, x + 258, 75, 22, 22, 22, cc.to_u32(), EDGE)
+    let info = Header { size: 40, width: 264, height: -208, planes: 1, bits: 32, compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    if app.edit.plane.len() == 264 * 208 {
+        let _ = Win.stretch(dc, x + 16, 110, 264, 208, 0, 0, 264, 208, app.edit.plane, info, 0, 0xcc0020)
     }
-    label(dc, 409, 645, "Favourites")
+    if focus == 40 || focus == 41 {
+        let y = if focus == 40 { 107 } else { 299 }
+        let h = if focus == 40 { 182 } else { 22 }
+        outline(dc, Rect { x: x + 13, y, w: 270, h }, 14, 0xffffffff, WHITE, 1.0)
+    }
+    let px = x + 16 + (app.edit.wheel.s * 263 + 127) / 255
+    let py = 110 + ((255 - app.edit.wheel.v) * 175 + 127) / 255
+    let hx = x + 16 + (app.edit.wheel.h * 263 + 179) / 359
+    colour_knob(dc, px, py, cc.to_u32(), app.held == 40)
+    colour_knob(dc, hx, 310, hue_rgb(app.edit.wheel.h, 255, 255).to_u32(), app.held == 41)
+    colour_field(dc, app, 42, "HEX", hex_code(cc))
+    colour_field(dc, app, 43, "R", "${cc >> 16}")
+    colour_field(dc, app, 44, "G", "${(cc >> 8) & 255}")
+    colour_field(dc, app, 45, "B", "${cc & 255}")
+    let warn = app.edit.wheel.warning
+    if warn > 0 {
+        let message = match warn { 1 => "Enter six HEX digits.", 2 => "Use an RGB value from 0 to 255.", _ => "Paste a six-digit HEX colour." }
+        text_at(dc, x + 16, 388, 13, 500, ACCENT_HOVER, message, 0)
+    }
+    text_at(dc, x + 16, 406, 14, 500, WHITE, "Apply colour to", 0)
+    panel(dc, x + 16, 428, 264, 32, 12, SURFACE, SURFACE)
+    for i in 0i32..3 {
+        let id = 47 + i
+        let r = colour_rect(app, id)
+        let selected = o.target_area == i
+        let fill = if selected { if app.ui.press == id { PANEL } else { HOT } } else { pop_wash(app, id, SURFACE) }
+        panel(dc, r.x, r.y, r.w, r.h, 10, fill, if focus == id { CORAL } else { fill })
+        text_at(dc, r.x + r.w / 2, r.y + 6, 13, if selected { 600 } else { 400 }, if selected || app.hover == id { WHITE } else { MUTED }, region_name(o, i), 6)
+    }
+    text_at(dc, x + 16, 475, 14, 500, WHITE, "Favourites", 0)
+    let saved = false
     for k in 0i32..6 {
+        let id = 50 + k
         let fav = favourite(app.state.saved, k)
-        let x = 409 + 53 * k
-        panel(dc, x, 676, 43, 39, 10, if fav < 0 { 0x272731 } else { fav.to_u32() }, EDGE)
-        if fav < 0 { text_at(dc, x + 21, 684, 15, 500, MUTED, "+", 6) }
+        let cx = x + 33 + k * 46
+        let chosen = cc == fav
+        if chosen { saved = true }
+        let ring = if focus == id { CORAL } else if chosen { WHITE } else { wash(app, id, PANEL, MUTED) }
+        panel(dc, cx - 18, 504, 36, 36, 36, PANEL, ring)
+        let fill = if fav < 0 { pop_wash(app, id, SURFACE) } else { fav.to_u32() }
+        let radius = if app.ui.press == id { 13 } else { 15 }
+        panel(dc, cx - radius, 522 - radius, radius * 2, radius * 2, radius * 2, fill, if fav < 0 { EDGE } else { fill })
+        if fav < 0 { glyph_icon(dc, 23, cx, 522, MUTED) }
     }
-    button(dc, 409, 730, 307, 32, "Save to favourites", false)
-    stroke(dc, 747, 546, 747, 763, 1, EDGE)
-    label(dc, 777, 551, "Apply colour to")
-    for k in 0i32..3 { button(dc, 777 + k * 100, 578, 94, 40, region_name(o, k), o.target_area == k) }
-    panel(dc, 777, 645, 294, 70, 15, cc.to_u32(), EDGE)
-    button(dc, 777, 730, 294, 32, "Restore original colours", false)
+    let button = colour_rect(app, 56)
+    let colour = if saved { MINT } else { ACCENT_HOVER }
+    let fill = if saved { PANEL } else { pop_wash(app, 56, PANEL) }
+    panel(dc, button.x, button.y, button.w, button.h, 9, fill, if focus == 56 { CORAL } else { fill })
+    glyph_icon(dc, if saved { 22 } else { 23 }, x + 221, 483, colour)
+    text_at(dc, x + 234, 475, 13, 600, colour, if saved { "Saved" } else { "Save" }, 0)
+    pop_button(dc, app, 57, colour_rect(app, 57), "Reset colour", false, o.palette != 0)
+    pop_button(dc, app, 39, colour_rect(app, 39), "Done", true, warn == 0)
+}
+
+test "picker navigation wraps in either direction and remains in the open panel" {
+    let ids: Vec<i32> = [40, 41, 42, 39]
+    assert pop_next(ids, 38, false) == 40
+    assert pop_next(ids, 38, true) == 39
+    assert pop_next(ids, 39, false) == 40
+    assert pop_next(ids, 40, true) == 39
+}
+
+test "an empty favourite receives the requested colour without losing other slots" {
+    let s = initial()
+    pin_colour(mut s.saved, 5, 0x9023ff)
+    save_colour(mut s, 0)
+    assert s.saved.a == 0 && s.saved.f == 0x9023ff
+    pin_colour(mut s.saved, 3, 0x9023ff)
+    assert s.saved.f == -1 && s.saved.d == 0x9023ff
+    assert read_swatches(swatch_line(s.saved)) == s.saved
 }
 
 test "hex, RGB, favourites and scope survive a restart" {

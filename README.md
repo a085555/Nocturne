@@ -19,6 +19,12 @@ Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Expl
 
 The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini` beside the executable. **Exit** keeps the last wallpaper for your next launch. **Stop wallpaper** clears that choice until you apply a scene again.
 
+### Workspace controls
+
+Drag the toolbar to move the window, double-click it to maximise or restore, and drag an edge to resize. The preview keeps the proportions of your selected canvas. Hover over the artwork or press **Tab** to reveal playback and fullscreen controls. Hover over a tool for a hint in the toolbar.
+
+Use **Tab** and **Shift+Tab** to move between controls, **Enter** to activate a command and **Esc** to dismiss a menu. Arrow keys adjust a focused slider. Hold **Shift** for larger steps. Select a number to type a character size or motion speed. For example, `1.25` and `125` both set playback to 1.25×. Interface transitions follow the Windows animation preference.
+
 **Start with Windows** is off by default. Turn it on to launch at sign-in. If you have an active wallpaper, Nocturne starts in the tray. Turn the switch off before moving the executable, then turn it back on from its new location.
 
 ### Updating or switching from classic
@@ -28,13 +34,13 @@ The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini`
 
 ## Make a wallpaper
 
-1. Open **Create** and check [**Canvas size**](docs/canvas.png) at the top. Auto reads the selected monitor's pixel dimensions. With **All displays**, the preview and PNG export use the primary display, and the live wallpaper fits each screen. Pick a detected display size, a preset or custom dimensions and choose **Use size** to lock the canvas.
+1. Open **Create** and select [**Canvas**](docs/canvas.png) under **Display**. Automatic sizing follows the selected monitor. With **All displays**, the preview and PNG export use the primary display, and the live wallpaper fits each screen. Choose a monitor size, a preset or custom dimensions. The lock links width and height and the swap button switches orientation. Select **Use size** to confirm.
 2. Choose a local PNG, JPEG or GIF up to 64 MiB. Adjust brightness, contrast and character size. **Compare** shows the source at the current framing.
-3. Open **Framing & type** for Fit, Fill, zoom and five character styles. Drag the preview to reposition your subject. **Centre** restores the original position and zoom.
-4. Choose **Still**, **Pan**, **Zoom** or **Ripple**. Animated GIFs start in **Play GIF** mode. Drag **Pick a still frame** to freeze a specific frame. Motion speed controls playback, and Pan can follow the cursor.
-5. Choose **Apply wallpaper** for live motion or **Export current frame as PNG** to save a single image at the selected resolution.
+3. Open **Crop & type** for Fit, Fill, zoom and five character styles. Drag the preview to reposition your subject. **Centre** restores the original position and zoom.
+4. Choose **Still**, **Pan**, **Zoom** or **Ripple**. Animated GIFs start in **Play GIF** mode. Drag **Still frame** to freeze a specific frame. Motion speed controls playback, and Pan can follow the cursor.
+5. Choose **Apply wallpaper** for live motion or **Export PNG** to save a single image at the selected resolution.
 
-**My Creations** saves edits automatically. Choose **Save a copy** before trying a variation. Each card remembers its source and adjustments. The × on a card removes that entry after confirmation and leaves the original file intact.
+**My Creations** saves edits automatically. Choose **Duplicate** before trying a variation. Each creation remembers its source and adjustments. The × removes that entry after confirmation and leaves the original file intact.
 
 Images are processed locally. Keep the source files in place. The INI stores paths, small thumbnails, settings and favourites. Keep that file private. To move a creation to another PC, take the source image along and import it from its new location.
 
@@ -42,9 +48,9 @@ Images are processed locally. Keep the source files in place. The INI stores pat
 
 ## Colour controls
 
-Open **Colour +**. Drag on the colour square and hue strip, enter HEX or RGB values, or paste a six-digit hex colour with **Ctrl+V**. Save up to six favourites. **Done** returns to the gallery.
+Under **Appearance**, select the **+** at the end of the swatches, or the pencil on your custom colour. Drag on the colour field and hue strip, enter HEX or RGB values, or paste a six-digit hex colour with **Ctrl+V**. Save up to six favourites. **Done** returns to the inspector.
 
-On Crimson Eye, **Iris** changes the moving iris while preserving the pupil, reflections, whites and surrounding effects. **All** tints the scene, and **Rest** targets its surroundings. Other built-in scenes use accents tied to their geometry or colours.
+On Crimson Eye, [**Iris**](docs/eye-accent.png) changes the moving iris while preserving the pupil, reflections, whites and surrounding effects. **All** tints the scene, and **Rest** targets its surroundings. Other built-in scenes use accents tied to their geometry or colours.
 
 For imported artwork, **Sample colour** lets you click a colour in the preview and recolour similar tones. **Auto accent** estimates the foreground from the image edges. Similar colours in separate objects can be selected together.
 
@@ -89,7 +95,7 @@ Use the page arrows for the remaining Originals. Number keys select scenes on th
 
 At the default **65%** character size, the grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440. Move the slider toward **40%** for finer detail or **100%** for larger characters. Fine grids use more CPU. Select **Apply wallpaper** to update the desktop.
 
-Nocturne reads monitor bounds, offsets, scaling and refresh rates. A custom canvas can be 128–8192 pixels per side, up to 33,554,432 pixels total. A fixed canvas retains its proportions on other displays. PNG exports use the selected dimensions. Live rendering is capped at 4K pixel count and can reduce working resolution, grid density or frame rate under sustained load. **Pause in full screen** suspends wallpaper rendering on a covered display. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The executable is unsigned.
+Nocturne reads monitor bounds, offsets, scaling and refresh rates. A custom canvas can be 128–8192 pixels per side, up to 33,554,432 pixels total. A fixed canvas retains its proportions on other displays. PNG exports use the selected dimensions. Live rendering is capped at 4K pixel count and can reduce working resolution, grid density or frame rate under sustained load. **Pause in fullscreen** suspends wallpaper rendering on a covered display. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The executable is unsigned.
 
 ## Build from source
 

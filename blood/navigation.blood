@@ -1,0 +1,196 @@
+namespace nocturne
+
+priv fn next_focus(app: Studio, scenes: i32, back: bool) -> i32 {
+    let ids: Vec<i32> = [12,11,13,14,17,16]
+    if page_count(app.edit,scenes) > 1 { ids.push(18)
+        ids.push(19) }
+    if app.edit.tab < 2 {
+        for k in 0i32..10 {
+            let n = app.edit.page*10+k
+            if n < total_in(app.edit.tab,scenes) { ids.push(100+card_id(app.edit.tab,n)) }
+        }
+    } else {
+        for id in [60i32,73,74,72,75,61,62,63,64,65,66,67,68,69,76,200,201,202,203,210,211,212,213,214,80,90,81,91,82,92,83,93,84,94,85,95] {
+            if creator_rect(app,id).w > 0 { ids.push(id) }
+        }
+        if app.edit.tab == 2 && app.edit.advanced && app.state.draft.scene == CREATED { ids.push(204) }
+    }
+    for id in [4i32,30,31,32,33,34,35,36,38,58,5,59,6,7,8,3,9,77,10] { ids.push(id) }
+    if app.state.resume { ids.push(15) }
+    ids.push(2)
+    ids.push(29)
+    ids.push(1)
+    pop_next(ids,app.ui.focus,back)
+}
+
+// The speed field displays a multiplier. Accept both 1.25 and 125 so a
+// percentage learned in older versions gives the same playback speed.
+priv fn speed_input(digits: str) -> i32 {
+    let parts = digits.split(".")
+    if parts.len() == 1 {
+        let n = number(digits,0,0,999)
+        if n <= 2 { return n*100 }
+        return n
+    }
+    if parts.len() != 2 || parts[0].len() > 1 || parts[1].len() > 2 { return 0 }
+    let units = number(parts[0],0,0,9)
+    let rest = number(parts[1],0,0,99)
+    units*100 + (if parts[1].len() == 1 { 10*rest } else { rest })
+}
+priv fn commit_number(mut app: Studio) {
+    let field = app.ui.edit_value
+    if field == 0 { return }
+    if !app.ui.digits.is_empty() {
+        let n = if field == 59 { speed_input(app.ui.digits) } else { number(app.ui.digits,0,0,999) }
+        if field == 58 {
+            if n >= 40 && n <= 180 { app.state.draft.size = n }
+            else { feedback(mut app,"Enter a character size from 40 to 180%.") }
+        } else if n >= 25 && n <= 200 { app.state.draft.speed = n }
+        else { feedback(mut app,"Enter a speed from 0.25× to 2.00×.") }
+    }
+    app.ui.digits = ""
+    app.ui.edit_value = 0
+    app.dirty = true
+}
+priv fn monitor_step(mut app: Studio, n: i32) {
+    let total = app.screens.len().to_i32()+1
+    let current = std.num.clamp(app.ui.first+app.ui.focus-350,0,total-1)
+    let k = (current+total+n)%total
+    app.ui.first = std.num.clamp(app.ui.first,std.num.max(0,k-7),k)
+    app.ui.focus = 350+k-app.ui.first
+    app.dirty = true
+}
+
+priv fn adjust(mut app: Studio, id: i32, n: i32, vertical: bool) {
+    let o = app.state.draft
+    if id == 5 || id == 58 { o.size = std.num.clamp(o.size+n,40,180) }
+    if id == 6 || id == 59 { o.speed = std.num.clamp(o.speed+n,25,200) }
+    if id == 61 { o.brightness = std.num.clamp(o.brightness+n,25,200) }
+    if id == 62 { o.contrast = std.num.clamp(o.contrast+n,25,200) }
+    if id == 203 { o.crop.zoom = std.num.clamp(o.crop.zoom.to_i32()+n,100,300).to_i16() }
+    if id == 204 {
+        if vertical { o.crop.y = std.num.clamp(o.crop.y.to_i32()-n,-100,100).to_i16() }
+        else { o.crop.x = std.num.clamp(o.crop.x.to_i32()+n,-100,100).to_i16() }
+    }
+    if id == 76 {
+        let k = find_art(app.edit,o.media)
+        if k >= 0 {
+            o.still = std.num.clamp(o.still.to_i32()+n,0,app.edit.items[k.to_u64()].frames-1).to_i16()
+            o.effect = 1
+        }
+    }
+    app.state.draft = o
+    app.dirty = true
+}
+priv fn adjustable(id: i32) -> bool {
+    id == 5 || id == 6 || id == 61 || id == 62 || id == 76 || id == 203 || id == 204
+}
+priv fn keyboard(mut app: Studio,lib: Library,code: u64) needs { Win, Login, Shell } {
+    let id = app.ui.focus
+    let grip = app.grip
+    let back = Win.pressed(16) < 0
+    let n = count(lib)
+    if app.full != 0 || code == 122 { key(mut app,code,n)
+        return }
+    if app.edit.canvas.open || app.edit.picker { key(mut app,code,n)
+        return }
+    if app.ui.menu {
+        if code == 27 { app.ui.menu = false
+            app.ui.focus = 9
+            app.dirty = true
+        } else if code == 13 || code == 32 { click(mut app,lib,id,grip) }
+        else if code == 9 || (code >= 37 && code <= 40) { monitor_step(mut app,if (code == 9 && back) || code == 37 || code == 38 { -1 } else { 1 }) }
+        return
+    }
+    let digit = if code >= 96 && code <= 105 { code-48 } else { code }
+    if app.ui.edit_value != 0 || (id == 59 && (code == 190 || code == 110 || code == 188)) || ((id == 58 || id == 59) && digit >= 48 && digit <= 57) {
+        app.dirty = true
+        if code == 27 { app.ui.edit_value = 0
+            app.ui.digits = ""
+            return }
+        if code == 13 || code == 9 { commit_number(mut app)
+            if code == 13 { return }
+        } else {
+            app.ui.edit_value = id
+            let len = app.ui.digits.len()
+            if (code == 190 || code == 110 || code == 188) && id == 59 && len <= 1 && !app.ui.digits.contains(".") { app.ui.digits.push(".") }
+            let limit: u64 = if id == 59 && app.ui.digits.contains(".") { 4 } else { 3 }
+            if digit >= 48 && digit <= 57 && len < limit { app.ui.digits.push("${digit-48}") }
+            if code == 8 && len > 0 { let s = app.ui.digits.clone()
+                app.ui.digits = s[0..(len-1)].clone() }
+            return
+        }
+    }
+    if code == 9 {
+        app.ui.focus = next_focus(app,n,back)
+        app.dirty = true
+    } else if code == 27 {
+        app.ui.focus = 0
+        app.ui.toast = 0.0
+        key(mut app,code,n)
+    } else if code >= 37 && code <= 40 && (adjustable(id) || id == 58 || id == 59) {
+        let step: i32 = if back { 10 } else { 1 }
+        adjust(mut app,id,if code == 37 || code == 40 { -step } else { step },code == 38 || code == 40)
+    } else if code == 13 && id != 0 && !app.edit.sampling {
+        if id == 5 || id == 6 { click(mut app,lib,id+53,grip) }
+        else if !adjustable(id) && action_rect(app,id,n).w > 0 {
+            let p = point_for(app,action_rect(app,id,n))
+            click(mut app,lib,id,p)
+            if app.edit.picker { colour_focus(mut app,42) }
+        }
+    } else if app.edit.sampling && code == 13 {
+        let p = point_for(app,preview_rect(app))
+        click(mut app,lib,71,p)
+        if app.edit.picker { colour_focus(mut app,42) }
+    } else {
+        key(mut app,code,n)
+        if id >= 100 && id < 126 { app.ui.focus = app.state.draft.scene+100 }
+    }
+}
+
+// Owner-drawn buttons have no HWNDs of their own. Give the active command
+// a named Windows focus target so keyboard users receive its accessible name.
+priv fn accessible_name(app: Studio,id: i32) -> str {
+    let o = app.state.draft
+    if id == 5 || id == 58 { return "Character size, ${o.size} percent" }
+    if id == 6 || id == 59 { return "Motion speed, ${o.speed} percent" }
+    if id == 7 || id == 8 || id == 3 {
+        let checked = if id == 7 { o.track } else if id == 8 { o.auto_pause } else { app.on_login }
+        let state = if checked { "on" } else { "off" }
+        return "${tip_for(app,id)}, $state"
+    }
+    if id >= 350 && id < 358 {
+        let i = app.ui.first + id - 350
+        if i > 0 && i <= app.screens.len().to_i32() { return display_name(app.screens,app.screens[(i-1).to_u64()].id) }
+        return display_name(app.screens,0)
+    }
+    if id >= 310 && id <= 317 { let (w,h) = canvas_preset(id-310)
+        return "${canvas_name(id-310)}, $w by $h" }
+    if id >= 50 && id <= 55 {
+        let c = favourite(app.state.saved,id-50)
+        let name = if c < 0 { "empty" } else { hex_code(c) }
+        return "Favourite ${id-49}, $name"
+    }
+    if id >= 80 && id < 96 {
+        let k = app.edit.items.len().to_i32()-1-app.edit.page*6-id%10
+        if k >= 0 { return "${tip_for(app,id)}, ${basename(app.edit.items[k.to_u64()].path)}" }
+    }
+    tip_for(app,id)
+}
+priv fn announce_focus(mut app: Studio) needs { Win } {
+    let id = app.ui.focus
+    let child = app.ui.proxy
+    if child == 0 || app.full != 0 || app.ui.named == id { return }
+    app.ui.named = id
+    if id == 0 {
+        if Win.front() == app.hwnd { let _ = Win.key_focus(app.hwnd) }
+        return
+    }
+    let name = accessible_name(app,id)
+    let _ = Win.caption(child,std.sys.utf8_to_utf16_nul(name))
+    if Win.front() == app.hwnd {
+        let _ = Win.key_focus(child)
+        Win.notify_accessible(0x800c,child,-4,0)
+        Win.notify_accessible(0x8005,child,-4,0)
+    }
+}

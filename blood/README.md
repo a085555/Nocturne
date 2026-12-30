@@ -11,7 +11,15 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 - **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in `Nocturne-Blood.ini` beside the executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
-## Create and My Creations in 0.3.0
+## Workspace in 0.4.0
+
+The toolbar and library sit around a live preview that follows the canvas aspect ratio. Drag window edges to resize or double-click the toolbar to maximise. Choose a target display and open **Canvas** in the right inspector for automatic sizing, fixed resolutions, aspect locking and orientation. The setting applies to built-in scenes as well as imported media. Existing INI files remain compatible.
+
+Use **Tab** and **Shift+Tab** to move focus, **Enter** to activate a control and **Esc** to dismiss an editor. Press an arrow key to adjust a focused slider, or select its number field to type a value. The preview controls appear on hover or focus. Scene switches and interface animation follow the Windows reduced-motion setting.
+
+Layout, input and focus share the same logical rectangles. Text and vector controls render into a physical-pixel backing surface. The preview has a separate native-pixel surface. It blends scenes for 212 ms, scales to fit without stretching, and leaves overlays out of the desktop and PNG exports. Paused frames and held GIF frames can reuse cached artwork during UI updates.
+
+## Create and My Creations
 
 See the [creator guide](../README.md#make-a-wallpaper) for controls. Source paths and RGB thumbnails are stored with the local settings. Keep the source files and INI private. Each creation records its own colour, framing, motion, canvas size and character settings.
 
@@ -22,13 +30,13 @@ See the [creator guide](../README.md#make-a-wallpaper) for controls. Source path
 
 ## Animation detail in 0.2.3
 
-Version 0.2.3 added finer ASCII outlines and new motion to the first 15 scenes. At 65% character size the full-screen grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440 before adaptive adjustments. The gallery scales its own 1600 × 900 preview to the window. Use **F11** to judge the character detail on your display.
+Version 0.2.3 added finer ASCII outlines and new motion to the first 15 scenes. At 65% character size the full-screen grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440 before adaptive adjustments. The gallery uses a preview budget of 1.44 million pixels, equivalent to 1600 × 900 at 16:9. Use **F11** to judge the character detail on your display.
 
 Try moving across **Oni Fracture** to separate the mask and set the shards tumbling. Watch **Crimson Eye** for iris movement and reflections along the eyelid. **Night Storm** reflects lightning in the lake, **Sakura Shrine** adds swinging lanterns, and **Liquid Chrome** computes reflections on the visible surface of the knot.
 
 ## Mouse interaction in 0.2.2
 
-Moving across the gallery redraws just the affected cards or Apply button. Dragging a slider refreshes the slider area and preview. The gallery wakes on input while paused. Cursor motion eases back to neutral past the preview edges, and the animated scenes smooth sudden pointer movement before using it to drive effects. The four scenes with drifting embers group them by opacity to reduce drawing work without changing the character grid or particle count.
+The gallery wakes on input while paused. Hover transitions invalidate the affected toolbar, library or inspector region. Cursor motion eases back to neutral past the preview edges, and the animated scenes smooth sudden pointer movement before using it to drive effects. The four scenes with drifting embers group them by opacity to reduce drawing work without changing the character grid or particle count.
 
 ## Build
 
@@ -49,7 +57,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | Mode | What it checks |
 | --- | --- |
 | `--verify` | Parallel and serial image agreement, preview scaling at three sizes, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
-| `--smoke` | Window, gallery, mouse and keyboard messages, display list and synthetic creator checks. Writes `smoke.txt` and a 1120 × 818 BGRA image. |
+| `--smoke` | Checks native input, toolbar, gallery, inspector, keyboard traversal, monitor selection and the creator. Writes `smoke.txt`, a 1232 × 844 `studio.bgra` and five offscreen workspace captures at 100%, 125%, 150%, 175% and 200%. Physical sizes are in the log. |
 | `--smoke "image-or-animation"` | Adds a real local fixture, checks iris isolation, playback and saved recipes, and captures editor screens, PNG exports, animation samples and render timings. Use an empty scratch folder. |
 | `--outputs` | Measures a moving cursor across three simultaneous render jobs, including preview resampling. Writes `outputs.csv`. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |

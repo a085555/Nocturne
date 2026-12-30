@@ -4,10 +4,12 @@ namespace nocturne
 // A job has no window handles. Only the UI thread touches Explorer or a DC.
 priv struct Job {
     frame: Frame, gaze: Motion, choice: Options, cached: i32, render: bool, present: bool
+    ready: bool, fade_until: f64, player: f64, tooltip: i32, redraw: bool
 }
 
 priv fn job(lib: Library, w: i32, h: i32, size: i32) -> Job {
-    Job { frame: fitted(lib, w, h, size), gaze: motion(), choice: defaults(), cached: -1, render: false, present: false }
+    Job { frame: fitted(lib, w, h, size), gaze: motion(), choice: defaults(), cached: -1, render: false, present: false,
+        ready: false, fade_until: 0.0, player: 0.0, tooltip: 0, redraw: false }
 }
 
 priv fn queue(mut slot: Job, o: Options, gaze: Motion, render: bool) {
@@ -23,6 +25,7 @@ priv fn render_job(mut slot: Job, lib: Library) needs { Art } {
     let o = slot.choice
     slot.cached = if o.scene == CREATED { frame_at(lib, o, slot.gaze.time) } else { -1 }
     artwork(mut slot.frame, lib, o, slot.gaze, 1.0, slot.cached)
+    slot.ready = true
 }
 
 priv fn render_jobs(mut jobs: [Job], lib: Library) needs { Art, std.tasks.Tasks } {
@@ -65,14 +68,15 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
     }
     if shown { prepare_preview(mut app, lib, mut jobs[0], dt, cursor) }
     if shown && jobs[0].render {
-        reuse_media(mut jobs[0], lib, app.dirty || app.sliders_dirty || app.hover != app.painted_hover)
+        let redraw = jobs[0].redraw
+        reuse_media(mut jobs[0], lib, redraw)
     }
     let active = jobs[0].present
     let o = app.state.applied
     for k in 0..n {
         let fresh = app.walls.surfaces[k].fresh
         let b = app.walls.surfaces[k].screen
-        let fixed = o.scene == CREATED && o.crop.width > 0 && o.crop.height > 0
+        let fixed = valid_canvas(o.crop.width.to_i32(), o.crop.height.to_i32())
         let width0 = if fixed { o.crop.width.to_i32() } else { b.w }
         let height0 = if fixed { o.crop.height.to_i32() } else { b.h }
         let (width, height) = live_scale(width0, height0, app.pace.level)
@@ -85,8 +89,9 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
         if !fresh && app.state.paused && !app.repaint { continue }
         if !fresh && o.auto_pause && covered(app.walls.host, b) { continue }
         if !app.state.paused {
-            let x = if o.track { axis(cursor.x, b.x, b.w) } else { 0.0 }
-            let y = if o.track { axis(cursor.y, b.y, b.h) } else { 0.0 }
+            let area = art_bounds(box(b.x,b.y,b.w,b.h),width0,height0)
+            let x = if o.track { axis(cursor.x, area.x, area.w) } else { 0.0 }
+            let y = if o.track { axis(cursor.y, area.y, area.h) } else { 0.0 }
             advance(mut app.walls.surfaces[k].gaze, dt, o.speed, x, y)
         }
         queue(mut jobs[k + 1], o, app.walls.surfaces[k].gaze, fresh || !app.state.paused)

@@ -1,0 +1,186 @@
+namespace nocturne
+
+priv fn reduced_motion() -> bool needs { Win } {
+    let enabled = 1i32
+    let _ = Win.preference(0x1042,0,mut enabled,0)
+    enabled == 0
+}
+priv fn resize_to(mut app: Studio, r: Rect, dpi: i32) needs { Win } {
+    app.bounds = r
+    extent_ui(mut app.ui,r,dpi)
+    let _ = Win.position(app.hwnd,0,r.x,r.y,r.w,r.h,0x14)
+    app.dirty = true
+}
+priv fn maximize(mut app: Studio) needs { Win } {
+    let p = centre(app.bounds)
+    let b = screen_at(p.x,p.y,0)
+    if app.ui.maximized {
+        app.ui.maximized = false
+        let r = app.ui.normal
+        resize_to(mut app,r,b.dpi)
+    } else {
+        app.ui.maximized = true
+        app.ui.normal = app.bounds
+        resize_to(mut app,box(b.left,b.top,b.work_w,b.work_h),b.dpi)
+    }
+}
+priv fn drag_window(mut app: Studio, cursor: Point) needs { Win } {
+    let a = app.ui.start
+    let r = a
+    let dx = cursor.x-a.x-app.grip.x
+    let dy = cursor.y-a.y-app.grip.y
+    if app.held == 20 {
+        if app.ui.maximized {
+            if dx > -5 && dx < 5 && dy > -5 && dy < 5 { return }
+            app.ui.maximized = false
+            r = app.ui.normal
+            app.grip.x = app.grip.x*r.w/a.w
+            app.ui.start = r
+            app.dirty = true
+        }
+        r.x = cursor.x-app.grip.x
+        r.y = cursor.y-app.grip.y
+    } else {
+        let mask = app.held - 400
+        let min_w = std.num.min(1024*app.ui.dpi/96,app.ui.normal.w)
+        let min_h = std.num.min(720*app.ui.dpi/96,app.ui.normal.h)
+        if (mask & 1) != 0 { r.w = std.num.max(min_w,a.w-dx)
+            r.x += a.w-r.w }
+        if (mask & 2) != 0 { r.w = std.num.max(min_w,a.w+dx) }
+        if (mask & 4) != 0 { r.h = std.num.max(min_h,a.h-dy)
+            r.y += a.h-r.h }
+        if (mask & 8) != 0 { r.h = std.num.max(min_h,a.h+dy) }
+        if r.w > 8192 || r.h > 8192 || r.w*r.h > 33554432 { return }
+    }
+    let b = app.bounds
+    if r.w != b.w || r.h != b.h { let dpi = app.ui.dpi
+            resize_to(mut app,r,dpi) }
+    else if r.x != b.x || r.y != b.y {
+        app.bounds = r
+        let _ = Win.position(app.hwnd,0,r.x,r.y,0,0,0x15)
+    }
+}
+priv fn settle_window(mut app: Studio) needs { Win } {
+    let p = centre(app.bounds)
+    let s = screen_at(p.x,p.y,0)
+    let r = app.bounds
+    if s.dpi != app.ui.dpi {
+        r.w = std.num.min(s.work_w,r.w*s.dpi/app.ui.dpi)
+        r.h = std.num.min(s.work_h,r.h*s.dpi/app.ui.dpi)
+    }
+    r.x = std.num.clamp(r.x,s.left-r.w+96,s.left+s.work_w-96)
+    r.y = std.num.clamp(r.y,s.top,s.top+s.work_h-40)
+    resize_to(mut app,r,s.dpi)
+}
+
+priv fn point_for(app: Studio,r: Rect) -> Point {
+    let p = centre(r)
+    Point { x: app.bounds.x+p.x*app.bounds.w/app.ui.w, y: app.bounds.y+p.y*app.bounds.h/app.ui.h }
+}
+priv fn pointer_icon(id: i32) -> u64 {
+    match id {
+        401 | 402 => 32644, 404 | 408 => 32645, 405 | 410 => 32642, 406 | 409 => 32643,
+        204 => 32646, 40 | 41 | 71 => 32515, 42 | 43 | 44 | 45 | 58 | 59 | 320 | 321 => 32513,
+        0 | 20 | 21 => 32512, _ => 32649
+    }
+}
+priv fn hide_popovers(mut app: Studio) {
+    app.edit.picker = false
+    app.edit.canvas.open = false
+    app.ui.menu = false
+    app.ui.focus = 0
+    app.dirty = true
+}
+priv fn mouse_down(mut app: Studio, lib: Library, msg: Message) needs { Win, Shell, Login } {
+    let cursor = Point { x: app.bounds.x + (msg.lp & 65535).to_i32(), y: app.bounds.y + ((msg.lp >> 16) & 65535).to_i32() }
+    let x = (cursor.x-app.bounds.x)*app.ui.w/app.bounds.w
+    let y = (cursor.y-app.bounds.y)*app.ui.h/app.bounds.h
+    if app.ui.edit_value != 0 { commit_number(mut app) }
+    let id = hit(app,x,y,count(lib))
+    let outside = (app.edit.canvas.open && canvas_hit(app,x,y) < 0) ||
+        (app.edit.picker && colour_hit(app,x,y) < 0) || (app.ui.menu && !in_box(monitor_rect(app,-1),x,y))
+    if outside {
+        hide_popovers(mut app)
+        if x >= rail(app) && y >= TOOLBAR && id < 400 { return }
+    }
+    if id == 0 && (app.ui.menu || app.edit.picker || app.edit.canvas.open) { return }
+    if id == 20 {
+        let dx = app.ui.last_pos.x-cursor.x
+        let dy = app.ui.last_pos.y-cursor.y
+        if app.ui.last_down != 0 && msg.time >= app.ui.last_down && msg.time-app.ui.last_down < 450 && dx >= -4 && dx <= 4 && dy >= -4 && dy <= 4 {
+            app.ui.last_down = 0
+            maximize(mut app)
+            return
+        }
+        app.ui.last_down = msg.time
+        app.ui.last_pos = cursor
+    }
+    app.ui.focus = 0
+    app.ui.press = id
+    app.ui.press_time = 0.0
+    app.ui.tooltip = 0
+    app.ui.hover_time = 0.0
+    app.dirty = true
+    click(mut app,lib,id,cursor)
+    if id == 39 || id == 324 || id == 325 || (id >= 350 && id < 358) {
+        if !app.edit.canvas.open && !app.edit.picker && !app.ui.menu { app.ui.focus = 0 }
+    }
+}
+priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
+    let msg = Message { hwnd: 0, id: 0, wp: 0, lp: 0, time: 0, x: 0, y: 0, reserved: 0 }
+    while Win.peek(mut msg, 0, 0, 0, 1) != 0 {
+        if msg.id == 18 { app.done = true }
+        let main = msg.hwnd == app.hwnd || (app.ui.proxy != 0 && msg.hwnd == app.ui.proxy)
+        if main || (app.full != 0 && app.full == msg.hwnd) {
+            if msg.id == TRAY_EVENT {
+                if msg.lp == 514 { open_studio(mut app) }
+                if msg.lp == 517 {
+                    let id = tray_menu(app.hwnd,app.state,count(lib))
+                    command(mut app,lib,id)
+                }
+                continue
+            }
+            if msg.id == 16 || (msg.id == 260 && msg.wp == 115) {
+                close_studio(mut app)
+                continue
+            }
+            if msg.id == 256 {
+                keyboard(mut app,lib,msg.wp)
+                continue
+            }
+            if msg.id == 522 && main {
+                let way = if ((msg.wp >> 16) & 32768) == 0 { -1 } else { 1 }
+                if app.ui.menu { monitor_step(mut app,way) }
+                else if !app.edit.picker && !app.edit.canvas.open && page_count(app.edit,count(lib)) > 1 {
+                    let p = app.grip
+                    click(mut app,lib,if way < 0 { 18 } else { 19 },p)
+                }
+                continue
+            }
+            if msg.id == 512 {
+                if main && app.held == 0 && (msg.lp & 65535).to_i32() == msg.x-app.bounds.x {
+                    let x = (msg.lp & 65535).to_i32()*app.ui.w/app.bounds.w
+                    let y = ((msg.lp >> 16) & 65535).to_i32()*app.ui.h/app.bounds.h
+                    let _ = Win.set_cursor(Win.cursor_shape(0,pointer_icon(hit(app,x,y,count(lib)))))
+                }
+                continue
+            }
+            if msg.id == 513 || msg.id == 515 {
+                if !main { full_screen(mut app) }
+                else { mouse_down(mut app,lib,msg) }
+                continue
+            }
+            if msg.id == 533 || msg.id == 31 { app.held = 0 }
+            if msg.id == 514 {
+                if app.held == 20 || app.held >= 400 { settle_window(mut app) }
+                else if app.held != 0 { drag(mut app,Point { x: msg.x, y: msg.y }) }
+                app.held = 0
+                let _ = Win.release()
+                continue
+            }
+            if msg.id == 15 { app.dirty = true }
+        } else if msg.id == 15 { app.repaint = true }
+        let _ = Win.translate(msg)
+        let _ = Win.dispatch(msg)
+    }
+}

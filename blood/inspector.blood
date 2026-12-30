@@ -1,0 +1,164 @@
+namespace nocturne
+
+priv fn section(dc: u64, app: Studio, id: i32, pos: i32, title: str) needs { Art, Gdi } {
+    let y = inspector_y(app,pos)
+    let x = rail(app)+23
+    if id != 5 { stroke(dc,x,inspector_y(app,pos-23),app.ui.w-23,inspector_y(app,pos-23),1,EDGE) }
+    glyph_icon(dc,id,x+8,y,MUTED)
+    text_at(dc,x+26,y-11,16,600,WHITE,title,0)
+}
+
+priv fn option_row(dc: u64, app: Studio, id: i32, caption: str, index: u64) needs { Art,Gdi } {
+    let r = sidebar_rect(app,id)
+    let y = centre(r).y
+    let t = ease(app.ui.toggles[index])
+    let c = mix_ink(0x424550,CORAL,(256.0*t).to_u32())
+    let fill = wash(app,id,c,mix_ink(c,0xffffff,44))
+    text_at(dc,r.x,y-10,14,400,wash(app,id,0xd5d7df,WHITE),caption,0)
+    let x = r.x+r.w-34
+    panel(dc,x,y-9,34,19,19,fill,fill)
+    let a = x+3+std.f64.round(15.0*t).to_i32()
+    panel(dc,a,y-6,13,13,13,0xffffff,0xffffff)
+}
+
+priv fn speed_text(n: i32) -> str {
+    if n % 100 < 10 { "${n / 100}.0${n % 100}×" } else { "${n / 100}.${n % 100}×" }
+}
+priv fn slider_row(dc: u64, app: Studio, id: i32, caption: str) needs { Art,Gdi } {
+    let r = sidebar_rect(app,id)
+    let field = id + 53
+    let f = sidebar_rect(app,field)
+    let editing = app.ui.edit_value == field
+    let o = app.state.draft
+    let value = if editing && id == 6 { "${app.ui.digits}|×" } else if editing { "${app.ui.digits}|%" } else if id == 5 { "${o.size}%" } else { speed_text(o.speed) }
+    text_at(dc,r.x,centre(f).y-10,14,400,0xd5d7df,caption,0)
+    let bg = wash(app,field,PANEL,HOT)
+    panel(dc,f.x,f.y,f.w,f.h,10,bg,if editing { CORAL } else { bg })
+    mono(dc,centre(f).x,centre(f).y-7,14,WHITE,value,6)
+    let y = centre(r).y
+    let px = if id == 5 { (o.size-40)*(r.w-2)/140 } else { (o.speed-25)*(r.w-2)/175 }
+    panel(dc,r.x,y-1,r.w,3,2,0x393b45,0x393b45)
+    if px > 0 { panel(dc,r.x,y-1,px,3,2,CORAL,CORAL) }
+    let x = r.x+1+px
+    if app.hover == id || app.held == id {
+        panel(dc,x-11,y-11,23,23,23,0x542937,0x542937)
+        panel(dc,x-7,y-7,15,15,15,WHITE,WHITE)
+    } else {
+        panel(dc,x-7,y-6,15,15,15,0x0d0d11,0x0d0d11)
+        panel(dc,x-6,y-6,13,13,13,WHITE,WHITE)
+    }
+}
+
+priv fn swatch_name(k: i32) -> str {
+    match k {
+        0 => "Original", 1 => "Scarlet", 2 => "Amber", 3 => "Ice", 4 => "Lilac", 5 => "White", 6 => "Mint", _ => "Custom"
+    }
+}
+priv fn palette_row(dc: u64, app: Studio) needs { Gdi, Art } {
+    let o = app.state.draft
+    let y = inspector_y(app,92)
+    let x = rail(app)+23
+    text_at(dc,x,inspector_y(app,57)-10,14,400,0xd5d7df,"Colour",0)
+    let name = if o.palette == 7 { "#${hex_code(o.custom)}" } else { swatch_name(o.palette) }
+    text_at(dc,app.ui.w-23,inspector_y(app,57)-10,14,400,MUTED,name,2)
+    for i in 0i32..8 {
+        let at = swatch_x(app,i)
+        let id = if i < 7 { 30+i } else { 38 }
+        let chosen = o.palette == i
+        let c = if chosen { WHITE } else { wash(app,id,SURFACE,MUTED) }
+        if c != SURFACE {
+            let extra = if chosen { ((1.0-app.ui.swatch)*2.0).to_i32() } else { 0 }
+            outline(dc,inset(box(at-14,y-14,29,29),-extra),36,0xffffffff,c,1.55)
+        }
+        if i == 0 {
+            let g = vector_pen(dc,at,y)
+            for k in 0i32..48 {
+                let t = k.to_f64() * 6.283185307 / 48.0
+                let u = t+0.19
+                shape(g,hue_rgb((k*360/48+325)%360,162,255),[0.0,0.0,10.8*std.f64.cos(t),10.8*std.f64.sin(t),10.8*std.f64.cos(u),10.8*std.f64.sin(u)])
+            }
+            oval(g,0xffffff,0.0,0.0,6.0,6.0,76)
+            end_vector(g)
+        } else if i == 7 && !chosen {
+            panel(dc,at-10,y-10,21,21,21,HOT,0x474a56)
+            glyph_icon(dc,23,at,y,WHITE)
+        } else {
+            let fill = if i == 7 { o.custom.to_u32() } else { tint(i) }
+            panel(dc,at-10,y-10,21,21,21,fill,fill)
+            if i == 7 { glyph_icon(dc,38,at,y,if (fill & 0xff00) > 0x9000 { BG } else { WHITE }) }
+        }
+    }
+}
+
+priv fn display_row(dc: u64, app: Studio, id: i32) needs { Gdi, Art } {
+    let r = sidebar_rect(app,id)
+    let y = centre(r).y
+    let c = wash(app,id,PANEL,HOT)
+    panel(dc,r.x,r.y,r.w,r.h,12,c,if id == 9 && app.ui.menu { MUTED } else { c })
+    glyph_icon(dc,24,r.x+r.w-18,y,MUTED)
+    let o = app.state.draft
+    if id == 9 {
+        glyph_icon(dc,25,r.x+19,y,MUTED)
+        label(dc,r.x+38,y-10,display_name(app.screens,o.display))
+    } else {
+        let (w,h) = canvas_size(o,app.screens)
+        label(dc,r.x+12,y-10,"Canvas")
+        let prefix = if o.crop.width == 0 { "Auto  " } else { "" }
+        mono(dc,r.x+r.w-35,y-7,14,0xc1c4d0,"${prefix}$w × $h",2)
+    }
+}
+priv fn monitor_menu(dc: u64, app: Studio) needs { Gdi, Art } {
+    let r = monitor_rect(app,-1)
+    panel(dc,r.x-3,r.y,r.w+6,r.h+4,16,0x101015,0x101015)
+    panel(dc,r.x,r.y,r.w,r.h,14,PANEL,0x393b46)
+    for k in 0i32..8 {
+        let slot = app.ui.first+k
+        if slot > app.screens.len().to_i32() { break }
+        let row = monitor_rect(app,k)
+        let y = centre(row).y
+        let id = if slot == 0 { 0 } else { app.screens[(slot-1).to_u64()].id }
+        let c = wash(app,350+k,PANEL,HOT)
+        panel(dc,row.x,row.y,row.w,row.h,8,c,if app.ui.focus == 350+k { MUTED } else { c })
+        if id == app.state.draft.display { glyph_icon(dc,22,row.x+16,y,CORAL) }
+        text_at(dc,row.x+32,y-9,14,400,WHITE,display_name(app.screens,id),0)
+    }
+    if app.screens.len() > 7 {
+        let h = r.h*8/(app.screens.len().to_i32()+1)
+        panel(dc,r.x+r.w-4,r.y+(r.h-h)*app.ui.first/(app.screens.len().to_i32()-7),3,h,2,MUTED,MUTED)
+    }
+}
+
+priv fn draw_inspector(dc: u64, app: Studio) needs { Art,Gdi } {
+    let x = rail(app)
+    panel(dc,x,TOOLBAR,app.ui.w-x,app.ui.h-TOOLBAR,0,SURFACE,SURFACE)
+    section(dc,app,5,25,"Appearance")
+    let reset = sidebar_rect(app,4)
+    let reset_color = wash(app,4,MUTED,WHITE)
+    glyph_icon(dc,4,reset.x+11,centre(reset).y,reset_color)
+    text_at(dc,reset.x+reset.w-4,centre(reset).y-9,13,400,reset_color,"Reset",2)
+    palette_row(dc,app)
+    slider_row(dc,app,5,"Character size")
+    section(dc,app,6,202,"Motion")
+    slider_row(dc,app,6,"Motion speed")
+    option_row(dc,app,7,"React to cursor",0)
+    section(dc,app,8,349,"Behaviour")
+    option_row(dc,app,8,"Pause in fullscreen",1)
+    option_row(dc,app,3,"Start with Windows",2)
+    section(dc,app,25,475,"Display")
+    display_row(dc,app,9)
+    display_row(dc,app,77)
+    let r = sidebar_rect(app,10)
+    let p = centre(r)
+    let applied = app.state.resume && app.state.applied == app.state.draft
+    let c = if applied { wash(app,10,HOT,0x353841) } else { wash(app,10,CORAL,ACCENT_HOVER) }
+    if applied && app.ui.done > 0.0 && !app.ui.reduced {
+        let u = ease((1.25-app.ui.done)/0.22)*ease(app.ui.done/0.16)
+        c = mix_ink(c,0x18493d,(u*256.0).to_u32())
+    }
+    let t = if applied { WHITE } else { 0x230d14 }
+    panel(dc,r.x,r.y,r.w,r.h,14,c,c)
+    if applied {
+        glyph_icon(dc,22,p.x-70,p.y,MINT)
+        text_at(dc,p.x+11,p.y-11,15,600,t,"Wallpaper applied",6)
+    } else { text_at(dc,p.x,p.y-11,15,600,t,"Apply wallpaper",6) }
+}

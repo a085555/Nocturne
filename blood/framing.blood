@@ -45,36 +45,6 @@ priv fn show_source(mut pixels: [u32], grid: Grid, image: Media, offset: i32, ca
         }
     }
 }
-priv fn draw_framing(dc: u64, app: Studio) needs { Gdi } {
-    let crop = app.state.draft.crop
-    text_at(dc, 404, 545, 18, 600, WHITE, "Framing", 0)
-    for k in 0i32..3 {
-        button(dc, 404 + k * 103, 589, 97, 39, if k == 0 { "Fit" } else if k == 1 { "Fill" } else { "Centre" },
-            (k == 0 && !crop.fill) || (k == 1 && crop.fill))
-    }
-    label(dc, 404, 657, "Zoom")
-    text_at(dc, 707, 657, 13, 500, MUTED, "${crop.zoom}%", 2)
-    let n = (crop.zoom.to_i32() - 100) * 303 / 200
-    panel(dc, 404, 686, 303, 4, 4, EDGE, EDGE)
-    if n > 0 { panel(dc, 404, 686, n, 4, 4, CORAL, CORAL) }
-    panel(dc, 397 + n, 681, 14, 14, 14, WHITE, WHITE)
-    text_at(dc, 404, 723, 14, 400, MUTED, "Drag the preview to reposition the image.", 0)
-    text_at(dc, 770, 545, 18, 600, WHITE, "Character style", 0)
-    for k in 0i32..5 {
-        button(dc, 770 + 153 * (k % 2), 589 + 54 * (k / 2), if k == 4 { 298 } else { 145 }, 42,
-            glyph_style(k), crop.style.to_i32() == k)
-    }
-}
-priv fn frame_hit(x: i32, y: i32) -> i32 {
-    if x >= 397 && x <= 713 {
-        if y >= 588 && y < 630 { return 200 + std.num.clamp((x - 404) / 103, 0, 2) }
-        if y >= 671 && y < 704 { return 203 }
-    }
-    if x >= 770 && x <= 1068 && y >= 589 && y < 739 && (y - 589) % 54 < 42 {
-        return 210 + std.num.min(4, (y - 589) / 54 * 2 + (x - 770) / 153)
-    }
-    0
-}
 priv fn duplicate_art(mut app: Studio, lib: Library) {
     if app.edit.loading { return }
     let k = find_art(app.edit, app.state.draft.media)

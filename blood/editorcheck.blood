@@ -17,26 +17,31 @@ priv fn editor_failed(mut log: str, stage: str) -> bool {
 
 // Called only on the disposable, hidden smoke instance. Invoke only known
 // local handlers; never dispatch a hit-test result to an arbitrary command.
+priv fn checked_hit(app: Studio, id: i32, scenes: i32) -> i32 {
+    let p = centre(action_rect(app,id,scenes))
+    hit(app,p.x,p.y,scenes)
+}
+
 priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool needs { Win, Shell, Login, Art, std.tasks.Tasks } {
     if !app.edit.items.is_empty() || app.state.resume || app.full != 0 || !app.walls.surfaces.is_empty() {
         return editor_failed(mut log, "expected empty smoke state")
     }
     let r = app.bounds
-    let center = Point { x: r.x + 380 * r.w / 1120, y: r.y + 266 * r.h / 818 }
+    let center = point_for(app,preview_rect(app))
     let n = count(lib)
     click(mut app, lib, 16, center)
-    if hit(551, 678, app.edit, app.state.draft, n) != 60 { return editor_failed(mut log, "create tab") }
-    if hit(640, 32, app.edit, app.state.draft, n) != 77 { return editor_failed(mut log, "canvas button") }
+    if checked_hit(app,60,n) != 60 { return editor_failed(mut log, "create tab") }
+    if checked_hit(app,77,n) != 77 { return editor_failed(mut log, "canvas button") }
     click(mut app, lib, 77, center)
-    canvas_click(mut app, 810, 618)
+    canvas_action(mut app,320)
     for digit in [49u64, 50, 56, 48, 9, 55, 50, 48, 13] { key(mut app, digit, n) }
     if app.edit.canvas.open || canvas_size(app.state.draft, app.screens) != (1280, 720) { return editor_failed(mut log, "custom canvas") }
     request_item(mut app, lib, -1)
     received(mut app, mut lib, editor_fixture())
     if canvas_size(app.state.draft, app.screens) != (1280, 720) { return editor_failed(mut log, "size before import") }
     click(mut app, lib, 77, center)
-    canvas_click(mut app, 171, 590)
-    canvas_click(mut app, 1020, 493)
+    canvas_action(mut app,300)
+    canvas_action(mut app,325)
     if app.state.draft.crop.width != 0 || app.state.draft.crop.height != 0 { return editor_failed(mut log, "automatic sizing") }
     let first = app.state.draft.media
     if first <= 0 || app.edit.items.len() != 1 || app.edit.items[0].frames != 2 ||
@@ -44,13 +49,13 @@ priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool ne
         return editor_failed(mut log, "import")
     }
     // Exercise slider conversion without initiating Windows mouse capture.
-    if hit(680, 680, app.edit, app.state.draft, n) != 62 { return editor_failed(mut log, "contrast hit") }
+    if checked_hit(app,62,n) != 62 { return editor_failed(mut log, "contrast hit") }
     app.held = 62
     drag(mut app, Point { x: r.x + r.w, y: center.y })
     app.held = 0
     if app.state.draft.contrast != 200 || app.state.draft.brightness != 100 { return editor_failed(mut log, "contrast") }
     click(mut app, lib, 63, center)
-    if hit(380, 266, app.edit, app.state.draft, n) != 71 { return editor_failed(mut log, "sample hit") }
+    if hit(app,centre(preview_rect(app)).x,centre(preview_rect(app)).y,n) != 71 { return editor_failed(mut log, "sample hit") }
     click(mut app, lib, 71, center)
     if !app.edit.picker || app.state.draft.sample != 0xd27534 || app.state.draft.target_area != 0 {
         return editor_failed(mut log, "sample colour")
@@ -91,7 +96,7 @@ priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool ne
     reuse_media(mut slots[0], lib, false)
     if slots[0].render || slots[0].present { return editor_failed(mut log, "held frame reuse") }
 
-    if hit(912, 745, app.edit, app.state.draft, n) != 76 { return editor_failed(mut log, "GIF timeline") }
+    if checked_hit(app,76,n) != 76 { return editor_failed(mut log, "GIF timeline") }
     app.held = 76
     drag(mut app, Point { x: r.x + r.w, y: center.y })
     app.held = 0
@@ -104,16 +109,16 @@ priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool ne
         return editor_failed(mut log, "copy")
     }
     click(mut app, lib, 72, center)
-    if hit(543, 607, app.edit, app.state.draft, n) != 201 { return editor_failed(mut log, "framing hit") }
+    if checked_hit(app,201,n) != 201 { return editor_failed(mut log, "framing hit") }
     click(mut app, lib, 201, center)
     click(mut app, lib, 213, center)
     click(mut app, lib, 13, center)
     click(mut app, lib, 19, center)
-    if app.edit.page != 1 || hit(45, 548, app.edit, app.state.draft, n) != 115 {
+    if app.edit.page != 1 || checked_hit(app,115,n) != 115 {
         return editor_failed(mut log, "originals page")
     }
     click(mut app, lib, 17, center)
-    if hit(415, 548, app.edit, app.state.draft, n) != 81 { return editor_failed(mut log, "library hit") }
+    if checked_hit(app,81,n) != 81 { return editor_failed(mut log, "library hit") }
     click(mut app, lib, 81, center)
     let copy = app.edit.items[1].opts
     if app.edit.tab != 2 || app.state.draft.media != first || app.state.draft.crop != crop_default() ||

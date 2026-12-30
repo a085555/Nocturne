@@ -3,10 +3,12 @@ namespace nocturne
 // Keep unfinished number entry out of the render jobs and saved recipes.
 @derive(Copy)
 priv struct CanvasEditor {
-    open: bool, automatic: bool, width: i32, height: i32, focus: i32, replace: bool, page: i32
+    open: bool, automatic: bool, width: i32, height: i32, replace: bool, page: i32
+    choice: i32, choice_page: i32, locked: bool, anchor_w: i32, anchor_h: i32
 }
 priv fn canvas_editor() -> CanvasEditor {
-    CanvasEditor { open: false, automatic: true, width: 0, height: 0, focus: -1, replace: true, page: 0 }
+    CanvasEditor { open: false, automatic: true, width: 0, height: 0, replace: true, page: 0,
+        choice: 300, choice_page: 0, locked: false, anchor_w: 1, anchor_h: 1 }
 }
 priv fn valid_canvas(w: i32, h: i32) -> bool {
     w >= 128 && h >= 128 && w <= 8192 && h <= 8192 && w * h <= 33554432
@@ -40,180 +42,336 @@ priv fn canvas_preset(k: i32) -> (i32, i32) {
         4 => (3440, 1440), 5 => (3840, 2160), 6 => (1080, 1920), _ => (2160, 3840)
     }
 }
-priv fn canvas_pick(mut c: CanvasEditor, w: i32, h: i32, automatic: bool) {
+priv fn canvas_tip(id: i32) -> str {
+    match id {
+        300 => "Use the selected display, or the primary for All displays",
+        301 | 302 => "Use this monitor's pixel dimensions",
+        303 => "Previous displays", 304 => "Next displays",
+        320 => "Width in pixels", 321 => "Height in pixels",
+        322 => "Swap width and height", 323 => "Lock or unlock aspect ratio",
+        324 => "Discard changes (Esc)", 325 => "Use this size (Enter)", _ => ""
+    }
+}
+priv fn canvas_name(k: i32) -> str {
+    match k {
+        0 => "HD", 1 => "WXGA", 2 => "Full HD", 3 => "QHD",
+        4 => "Ultrawide", 5 => "4K UHD", 6 => "Portrait HD", _ => "Portrait 4K"
+    }
+}
+priv fn canvas_ratio(w: i32, h: i32) -> str {
+    if w <= 0 || h <= 0 { return "" }
+    let a = w
+    let b = h
+    while b > 0 {
+        let next = a % b
+        a = b
+        b = next
+    }
+    "${w / a}:${h / a}"
+}
+priv fn canvas_pages(screens: [Screen]) -> i32 { std.num.max(1, (screens.len().to_i32() + 1) / 2) }
+priv fn canvas_preset_top(app: Studio) -> i32 { 219 + 28 * std.num.min(2, app.screens.len().to_i32()) }
+priv fn canvas_height(app: Studio) -> i32 { canvas_preset_top(app) + 327 }
+priv fn canvas_option(app: Studio, id: i32) -> Rect {
+    let x = popover_x(app)
+    let top = canvas_preset_top(app)
+    let custom = top + 224
+    match id {
+        300 => Rect { x: x + 8, y: 115, w: 280, h: 31 },
+        301 | 302 => Rect { x: x + 8, y: 180 + 28 * (id - 301), w: 280, h: 28 },
+        303 | 304 => Rect { x: x + 230 + (id - 303) * 28, y: 150, w: 26, h: 26 },
+        320 | 321 => Rect { x: x + 16 + 152 * (id - 320), y: custom + 45, w: 112, h: 34 },
+        322 => Rect { x: x + 252, y: custom + 11, w: 28, h: 28 },
+        323 => Rect { x: x + 132, y: custom + 45, w: 32, h: 34 },
+        324 => Rect { x: x + 16, y: custom + 115, w: 114, h: 34 },
+        325 => Rect { x: x + 138, y: custom + 115, w: 142, h: 34 },
+        _ => Rect { x: x + 8, y: top + 28 * (id - 310), w: 280, h: 28 }
+    }
+}
+priv fn canvas_ids(app: Studio) -> Vec<i32> {
+    let ids: Vec<i32> = [300]
+    let pages = canvas_pages(app.screens)
+    if pages > 1 {
+        ids.push(303)
+        ids.push(304)
+    }
+    let page = std.num.min(app.edit.canvas.page, pages - 1)
+    for i in 0i32..2 {
+        if page * 2 + i < app.screens.len().to_i32() { ids.push(301 + i) }
+    }
+    for i in 310i32..318 { ids.push(i) }
+    for i in [322i32, 320, 321, 323, 324, 325] { ids.push(i) }
+    ids
+}
+priv fn canvas_hit(app: Studio, x: i32, y: i32) -> i32 {
+    if x < popover_x(app) || x >= popover_x(app) + 296 || y < 62 || y >= 62 + canvas_height(app) { return -1 }
+    // The keyboard builds a traversal list on Tab. Avoid that allocation
+    // on every mouse move, including when a large canvas is animating.
+    let pages = canvas_pages(app.screens)
+    let page = std.num.min(app.edit.canvas.page, pages - 1)
+    for id in 300i32..326 {
+        if (id > 304 && id < 310) || id == 318 || id == 319 { continue }
+        if (id == 303 || id == 304) && pages <= 1 { continue }
+        if (id == 301 || id == 302) && page * 2 + id - 301 >= app.screens.len().to_i32() { continue }
+        let r = canvas_option(app, id)
+        if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return id }
+    }
+    0
+}
+
+priv fn canvas_pick(mut c: CanvasEditor, w: i32, h: i32, source: i32) {
     c.width = w
     c.height = h
-    c.automatic = automatic
-    c.focus = -1
+    c.choice = source
+    c.choice_page = c.page
+    c.automatic = source == 300
     c.replace = true
+    c.anchor_w = w
+    c.anchor_h = h
+    if !valid_canvas(w, h) { c.locked = false }
 }
 priv fn open_canvas(mut app: Studio) {
     let opening = !app.edit.canvas.open
     let o = app.state.draft
     let (w, h) = canvas_size(o, app.screens)
-    app.edit.canvas = canvas_editor()
-    canvas_pick(mut app.edit.canvas, w, h, !valid_canvas(o.crop.width.to_i32(), o.crop.height.to_i32()))
-    app.edit.canvas.open = opening
+    let c = canvas_editor()
+    c.open = opening
+    c.locked = app.edit.canvas.locked
+    let id = 300i32
+    if valid_canvas(o.crop.width.to_i32(), o.crop.height.to_i32()) {
+        id = 0
+        for i in 0i32..8 {
+            if canvas_preset(i) == (w, h) { id = 310 + i }
+        }
+        if id == 0 {
+            for i in 0..app.screens.len() {
+                if app.screens[i].w == w && app.screens[i].h == h {
+                    c.page = i.to_i32() / 2
+                    id = 301 + i.to_i32() % 2
+                    break
+                }
+            }
+        }
+    }
+    canvas_pick(mut c, w, h, id)
+    app.edit.canvas = c
     app.edit.picker = false
     app.edit.sampling = false
-    app.dirty = true
-}
-priv fn canvas_confirm(mut app: Studio) {
-    let c = app.edit.canvas
-    let (w, h) = if c.automatic { canvas_display(app.state.draft.display, app.screens) } else { (c.width, c.height) }
-    if !valid_canvas(w, h) { return }
-    app.state.draft.crop.width = if c.automatic { 0 } else { c.width.to_i16() }
-    app.state.draft.crop.height = if c.automatic { 0 } else { c.height.to_i16() }
-    app.edit.canvas.open = false
+    app.ui.focus = if opening { 0 } else { 77 }
     app.dirty = true
 }
 
-priv fn canvas_button(dc: u64, app: Studio) needs { Gdi } {
-    if app.edit.tab != 2 { return }
-    let o = app.state.draft
-    let (w, h) = canvas_size(o, app.screens)
-    let mode = if valid_canvas(o.crop.width.to_i32(), o.crop.height.to_i32()) { "Custom" } else { "Auto" }
-    let active = app.edit.canvas.open
-    panel(dc, 430, 17, 369, 34, 12, PANEL, if active { CORAL } else { EDGE })
-    panel(dc, 446, 26, 19, 13, 4, PANEL, WHITE)
-    stroke(dc, 451, 41, 460, 41, 1, WHITE)
-    text_at(dc, 477, 25, 14, 600, WHITE, "Canvas size", 0)
-    text_at(dc, 754, 25, 14, 500, if active { CORAL } else { MUTED }, "$mode   /   $w × $h", 2)
-    let top = if active { 36 } else { 31 }
-    stroke(dc, 772, top, 777, 67 - top, 1, WHITE)
-    stroke(dc, 777, 67 - top, 782, top, 1, WHITE)
-}
-priv fn canvas_panel(dc: u64, app: Studio) needs { Gdi } {
+priv fn canvas_action(mut app: Studio, id: i32) {
+    if !app.edit.canvas.open { return }
     let c = app.edit.canvas
     let (dw, dh) = canvas_display(app.state.draft.display, app.screens)
+    if c.automatic { canvas_pick(mut c, dw, dh, 300) }
+    let pages = canvas_pages(app.screens)
+    c.page = std.num.min(c.page, pages - 1)
+    if id == 300 { canvas_pick(mut c, dw, dh, 300) }
+    else if id == 301 || id == 302 {
+        let i = (c.page * 2 + id - 301).to_u64()
+        if i >= app.screens.len() { return }
+        canvas_pick(mut c, app.screens[i].w, app.screens[i].h, id)
+    } else if id == 303 || id == 304 {
+        c.page = (c.page + pages + (if id == 303 { -1 } else { 1 })) % pages
+    } else if id >= 310 && id <= 317 {
+        let (w, h) = canvas_preset(id - 310)
+        canvas_pick(mut c, w, h, id)
+    } else if id == 320 || id == 321 {
+        c.replace = true
+    } else if id == 322 {
+        let old = c
+        canvas_pick(mut c, old.height, old.width, 0)
+        c.anchor_w = old.anchor_h
+        c.anchor_h = old.anchor_w
+        for k in 0i32..8 {
+            if (c.width, c.height) == canvas_preset(k) { c.choice = k + 310 }
+        }
+    } else if id == 323 {
+        if !c.locked && !valid_canvas(c.width, c.height) { return }
+        c.locked = !c.locked
+        c.anchor_w = c.width
+        c.anchor_h = c.height
+    } else if id == 324 || id == 325 {
+        if id == 325 {
+            if !valid_canvas(c.width, c.height) { return }
+            app.state.draft.crop.width = if c.automatic { 0 } else { c.width.to_i16() }
+            app.state.draft.crop.height = if c.automatic { 0 } else { c.height.to_i16() }
+        }
+        c.open = false
+    } else { return }
+    app.ui.focus = if c.open { id } else { 77 }
+    app.edit.canvas = c
+    app.dirty = true
+}
+
+// Derive every edit from the same integer ratio. Reusing the rounded result
+// slowly distorts the image after alternating width and height adjustments.
+priv fn canvas_number(mut c: CanvasEditor, width: bool, value: i32) {
+    c.automatic = false
+    c.choice = 0
+    c.replace = false
+    if width {
+        c.width = value
+        if c.locked { c.height = (value * c.anchor_h + c.anchor_w / 2) / c.anchor_w }
+    } else {
+        c.height = value
+        if c.locked { c.width = (value * c.anchor_w + c.anchor_h / 2) / c.anchor_h }
+    }
+}
+priv fn canvas_key(mut app: Studio, code: u64) needs { Win } {
+    if !app.edit.canvas.open { return }
+    let id = app.ui.focus
+    if code == 27 {
+        canvas_action(mut app, 324)
+        return
+    }
+    let input = id == 320 || id == 321
+    if code == 9 || (!input && code >= 37 && code <= 40) {
+        let backward = code == 37 || code == 38 || (code == 9 && Win.pressed(16) < 0)
+        app.ui.focus = pop_next(canvas_ids(app), id, backward)
+        app.edit.canvas.replace = true
+        app.dirty = true
+        return
+    }
+    if code == 13 || code == 32 {
+        let same_page = (id != 301 && id != 302) || app.edit.canvas.choice_page == app.edit.canvas.page
+        let selected = code == 13 && id == app.edit.canvas.choice && same_page
+        canvas_action(mut app, if input || selected || id < 300 || id > 325 { 325 } else { id })
+        return
+    }
+    let digit = if code >= 96 && code <= 105 { code - 48 } else { code }
+    if input && code == 65 && Win.pressed(17) < 0 {
+        app.edit.canvas.replace = true
+        app.dirty = true
+        return
+    }
+    if (digit < 48 || digit > 57) && code != 8 && code != 46 && code != 38 && code != 40 { return }
+    let c = app.edit.canvas
+    if c.automatic {
+        let (w, h) = canvas_display(app.state.draft.display, app.screens)
+        canvas_pick(mut c, w, h, 300)
+    }
+    if !input {
+        app.ui.focus = 320
+        c.replace = true
+    }
+    let prior = if id == 321 { c.height } else { c.width }
+    let v = if c.replace { 0 } else { prior }
+    if code == 8 { v /= 10 }
+    else if code == 46 { v = 0 }
+    else if code == 38 || code == 40 {
+        let step: i32 = if Win.pressed(16) < 0 { 10 } else { 1 }
+        v = std.num.clamp(prior + (if code == 38 { step } else { -step }), 0, 8192)
+    } else if v < 10000 { v = v * 10 + digit.to_i32() - 48 }
+    else { return }
+    canvas_number(mut c, id != 321, v)
+    app.edit.canvas = c
+    app.dirty = true
+}
+
+priv fn canvas_line(dc: u64, app: Studio, id: i32, name: str, w: i32, h: i32, checked: bool) needs { Gdi, Art } {
+    let r = canvas_option(app, id)
+    let fill = pop_wash(app, id, if checked { POP_TINT } else { PANEL })
+    panel(dc, r.x, r.y, r.w, r.h, 9, fill, if app.ui.focus == id { CORAL } else { fill })
+    let y = r.y + r.h / 2
+    let shade = if checked { CORAL } else { WHITE }
+    if id <= 302 { glyph_icon(dc, 25, r.x + 17, y, if checked { CORAL } else { MUTED }) }
+    text_at(dc, r.x + (if id <= 302 { 34 } else { 10 }), y - 9, 14, if checked { 600 } else { 400 }, shade, name, 0)
+    mono(dc, r.x + 244, y - 8, 14, if checked { WHITE } else { MUTED }, "$w × $h", 2)
+    if checked { glyph_icon(dc, 22, r.x + 263, y, CORAL) }
+}
+priv fn canvas_icon(dc: u64, app: Studio, id: i32, icon: i32, selected: bool, enabled: bool) needs { Gdi, Art } {
+    let r = canvas_option(app, id)
+    let fill = if enabled { pop_wash(app, id, if selected { POP_TINT } else { PANEL }) } else { PANEL }
+    panel(dc, r.x, r.y, r.w, r.h, 9, fill, if app.ui.focus == id { CORAL } else { fill })
+    let ink = if !enabled { EDGE } else if selected { CORAL } else if app.hover == id { WHITE } else { MUTED }
+    glyph_icon(dc, icon, r.x + r.w / 2, r.y + r.h / 2, ink)
+}
+priv fn canvas_panel(dc: u64, app: Studio) needs { Gdi, Art } {
+    let c = app.edit.canvas
+    let (dw, dh) = canvas_display(app.state.draft.display, app.screens)
+    let (cw, ch) = canvas_size(app.state.draft, app.screens)
     let w = if c.automatic { dw } else { c.width }
     let h = if c.automatic { dh } else { c.height }
     let ok = valid_canvas(w, h)
-    text_at(dc, 27, 479, 20, 600, WHITE, "Canvas size", 0)
-    text_at(dc, 167, 484, 14, 400, MUTED, "Match your display or choose a fixed resolution in pixels.", 0)
-    button(dc, 844, 477, 105, 33, "Cancel", false)
-    panel(dc, 960, 477, 133, 33, 12, if ok { CORAL } else { EDGE }, if ok { CORAL } else { EDGE })
-    text_at(dc, 1026, 485, 14, 600, if ok { 0x10090e } else { MUTED }, "Use size", 6)
-
-    panel(dc, 27, 521, 336, 270, 20, PANEL, EDGE)
-    text_at(dc, 48, 542, 18, 600, WHITE, "Detected displays", 0)
-    button(dc, 48, 577, 294, 42, "Auto   /   $dw × $dh", c.automatic)
-    let pages = std.num.max(1, (app.screens.len().to_i32() + 1) / 2)
+    let x = popover_x(app)
+    let top = canvas_preset_top(app)
+    let y = top + 224
+    pop_base(dc, x, canvas_height(app))
+    text_at(dc, x + 17, 75, 17, 600, WHITE, "Canvas size", 0)
+    mono(dc, x + 278, 79, 14, MUTED, "$cw × $ch", 2)
+    stroke(dc, x + 16, 106, x + 280, 106, 1, EDGE)
+    canvas_line(dc, app, 300, "Automatic", dw, dh, c.automatic)
+    text_at(dc, x + 17, 155, 13, 600, MUTED, "Displays", 0)
+    let pages = canvas_pages(app.screens)
     let page = std.num.min(c.page, pages - 1)
-    for i in 0i32..2 {
-        let k = (page * 2 + i).to_u64()
-        if k >= app.screens.len() { break }
-        let s = app.screens[k]
-        let title = if s.x == 0 && s.y == 0 { "Primary" } else { "Display ${s.id}" }
-        button(dc, 48, 630 + i * 51, 294, 41, "$title   /   ${s.w} × ${s.h}", !c.automatic && s.w == w && s.h == h)
-    }
     if pages > 1 {
-        button(dc, 48, 735, 42, 33, "<", false)
-        text_at(dc, 195, 743, 13, 500, MUTED, "${page + 1} / $pages", 6)
-        button(dc, 300, 735, 42, 33, ">", false)
-    } else {
-        text_at(dc, 48, 744, 13, 400, MUTED, "Auto follows the selected display.", 0)
+        mono(dc, x + 222, 155, 13, MUTED, "${page + 1} / $pages", 2)
+        canvas_icon(dc, app, 303, 18, false, true)
+        canvas_icon(dc, app, 304, 19, false, true)
     }
-
-    panel(dc, 380, 521, 350, 270, 20, PANEL, EDGE)
-    text_at(dc, 401, 542, 18, 600, WHITE, "Presets", 0)
+    for k in 0i32..2 {
+        let i = (page * 2 + k).to_u64()
+        if i >= app.screens.len() { break }
+        let s = app.screens[i]
+        let label = if s.x == 0 && s.y == 0 { "Primary" } else { "Display ${s.id}" }
+        let checked = c.choice == 301 + k && c.choice_page == page && w == s.w && h == s.h
+        canvas_line(dc, app, 301 + k, label, s.w, s.h, checked)
+    }
+    stroke(dc, x + 16, top - 33, x + 280, top - 33, 1, EDGE)
+    text_at(dc, x + 17, top - 25, 13, 600, MUTED, "Presets", 0)
     for i in 0i32..8 {
         let (pw, ph) = canvas_preset(i)
-        button(dc, 401 + 159 * (i % 2), 577 + 50 * (i / 2), 149, 41, "$pw × $ph", !c.automatic && w == pw && h == ph)
+        canvas_line(dc, app, 310 + i, canvas_name(i), pw, ph, c.choice == 310 + i)
     }
-
-    panel(dc, 747, 521, 346, 270, 20, PANEL, EDGE)
-    text_at(dc, 770, 542, 18, 600, WHITE, "Custom size", 0)
-    for i in 0i32..2 {
-        let x = 770 + i * 164
-        let active = c.focus == i
-        let n = if i == 0 { w } else { h }
+    stroke(dc, x + 16, y + 5, x + 280, y + 5, 1, EDGE)
+    text_at(dc, x + 17, y + 17, 14, 600, WHITE, "Custom size", 0)
+    let ratio = if c.locked { canvas_ratio(c.anchor_w, c.anchor_h) } else { canvas_ratio(w, h) }
+    mono(dc, x + 242, y + 18, 13, if c.locked { CORAL } else { MUTED }, ratio, 2)
+    canvas_icon(dc, app, 322, 28, false, true)
+    canvas_icon(dc, app, 323, if c.locked { 26 } else { 27 }, c.locked, c.locked || ok)
+    for k in 0i32..2 {
+        let id = 320 + k
+        let r = canvas_option(app, id)
+        let n = if k == 0 { w } else { h }
         let value = if n == 0 { "" } else { "$n" }
-        label(dc, x, 580, if i == 0 { "Width" } else { "Height" })
-        panel(dc, x, 606, 136, 42, 10, if active && c.replace { 0x422732 } else { 0x121217 }, if active { CORAL } else { EDGE })
-        text_at(dc, x + 68, 616, 17, 600, WHITE, if active && !c.replace { "$value|" } else { value }, 6)
+        let active = app.ui.focus == id
+        let fill = if active && c.replace { POP_TINT } else { pop_wash(app, id, SURFACE) }
+        let warn = n < 128 || n > 8192 || (w <= 8192 && h <= 8192 && w * h > 33554432)
+        panel(dc, r.x, r.y, r.w, r.h, 11, fill, if active || warn { CORAL } else { EDGE })
+        text_at(dc, r.x + 10, r.y + 9, 13, 600, MUTED, if k == 0 { "W" } else { "H" }, 0)
+        mono(dc, r.x + 100, r.y + 9, 14, WHITE, if active && !c.replace { "$value|" } else { value }, 2)
     }
-    text_at(dc, 920, 615, 18, 400, MUTED, "×", 6)
-    button(dc, 770, 661, 300, 38, "Swap width and height", false)
-    let status = if w < 128 || h < 128 || w > 8192 || h > 8192 { "Enter 128 to 8192 pixels per side." }
-        else { "Reduce the size to 33,554,432 pixels or fewer." }
-    text_at(dc, 770, 719, 13, 400, if ok { MUTED } else { CORAL }, if ok { "128 to 8192 pixels per side." } else { status }, 0)
-    text_at(dc, 770, 743, 13, 400, MUTED, "Tab switches fields. Enter confirms.", 0)
+    let status = if !ok {
+        if w < 128 || h < 128 || w > 8192 || h > 8192 { "Each side must be 128–8192 px." }
+        else { "Reduce the total to 33,554,432 px." }
+    } else if c.automatic { "Follows the selected display" }
+        else if w == h { "Square" } else if w > h { "Landscape" } else { "Portrait" }
+    text_at(dc, x + 17, y + 86, 13, 400, if ok { MUTED } else { CORAL }, status, 0)
+    if ok && !c.automatic {
+        let size = (w * h + 50000) / 100000
+        let pixels = if size > 0 { "${size / 10}.${size % 10} MP" } else { "< 0.1 MP" }
+        mono(dc, x + 278, y + 86, 13, MUTED, pixels, 2)
+    }
+    pop_button(dc, app, 324, canvas_option(app, 324), "Cancel", false, true)
+    pop_button(dc, app, 325, canvas_option(app, 325), "Use size", true, ok)
 }
-
-priv fn canvas_click(mut app: Studio, x: i32, y: i32) {
-    if !app.edit.canvas.open { return }
-    if y >= 477 && y < 510 {
-        if x >= 844 && x < 949 { open_canvas(mut app) }
-        else if x >= 960 && x < 1093 { canvas_confirm(mut app) }
-        return
-    }
-    let c = app.edit.canvas
-    let (dw, dh) = canvas_display(app.state.draft.display, app.screens)
-    if c.automatic {
-        c.width = dw
-        c.height = dh
-    }
-    if x >= 48 && x < 342 {
-        let pages = std.num.max(1, (app.screens.len().to_i32() + 1) / 2)
-        c.page = std.num.min(c.page, pages - 1)
-        if y >= 577 && y < 619 { canvas_pick(mut c, dw, dh, true) }
-        else if y >= 630 && y < 722 && (y - 630) % 51 < 41 {
-            let k = (c.page * 2 + (y - 630) / 51).to_u64()
-            if k >= app.screens.len() { return }
-            let s = app.screens[k]
-            canvas_pick(mut c, s.w, s.h, false)
-        } else if pages > 1 && y >= 735 && y < 768 && (x < 90 || x >= 300) {
-            c.page = (c.page + pages + (if x < 90 { -1 } else { 1 })) % pages
-        } else { return }
-    } else if x >= 401 && x < 709 && (x - 401) % 159 < 149 && y >= 577 && y < 768 && (y - 577) % 50 < 41 {
-        let (w, h) = canvas_preset((y - 577) / 50 * 2 + (x - 401) / 159)
-        canvas_pick(mut c, w, h, false)
-    } else if x >= 770 && x < 1070 && y >= 606 && y < 648 && (x < 906 || x >= 934) {
-        c.focus = if x < 906 { 0 } else { 1 }
-        c.replace = true
-    } else if x >= 770 && x < 1070 && y >= 661 && y < 699 {
-        let old = c
-        canvas_pick(mut c, old.height, old.width, false)
-    } else { return }
-    app.edit.canvas = c
-    app.dirty = true
-}
-
-priv fn canvas_key(mut app: Studio, code: u64) {
-    if !app.edit.canvas.open { return }
-    if code == 27 {
-        open_canvas(mut app)
-        return
-    }
-    if code == 13 {
-        canvas_confirm(mut app)
-        return
-    }
-    let c = app.edit.canvas
-    if code == 9 {
-        c.focus = if c.focus == 0 { 1 } else { 0 }
-        c.replace = true
-    } else {
-        let digit = if code >= 96 && code <= 105 { code - 48 } else { code }
-        if (digit < 48 || digit > 57) && code != 8 && code != 46 { return }
-        if c.focus < 0 { c.focus = 0 }
-        if c.automatic {
-            let (w, h) = canvas_display(app.state.draft.display, app.screens)
-            c.width = w
-            c.height = h
-        }
-        let prior = if c.focus == 0 { c.width } else { c.height }
-        let v = if c.replace { 0 } else { prior }
-        if code == 8 { v /= 10 }
-        else if code == 46 { v = 0 }
-        else if v < 10000 { v = v * 10 + digit.to_i32() - 48 }
-        if c.focus == 0 { c.width = v } else { c.height = v }
-        c.automatic = false
-        c.replace = false
-    }
-    app.edit.canvas = c
-    app.dirty = true
+test "locked dimensions round from the original ratio while editing" {
+    let c = canvas_editor()
+    canvas_pick(mut c, 1920, 1080, 312)
+    c.locked = true
+    canvas_number(mut c, true, 1281)
+    assert c.height == 721
+    canvas_number(mut c, false, 720)
+    assert c.width == 1280
+    canvas_number(mut c, true, 0)
+    assert !valid_canvas(c.width, c.height)
+    canvas_number(mut c, true, 3840)
+    assert c.height == 2160
+    assert canvas_ratio(c.width, c.height) == "16:9"
+    assert canvas_ratio(1920, 1080) == "16:9"
 }
 
 test "canvas detection uses physical pixels and custom dimensions stay within budget" {

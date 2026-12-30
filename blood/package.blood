@@ -1,6 +1,6 @@
 Package {
     name: "nocturne"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "nocturne.main"
     ffi: Ffi {
         symbols: [
@@ -8,7 +8,7 @@ Package {
             "GdipCreateImageAttributes", "GdipSetImageAttributesWrapMode", "GdipDisposeImageAttributes", "GdipDrawImageRectRectI", "CreateFileW", "ReadFile", "GetFileSizeEx",
             "GetOpenFileNameW", "PatBlt", "GetSaveFileNameW", "GdipSaveImageToFile", "CommDlgExtendedError", "TextOutW", "GetKeyState",
             "OpenClipboard", "GetClipboardData", "CloseClipboard", "GlobalLock", "GlobalUnlock", "GlobalSize",
-            "SaveDC", "RestoreDC", "IntersectClipRect",
+            "AlphaBlend", "GdipCreateFromHDC", "GdipSetPenLineCap197819", "GdipDrawPath", "SystemParametersInfoW", "SetFocus", "NotifyWinEvent", "SetWindowTextW", "LoadCursorA", "SetCursor", "SaveDC", "RestoreDC", "IntersectClipRect",
             "CreateWaitableTimerExW", "SetWaitableTimer", "SetDIBitsToDevice",
             "AppendMenuW", "BitBlt", "CloseHandle", "CreateCompatibleBitmap",
             "CreateCompatibleDC", "CreateEventA", "CreateFontA", "CreatePen",
@@ -44,7 +44,7 @@ Package {
             "WaitForSingleObject"
         ]
         windows: Link {
-            libs: ["libcmt", "libvcruntime", "libucrt", "user32", "gdi32", "gdiplus", "shell32", "advapi32", "kernel32", "shcore", "comdlg32"]
+            libs: ["libcmt", "libvcruntime", "libucrt", "user32", "gdi32", "gdiplus", "shell32", "advapi32", "kernel32", "shcore", "comdlg32", "msimg32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

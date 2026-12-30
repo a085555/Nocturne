@@ -1,0 +1,282 @@
+namespace nocturne
+
+
+priv fn wash(app: Studio,id: i32,base: u32,highlight: u32) -> u32 {
+    let t = ease(app.ui.hover_time/0.12)
+    let amount = if app.hover == id { t } else if app.ui.previous == id { 1.0-t } else { 0.0 }
+    let c = mix_ink(base,highlight,(amount*256.0).to_u32())
+    if app.ui.press == id { mix_ink(c,BG,(48.0*(1.0-ease(app.ui.press_time/0.10))).to_u32()) } else { c }
+}
+
+priv fn feedback(mut app: Studio, message: str) {
+    app.ui.notice = message.clone()
+    app.ui.toast = 3.4
+    app.dirty = true
+}
+priv fn approach(t: f64, on: bool, step: f64) -> f64 {
+    if t < 0.0 || step >= 1.0 { return if on { 1.0 } else { 0.0 } }
+    if on { std.num.min(1.0,t+step) } else { std.num.max(0.0,t-step) }
+}
+
+// A new scene or layout invalidates all three surfaces. During interaction
+// only repaint the toolbar (1), library (2) or inspector (4) that changed.
+priv fn surface_for(id: i32) -> i32 {
+    if id == 0 || id == 11 || id == 12 || id == 21 || id == 71 || id == 204 || id >= 400 { return 0 }
+    if id == 1 || id == 2 || id == 15 || id == 20 || id == 29 { return 1 }
+    if (id >= 13 && id <= 19) || (id >= 60 && id != 77 && id < 300) { return 2 }
+    4
+}
+priv fn tick_ui(mut app: Studio,lib: Library,cursor: Point,dt: f64) {
+    let r = app.bounds
+    let x = (cursor.x-r.x)*app.ui.w/r.w
+    let y = (cursor.y-r.y)*app.ui.h/r.h
+    let id = if app.full == 0 { hit(app,x,y,count(lib)) } else { 0 }
+    let step = if app.ui.reduced { 1.0 } else { dt }
+    let zones: i32 = if app.dirty { 7 } else if app.sliders_dirty { 4 } else { 0 }
+    let time = app.ui.elapsed
+    app.ui.elapsed += dt
+    if app.hover != id {
+        zones |= surface_for(app.ui.previous) | surface_for(app.hover) | surface_for(id)
+        app.ui.previous = app.hover
+        app.hover = id
+        app.ui.hover_time = 0.0
+        app.dirty = true
+    }
+    if app.ui.hover_time < 0.12 && !app.ui.reduced { zones |= surface_for(app.ui.previous) | surface_for(id) }
+    app.ui.hover_time += dt
+    if app.ui.reduced { app.ui.hover_time = std.num.max(0.12,app.ui.hover_time) }
+    if app.ui.press != 0 {
+        zones |= surface_for(app.ui.press)
+        app.ui.press_time += step
+        if app.ui.press_time >= 0.1 { app.ui.press = 0 }
+        app.dirty = true
+    }
+    let tip = if app.ui.hover_time > 0.53 && app.held == 0 { id } else { 0 }
+    if tip != app.ui.tooltip { app.ui.tooltip = tip
+        zones |= 1
+        app.dirty = true }
+    let focus = app.ui.focus
+    let player = approach(app.ui.player, !app.edit.sampling && app.held != 204 && (id == 11 || id == 12 || id == 21 || id == 204 || focus == 11 || focus == 12 || focus == 204 || app.edit.compare),step/0.15)
+    app.ui.player = player
+    let layer: i32 = if app.edit.canvas.open { 1 } else if app.edit.picker { 2 } else if app.ui.menu { 3 } else { 0 }
+    if layer != 0 && layer != app.ui.layer { app.ui.reveal = 0.0
+        app.ui.layer = layer }
+    let fade = approach(app.ui.reveal,layer != 0,step/0.17)
+    if fade != app.ui.reveal { zones |= 4
+        app.ui.reveal = fade
+        app.dirty = true }
+    if fade == 0.0 { app.ui.layer = 0 }
+    let values = [app.state.draft.track,app.state.draft.auto_pause,app.on_login]
+    for i in 0u64..3 {
+        let t = approach(app.ui.toggles[i],values[i],step/0.145)
+        if t != app.ui.toggles[i] { zones |= 4
+            app.ui.toggles[i] = t
+            app.dirty = true }
+    }
+    if app.ui.swatch != 1.0 { zones |= 4
+        app.ui.swatch = approach(app.ui.swatch,true,step/0.14)
+        app.dirty = true }
+    if app.ui.tab != app.edit.tab {
+        app.ui.slide = if app.ui.tab < 0 { 1.0 } else { 0.0 }
+        app.ui.tab = app.edit.tab
+    }
+    if app.ui.slide < 1.0 { zones |= 2
+        app.ui.slide = approach(app.ui.slide,true,step/0.20)
+        app.dirty = true }
+    if app.ui.saved > 0.0 { app.ui.saved -= dt
+        if app.ui.saved <= 0.0 { zones |= 1 } }
+    if app.ui.toast > 0.0 {
+        app.ui.toast -= dt
+        if app.ui.toast < 0.16 || app.ui.toast > 3.22 { zones |= 1 }
+    }
+    if app.ui.done > 0.0 { app.ui.done -= dt
+        if app.ui.done > 1.0 || app.ui.done < 0.16 { zones |= 4 } }
+    if app.edit.loading && !app.ui.reduced && (time*8.0).to_i32() != (app.ui.elapsed*8.0).to_i32() { zones |= 1 }
+    if !app.edit.notice.is_empty() && !app.edit.loading {
+        let note = app.edit.notice.clone()
+        app.edit.notice = ""
+        feedback(mut app,note)
+        zones |= 1
+    }
+    app.ui.zones = zones
+    if zones != 0 { app.dirty = true }
+}
+
+priv fn tip_for(app: Studio, id: i32) -> str {
+    if id >= 30 && id <= 36 { return "${swatch_name(id-30)} colours" }
+    if id >= 39 && id <= 57 { return colour_tip(id) }
+    if id >= 300 && id < 350 { return canvas_tip(id) }
+    if id >= 100 && id < 126 { return "${title(id-100)}   ·   ${hint(id-100)}" }
+    match id {
+        1 => if app.state.resume { "Hide to the notification area" } else { "Close Nocturne" },
+        2 => "Minimise", 29 => if app.ui.maximized { "Restore window" } else { "Maximise" },
+        3 => "Restore your wallpaper when you sign in",
+        4 => "Reset the current wallpaper settings",
+        5 => "Character size   ·   Smaller characters show finer detail",
+        6 => "Motion speed   ·   100% plays at normal speed",
+        7 => "Let the wallpaper follow your pointer",
+        8 => "Pause each display while a fullscreen app covers it",
+        9 => "Choose which displays receive this wallpaper",
+        10 => "Apply wallpaper", 11 => "Fullscreen   ·   F11", 12 => if app.state.paused { "Play   ·   Space" } else { "Pause   ·   Space" },
+        13 => "Originals", 14 => "Anime", 15 => "Stop wallpaper", 16 => "Create from an image or GIF", 17 => "My Creations",
+        18 => "Previous page", 19 => "Next page", 38 => "Custom colour and accent controls",
+        58 => "Edit character size   ·   40 to 180%", 59 => "Edit motion speed   ·   0.25× to 2.00×",
+        77 => "Canvas size   ·   Choose a monitor, preset or custom size",
+        _ => creator_tip(id)
+    }
+}
+priv fn draw_beacon(dc: u64, app: Studio) needs { Art,Gdi } {
+    let c = if app.state.paused { MUTED } else { MINT }
+    let bg = 0x111217u32
+    panel(dc,180,17,18,18,0,bg,bg)
+    if !app.ui.reduced && !app.state.paused {
+        let t = (0.5+0.5*std.f64.sin(app.ui.elapsed*2.9))
+        let fill = mix_ink(bg,c,(16.0+t*35.0).to_u32())
+        panel(dc,183,20,13,13,13,fill,fill)
+    }
+    panel(dc,186,23,7,7,7,c,c)
+}
+priv fn draw_toolbar(dc: u64, app: Studio) needs { Gdi,Art } {
+    let w = app.ui.w
+    let bg = 0x111217u32
+    panel(dc,0,0,w,TOOLBAR,0,bg,bg)
+    glyph_icon(dc,0,34,26,CORAL)
+    text_at(dc,58,12,19,600,WHITE,"Nocturne",0)
+    stroke(dc,165,16,165,36,1,EDGE)
+    draw_beacon(dc,app)
+    text_at(dc,202,16,14,600,WHITE,scene_name(app),0)
+    let end = if app.state.resume { w-268 } else { w-154 }
+    let id = if app.ui.tooltip == 0 { app.ui.focus } else { app.ui.tooltip }
+    let tip = if id == 11 || id == 12 { "" } else { tip_for(app,id) }
+    let message = if app.edit.loading { if app.edit.pending == -2 { "Saving PNG…" } else { "Opening image…" } }
+        else if app.edit.sampling { "Click a colour in the preview   ·   Esc to cancel" }
+        else if app.ui.toast > 0.0 { app.ui.notice.clone() }
+        else if app.ui.saved > 0.0 && app.ui.tooltip == 0 { "Changes saved" }
+        else if !tip.is_empty() { tip.clone() }
+        else if app.state.resume { "Applied   ·   ${heading_for(app.state.applied,app.edit)}" }
+        else if app.state.paused { "Paused" } else { "" }
+    if !message.is_empty() {
+        let offset = if app.edit.loading && !app.ui.reduced { (app.ui.elapsed*8.0).to_i32()%4 } else { 0 }
+        let y = if app.ui.toast > 0.0 && !app.ui.reduced { ((1.0-ease((3.4-app.ui.toast)/0.16))*5.0).to_i32() } else { 0 }
+        let marks = ["·    ","··   ","···  ","···· "]
+        let status = if app.edit.loading { "${marks[offset.to_u64()]}   $message" } else { message.clone() }
+        let left = if app.state.draft.scene == CREATED { 426 } else { 350 }
+        let saved = Gdi.save(dc)
+        let _ = Gdi.clip(dc,left,1,end+1,TOOLBAR-1)
+        text_at(dc,end,17+y,13,400,if app.ui.toast > 0.0 { WHITE } else { MUTED },status,2)
+        let _ = Gdi.restore(dc,saved)
+    }
+    if app.state.resume {
+        let r = action_rect(app,15,25)
+        let fill = wash(app,15,PANEL,HOT)
+        panel(dc,r.x,r.y,r.w,r.h,10,fill,fill)
+        text_at(dc,centre(r).x,17,13,600,WHITE,"Stop wallpaper",6)
+    }
+    for key in [2i32,29,1] {
+        let b = action_rect(app,key,25)
+        let fill = wash(app,key,bg,if key == 1 { 0xb12439 } else { HOT })
+        panel(dc,b.x,b.y,b.w,b.h,0,fill,fill)
+        glyph_icon(dc,if key == 29 && app.ui.maximized { 37 } else { key },centre(b).x,26,0xced0dc)
+    }
+    stroke(dc,0,TOOLBAR-1,w,TOOLBAR-1,1,0x202127)
+}
+
+priv fn gallery(dc: u64,images: [Sheet],app: Studio) needs { Gdi,Win,Art } {
+    let d = dock(app)
+    let tab = app.edit.tab
+    let scenes = images.len().to_i32()
+    let labels = ["Originals","Anime","Create","My Creations"]
+    let nums = [15i32,scenes-15,0,app.edit.items.len().to_i32()]
+    for id in [13i32,14,17,16] {
+        let k = library_tab(id)
+        let r = strip_rect(app,id)
+        let cy = centre(r).y
+        let active = tab == k
+        let color = if active { WHITE } else { wash(app,id,MUTED,WHITE) }
+        let x = r.x+2
+        if id == 16 { glyph_icon(dc,23,x+8,cy,CORAL) }
+        text_at(dc,if id == 16 { x+22 } else { x },cy-10,14,600,color,labels[k.to_u64()],0)
+        if k != 2 && nums[k.to_u64()] > 0 {
+            mono(dc,r.x+r.w-5,cy-6,13,if active { CORAL } else { MUTED },"${nums[k.to_u64()]}",2)
+        }
+        if active {
+            let width = if id == 16 { 64 } else if k == 3 && nums[3] == 0 { 84 } else { r.w-6 }
+            let line_w = (width.to_f64()*ease(app.ui.slide)).to_i32()
+            panel(dc,x,cy+16,line_w,2,0,CORAL,CORAL)
+        }
+    }
+    let pages = page_count(app.edit,scenes)
+    if pages > 1 {
+        for id in [18i32,19] {
+            let r = strip_rect(app,id)
+            let bg = wash(app,id,BG,HOT)
+            panel(dc,r.x,r.y,r.w,r.h,9,bg,bg)
+            glyph_icon(dc,id,centre(r).x,centre(r).y,WHITE)
+        }
+        mono(dc,d.x+d.w-56,d.y-35,13,MUTED,"${app.edit.page+1} / $pages",6)
+    }
+    if tab >= 2 { creation_panel(dc,app)
+        return }
+    for k in 0i32..10 {
+        let n = app.edit.page*10+k
+        if n >= total_in(tab,scenes) { break }
+        let i = card_id(tab,n)
+        let t = images[i.to_u64()]
+        let r = card_rect(d,k)
+        let chosen = i == app.state.draft.scene
+        let edge = if chosen { CORAL } else { wash(app,100+i,BG,0x797d8a) }
+        let area = box(r.x,r.y,r.w,r.h-26)
+        let w = std.num.min(area.w,area.h*25/12)
+        let h = std.num.min(area.h,area.w*12/25)
+        panel(dc,area.x,area.y,area.w,area.h,10,0,0)
+        let _ = Gdi.stretch(dc,area.x+(area.w-w)/2,area.y+(area.h-h)/2,w,h,t.dc,0,0,t.w,t.h,0xcc0020)
+        outline(dc,area,12,0xffffffff,0,2.0)
+        if edge != BG { outline(dc,inset(area,-1),13,0xffffffff,edge,1.65) }
+        text_at(dc,r.x+1,r.y+r.h-21,13,if chosen { 600 } else { 400 },if chosen { WHITE } else { wash(app,i+100,0xbcc0cd,WHITE) },title(i),0)
+        if app.state.resume && app.state.applied.scene == i { glyph_icon(dc,22,r.x+r.w-9,r.y+r.h-12,MINT) }
+    }
+}
+
+priv fn draw_layer(dc: u64,app: Studio) needs { Gdi,Art,Win } {
+    if app.ui.layer != 3 {
+        let x = rail(app)
+        panel(dc,x,TOOLBAR,app.ui.w-x,app.ui.h-TOOLBAR,0,0x131419,0x131419)
+    }
+    if app.ui.layer == 3 { monitor_menu(dc,app) }
+    else if app.ui.layer == 1 { canvas_panel(dc,app) }
+    else { colour_panel(dc,app) }
+}
+priv fn draw_workspace(studio: Sheet, images: [Sheet], app: Studio) needs { Gdi,Win,Art } {
+    let dc = studio.dc
+    let w = app.ui.w
+    let h = app.ui.h
+    let saved = map_sheet(studio,w,h)
+    let zones = app.ui.zones
+    if (zones & 1) != 0 { draw_toolbar(dc,app) }
+    if (zones & 2) != 0 {
+        let top = dock(app).y-54
+        panel(dc,0,top,rail(app),h-top,0,BG,BG)
+        gallery(dc,images,app)
+    }
+    if (zones & 4) != 0 && (app.ui.layer == 0 || app.ui.layer == 3 || app.ui.reveal < 1.0) { draw_inspector(dc,app) }
+    let id = app.ui.focus
+    if app.ui.layer == 0 && id > 0 && id != 11 && id != 12 && (zones & surface_for(id)) != 0 {
+        let r = action_rect(app,id,images.len().to_i32())
+        if r.w > 0 { outline(dc,inset(r,if r.y == 1 { 4 } else { -3 }),12,0xffffffff,0xff9cae,1.5) }
+    }
+    if app.ui.layer != 0 && (zones & 4) != 0 {
+        if app.ui.reveal >= 1.0 { draw_layer(dc,app) }
+        else {
+            let a = w-rail(app)
+            let layer = sheet((a*studio.w+w-1)/w,studio.h)
+            let restore = map_sheet(layer,a,h)
+            let _ = Gdi.origin(layer.dc,w-a,0,0)
+            let _ = Gdi.blit(layer.dc,w-a,0,a,h,dc,w-a,0,0xcc0020)
+            draw_layer(layer.dc,app)
+            let _ = Gdi.alpha(dc,w-a,TOOLBAR,a,h-TOOLBAR,layer.dc,w-a,TOOLBAR,a,h-TOOLBAR,(ease(app.ui.reveal)*255.0).to_u32()<<16)
+            let _ = Gdi.restore(layer.dc,restore)
+            dispose(layer)
+        }
+    }
+    let _ = Gdi.restore(dc,saved)
+}

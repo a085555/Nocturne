@@ -1,0 +1,173 @@
+namespace nocturne
+
+// The UI is measured in 96-DPI units. Bitmaps and HWNDs stay in physical
+// pixels. The same rectangles drive painting, focus and pointer input.
+priv struct Workspace {
+    w: i32, h: i32, dpi: i32, zones: i32, proxy: u64, reduced: bool, maximized: bool, normal: Rect, start: Rect
+    focus: i32, press: i32, tooltip: i32, previous: i32, named: i32, edit_value: i32, digits: str
+    menu: bool, first: i32, layer: i32, reveal: f64, elapsed: f64, player: f64
+    hover_time: f64, press_time: f64, saved: f64, notice: str, toast: f64, done: f64
+    toggles: Vec<f64>, swatch: f64, tab: i32, slide: f64, last_down: u32, last_pos: Point
+}
+priv fn box(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
+priv fn empty_box() -> Rect { box(0,0,0,0) }
+priv fn inset(r: Rect, amount: i32) -> Rect {
+    box(r.x + amount, r.y + amount, r.w - amount * 2, r.h - amount * 2)
+}
+priv fn in_box(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+}
+priv fn centre(r: Rect) -> Point { Point { x: r.x + r.w / 2, y: r.y + r.h / 2 } }
+priv fn extent_ui(mut ui: Workspace, r: Rect, dpi: i32) {
+    ui.dpi = std.num.max(96, dpi)
+    let fit = std.num.min(ui.dpi.to_f64()/96.0, std.num.min(r.w.to_f64()/1024.0,r.h.to_f64()/720.0))
+    ui.w = std.num.max(1024, std.f64.round(r.w.to_f64() / fit).to_i32())
+    ui.h = std.num.max(720, std.f64.round(r.h.to_f64() / fit).to_i32())
+}
+priv fn workspace(r: Rect, dpi: i32, reduced: bool) -> Workspace {
+    let ui = Workspace { w: 0, h: 0, dpi, zones: 7, proxy: 0, reduced, maximized: false, normal: r, start: r,
+        focus: 0, press: 0, tooltip: 0, previous: 0, named: 0, edit_value: 0, digits: "",
+        menu: false, first: 0, layer: 0, reveal: 0.0, elapsed: 0.0, player: 0.0,
+        hover_time: 0.0, press_time: 0.0, saved: 0.0, notice: "", toast: 0.0, done: 0.0,
+        toggles: [-1.0,-1.0,-1.0], swatch: -1.0, tab: -1, slide: 1.0, last_down: 0, last_pos: Point { x: 0, y: 0 } }
+    extent_ui(mut ui, r, dpi)
+    ui
+}
+priv fn rail(app: Studio) -> i32 {
+    app.ui.w - std.num.clamp(app.ui.w * 27 / 100, 312, 350)
+}
+priv fn dock(app: Studio) -> Rect {
+    let h = std.num.clamp((app.ui.h - 20) * 28 / 100, 196, 264)
+    box(20,app.ui.h-h-14,rail(app)-40,h)
+}
+priv fn stage(app: Studio) -> Rect { box(0,TOOLBAR,rail(app),dock(app).y - TOOLBAR - 54) }
+
+priv fn swatch_x(app: Studio, k: i32) -> i32 {
+    let left = rail(app) + 37
+    left + (app.ui.w - left - 37) * k / 7
+}
+priv fn inspector_y(app: Studio, y: i32) -> i32 {
+    TOOLBAR + y + y * std.num.min(190,app.ui.h-720) / 600
+}
+priv fn sidebar_rect(app: Studio, id: i32) -> Rect {
+    let x = rail(app) + 23
+    let w = app.ui.w - x - 23
+    if id >= 30 && id <= 36 { return box(swatch_x(app,id-30)-15,inspector_y(app,92)-15,30,30) }
+    match id {
+        4 => box(x+w-66,inspector_y(app,25)-14,70,28),
+        38 => box(swatch_x(app,7)-15,inspector_y(app,92)-15,30,30),
+        5 => box(x,inspector_y(app,157)-13,w,26),
+        6 => box(x,inspector_y(app,267)-13,w,26),
+        7 => box(x,inspector_y(app,301)-15,w,30),
+        8 => box(x,inspector_y(app,390)-15,w,30),
+        3 => box(x,inspector_y(app,427)-15,w,30),
+        9 => box(x,inspector_y(app,523)-18,w,37),
+        77 => box(x,inspector_y(app,569)-18,w,37),
+        10 => box(x,app.ui.h-66,w,44),
+        58 => box(x+w-64,inspector_y(app,127)-13,64,26),
+        59 => box(x+w-64,inspector_y(app,237)-13,64,26),
+        _ => empty_box()
+    }
+}
+
+priv fn library_tab(id: i32) -> i32 { if id < 15 { id - 13 } else { id - 14 } }
+priv fn strip_rect(app: Studio,id: i32) -> Rect {
+    let r = dock(app)
+    let y = r.y - 45
+    let end = r.x + r.w
+    match id {
+        13 => box(18,y,86,34), 14 => box(128,y,70,34), 17 => box(222,y,112,34),
+        16 => box(364,y,94,34), 18 => box(end-116,y+2,30,30), 19 => box(end-28,y+2,30,30),
+        _ => empty_box()
+    }
+}
+priv fn card_rect(r: Rect, slot: i32) -> Rect {
+    let x = slot % 5
+    let y = slot / 5
+    let left = x*(r.w+12)/5
+    let top = y*(r.h+8)/2
+    box(r.x+left, r.y+top, (x+1)*(r.w+12)/5-left-12,(r.h-8)/2)
+}
+priv fn monitor_rect(app: Studio, k: i32) -> Rect {
+    let rows = std.num.min(app.screens.len().to_i32()+1,8)
+    let r = sidebar_rect(app,9)
+    let y = r.y - rows*37 - 16
+    if k < 0 { return box(r.x,y,r.w,rows*37+10) }
+    if k >= rows { return empty_box() }
+    box(r.x+5,y+5+k*37,r.w-10,37)
+}
+priv fn action_rect(app: Studio,id: i32,scenes: i32) -> Rect {
+    let w = app.ui.w
+    if id == 1 { return box(w-46,1,45,TOOLBAR-2) }
+    if id == 29 { return box(w-92,1,46,TOOLBAR-2) }
+    if id == 2 { return box(w-138,1,46,TOOLBAR-2) }
+    if id == 15 && app.state.resume { return box(w-260,10,106,32) }
+    if id == 11 || id == 12 { return player_rect(app,id) }
+    if id == 13 || id == 14 || id == 16 || id == 17 { return strip_rect(app,id) }
+    if id == 18 || id == 19 {
+        if page_count(app.edit,scenes) > 1 { return strip_rect(app,id) }
+        return empty_box()
+    }
+    if id >= 100 && id < 126 {
+        let i = id-100
+        if i < scenes && collection(i) == app.edit.tab && ordinal(i)/10 == app.edit.page { return card_rect(dock(app), ordinal(i)%10) }
+        return empty_box()
+    }
+    if id >= 60 && id != 77 && app.edit.tab >= 2 { return creator_rect(app,id) }
+    sidebar_rect(app,id)
+}
+priv fn resize_handle(x: i32,y: i32,w: i32,h: i32) -> i32 {
+    let a: i32 = if x < 5 { 1 } else if x >= w-5 { 2 } else { 0 }
+    let b: i32 = if y < 5 { 4 } else if y >= h-5 { 8 } else { 0 }
+    if a+b == 0 { 0 } else { 400+a+b }
+}
+priv fn hit(app: Studio, x: i32, y: i32, scenes: i32) -> i32 {
+    if x < 0 || y < 0 || x >= app.ui.w || y >= app.ui.h { return 0 }
+    let edge = resize_handle(x,y,app.ui.w,app.ui.h)
+    if edge != 0 && !app.ui.maximized { return edge }
+    if y < TOOLBAR {
+        for id in [1i32,29,2,15] { if in_box(action_rect(app,id,scenes),x,y) { return id } }
+        return 20
+    }
+    if x >= rail(app) {
+        if app.edit.canvas.open { return std.num.max(0,canvas_hit(app,x,y)) }
+        if app.edit.picker { return std.num.max(0,colour_hit(app,x,y)) }
+        if app.ui.menu {
+            for k in 0i32..8 { if in_box(monitor_rect(app,k),x,y) { return 350+k } }
+            return 0
+        }
+        for id in [3i32,4,5,6,7,8,9,10,30,31,32,33,34,35,36,38,58,59,77] {
+            if in_box(sidebar_rect(app,id),x,y) { return id }
+        }
+        return 0
+    }
+    if in_box(stage(app),x,y) {
+        if app.state.draft.scene == CREATED && app.edit.sampling && in_box(preview_rect(app),x,y) { return 71 }
+        for id in [11i32,12] { if in_box(player_rect(app,id),x,y) { return id } }
+        if app.state.draft.scene == CREATED && app.edit.advanced && app.edit.tab == 2 && !app.edit.picker && in_box(preview_rect(app),x,y) { return 204 }
+        return 21
+    }
+    if y < dock(app).y {
+        for id in [13i32,14,16,17,18,19] { if in_box(action_rect(app,id,scenes),x,y) { return id } }
+        return 0
+    }
+    if app.edit.tab >= 2 { return creator_hit(app,x,y) }
+    for slot in 0i32..10 {
+        let k = app.edit.page*10 + slot
+        if k >= total_in(app.edit.tab,scenes) { break }
+        if in_box(card_rect(dock(app),slot),x,y) { return 100+card_id(app.edit.tab,k) }
+    }
+    0
+}
+
+test "gallery layout and ordering keep the optional scene private" {
+    for width in [672i32,858,1517] {
+        let r = box(20,600,width,205)
+        for slot in 0i32..10 {
+            let b = card_rect(r,slot)
+            assert b.x >= r.x && b.x+b.w <= r.x+r.w && b.y+b.h <= r.y+r.h
+        }
+    }
+    for i in 0i32..26 { assert card_id(collection(i),ordinal(i)) == i }
+    assert total_in(1,25) == 10 && total_in(1,26) == 11
+}

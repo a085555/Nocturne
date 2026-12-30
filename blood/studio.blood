@@ -1,6 +1,10 @@
 namespace nocturne
 
 priv extern service Gdi {
+    fn alpha(dc: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, sw: i32, sh: i32, blend: u32) -> i32 = "AlphaBlend"
+    fn graphics(dc: u64, mut graphics: u64) -> i32 = "GdipCreateFromHDC"
+    fn cap(pen: u64, a: i32, b: i32, dash: i32) -> i32 = "GdipSetPenLineCap197819"
+    fn path(dc: u64, pen: u64, path: u64) -> i32 = "GdipDrawPath"
     fn save(dc: u64) -> i32 = "SaveDC"
     fn restore(dc: u64, saved: i32) -> i32 = "RestoreDC"
     fn clip(dc: u64, x: i32, y: i32, right: i32, bottom: i32) -> i32 = "IntersectClipRect"
@@ -53,7 +57,25 @@ priv fn dispose(s: Sheet) needs { Gdi } {
 priv fn bgr(c: u32) -> u32 {
     ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255)
 }
-priv fn panel(dc: u64, x: i32, y: i32, w: i32, h: i32, radius: i32, fill: u32, edge: u32) needs { Gdi } {
+// One neutral ramp, one interaction accent. Technical values use Consolas.
+priv const BG: u32 = 0x0d0e12
+priv const SURFACE: u32 = 0x15161b
+priv const PANEL: u32 = 0x1e2027
+priv const HOT: u32 = 0x292b34
+priv const EDGE: u32 = 0x2c2e36
+priv const WHITE: u32 = 0xf2f3f7
+priv const MUTED: u32 = 0xa2a6b3
+priv const CORAL: u32 = 0xff6078
+priv const ACCENT_HOVER: u32 = 0xff788f
+priv const MINT: u32 = 0x69d6b0
+priv const TOOLBAR: i32 = 52
+
+priv fn panel(dc: u64, x: i32, y: i32, w: i32, h: i32, radius: i32, fill: u32, edge: u32) needs { Gdi, Art } {
+    if w <= 0 || h <= 0 { return }
+    if radius >= 4 && w > 2 && h > 2 {
+        outline(dc, box(x,y,w,h), radius, fill, edge, 1.0)
+        return
+    }
     let brush = Gdi.brush(bgr(fill))
     let pen = Gdi.pen(0, 1, bgr(edge))
     let ob = Gdi.select(dc, brush)
@@ -74,8 +96,10 @@ priv fn stroke(dc: u64, x: i32, y: i32, a: i32, b: i32, width: i32, color: u32) 
     let _ = Gdi.dispose(pen)
 }
 
-priv fn text_at(dc: u64, x: i32, y: i32, size: i32, weight: i32, color: u32, value: str, align: u32) needs { Gdi } {
-    let font = Gdi.font(-size, 0, 0, 0, if weight >= 600 { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, c"Segoe UI")
+priv fn typeset(dc: u64, x: i32, y: i32, size: i32, weight: i32, color: u32, value: str, align: u32, fixed: bool) needs { Gdi } {
+    let font = if fixed { Gdi.font(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, c"Consolas") }
+        else if weight >= 600 { Gdi.font(-size, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, c"Segoe UI Semibold") }
+        else { Gdi.font(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, c"Segoe UI") }
     let old = Gdi.select(dc, font)
     let _ = Gdi.foreground(dc, bgr(color))
     let _ = Gdi.align(dc, align)
@@ -85,39 +109,33 @@ priv fn text_at(dc: u64, x: i32, y: i32, size: i32, weight: i32, color: u32, val
     let _ = Gdi.dispose(font)
 }
 
-priv const WHITE: u32 = 0xf5f5fa
-priv const MUTED: u32 = 0xb4b4c3
-priv const CORAL: u32 = 0xff6376
-priv const PANEL: u32 = 0x1c1c24
-priv const EDGE: u32 = 0x34343e
-
+priv fn text_at(dc: u64, x: i32, y: i32, size: i32, weight: i32, color: u32, value: str, align: u32) needs { Gdi } {
+    typeset(dc,x,y,size,weight,color,value,align,false)
+}
+priv fn mono(dc: u64, x: i32, y: i32, size: i32, color: u32, value: str, align: u32) needs { Gdi } {
+    typeset(dc,x,y,size,400,color,value,align,true)
+}
 priv fn label(dc: u64, x: i32, y: i32, value: str) needs { Gdi } {
-    text_at(dc, x, y, 14, 400, WHITE, value, 0)
+    text_at(dc,x,y,14,400,WHITE,value,0)
 }
-priv fn toggle(dc: u64, x: i32, y: i32, on: bool) needs { Gdi } {
-    let fill = if on { CORAL } else { 0x464651 }
-    panel(dc, x, y, 36, 20, 20, fill, fill)
-    panel(dc, x + (if on { 19 } else { 3 }), y + 3, 14, 14, 14, WHITE, WHITE)
-}
-priv fn slider(dc: u64, y: i32, caption: str, value: str, amount: i32) needs { Gdi } {
-    label(dc, 774, y - 29, caption)
-    text_at(dc, 1072, y - 29, 14, 400, MUTED, value, 2)
-    panel(dc, 774, y, 298, 4, 4, 0x454550, 0x454550)
-    if amount > 0 { panel(dc, 774, y, amount, 4, 4, CORAL, CORAL) }
-    panel(dc, 767 + amount, y - 5, 14, 14, 14, WHITE, WHITE)
-}
-
 priv fn display_name(screens: [Screen], target: i32) -> str {
-    if target == 0 { return "All displays   /   ${screens.len()} connected" }
+    if target == 0 { return "All displays" }
     for s in screens {
-        if s.id == target { return "Display $target   /   ${s.w} x ${s.h}   /   ${s.dpi * 100 / 96}%" }
+        if s.id == target { return "Display $target   ·   ${s.w} × ${s.h}" }
     }
-    "Display $target   /   disconnected"
+    "Display $target   ·   Disconnected"
 }
-
-priv fn card(i: i32, _personal: bool) -> Rect {
-    let k = ordinal(i) % 10
-    Rect { x: 27 + k % 5 * 216, y: 521 + k / 5 * 142, w: 202, h: 128 }
+priv fn heading_for(o: Options, ed: Editor) -> str {
+    let at = if o.scene == CREATED { find_art(ed, o.media) } else { -1 }
+    if at < 0 { title(o.scene) } else { clipped(basename(ed.items[at.to_u64()].path), 24) }
+}
+priv fn scene_name(app: Studio) -> str { heading_for(app.state.draft, app.edit) }
+priv fn map_sheet(s: Sheet, w: i32, h: i32) -> i32 needs { Gdi } {
+    let saved = Gdi.save(s.dc)
+    let _ = Gdi.mapping(s.dc, 8)
+    let _ = Gdi.extent(s.dc, w, h, 0)
+    let _ = Gdi.viewport(s.dc, s.w, s.h, 0)
+    saved
 }
 
 priv fn thumbnails(lib: Library) -> Vec<Sheet> needs { Art, Gdi, Win } {
@@ -125,157 +143,11 @@ priv fn thumbnails(lib: Library) -> Vec<Sheet> needs { Art, Gdi, Win } {
     let m = motion()
     for i in 0..count(lib) {
         m.time = if i == 9 { 0.24 } else { 1.74 }
-        let r = card(i, count(lib) == 26)
-        let tile = sheet(r.w - 4, r.h - 35)
-        let f = frame(lib, tile.w * 3, tile.h * 3, 5)
+        let tile = sheet(300, 144)
+        let f = frame(lib, 600, 288, 5)
         paint(mut f, lib, i, m, 0, 1.0)
         show_frame(tile.dc, f, 0, 0, tile.w, tile.h)
         images.push(tile)
     }
     images
-}
-
-priv fn eye_icon(dc: u64) needs { Gdi } {
-    panel(dc, 27, 28, 32, 13, 14, WHITE, WHITE)
-    panel(dc, 31, 25, 24, 19, 18, WHITE, WHITE)
-    panel(dc, 34, 25, 18, 18, 18, 0xff3854, 0xff3854)
-    panel(dc, 41, 27, 4, 14, 4, 0x12070a, 0x12070a)
-    panel(dc, 38, 28, 3, 3, 3, WHITE, WHITE)
-}
-
-priv fn draw_card(dc: u64, images: [Sheet], s: Settings, hover: i32, i: i32) needs { Gdi } {
-    let tile = images[i.to_u64()]
-    let r = card(i, images.len() == 26)
-    let selected = s.draft.scene == i
-    let edge = if selected { CORAL } else if hover == i + 100 { 0x898997 } else { EDGE }
-    panel(dc, r.x - 1, r.y - 1, r.w + 2, r.h + 2, 16, edge, edge)
-    panel(dc, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 13, PANEL, PANEL)
-    let _ = Gdi.blit(dc, r.x + 2, r.y + 2, tile.w, tile.h, tile.dc, 0, 0, 0xcc0020)
-    text_at(dc, r.x + 12, r.y + r.h - 26, 14, 600, WHITE, title(i), 0)
-    let n = ordinal(i) + 1
-    let num = if n < 10 { "0$n" } else { "$n" }
-    text_at(dc, r.x + r.w - 11, r.y + r.h - 24, 12, 400, MUTED, num, 2)
-}
-
-priv fn draw_apply(dc: u64, hover: i32) needs { Gdi } {
-    panel(dc, 774, 394, 298, 44, 15, if hover == 10 { 0xff8292 } else { CORAL }, CORAL)
-    text_at(dc, 923, 404, 16, 600, 0x10090e, "Apply wallpaper", 6)
-}
-
-priv fn gallery(dc: u64, images: [Sheet], app: Studio) needs { Gdi, Win } {
-    let s = app.state
-    let tab = app.edit.tab
-    let page = app.edit.page
-    let scenes = images.len().to_i32()
-    if tab == 2 { canvas_button(dc, app) }
-    if app.edit.canvas.open { canvas_panel(dc, app)
-        return
-    }
-    if app.edit.picker {
-        colour_panel(dc, app)
-        return
-    }
-    text_at(dc, 27, 479, 20, 600, WHITE, "Library", 0)
-    let labels = ["Originals   15", "Anime   ${scenes - 15}", "Create", "My Creations"]
-    for i in 0i32..4 {
-        let x = 108 + i * 118
-        if tab == i { panel(dc, x, 478, 116, 30, 12, EDGE, EDGE) }
-        text_at(dc, x + 58, 484, 13, 600, if tab == i { WHITE } else { MUTED }, labels[i.to_u64()], 6)
-    }
-    let pages = page_count(app.edit, scenes)
-    if pages > 1 {
-        button(dc, 588, 478, 30, 30, "<", false)
-        text_at(dc, 652, 484, 13, 500, MUTED, "${page + 1} / $pages", 6)
-        button(dc, 685, 478, 30, 30, ">", false)
-    }
-    if s.resume {
-        text_at(dc, 945, 483, 14, 400, MUTED, "Active   /   ${title(s.applied.scene)}", 2)
-        button(dc, 960, 478, 133, 30, "Stop wallpaper", false)
-    }
-    if tab >= 2 { creation_panel(dc, app)
-    } else {
-        for i in 0..scenes {
-            if collection(i) == tab && ordinal(i) / 10 == page { draw_card(dc, images, s, app.hover, i) }
-        }
-    }
-}
-
-priv fn slider_area() -> Rect { Rect { x: 764, y: 158, w: 318, h: 98 } }
-
-priv fn draw_sliders(dc: u64, o: Options) needs { Gdi } {
-    let r = slider_area()
-    panel(dc, r.x, r.y, r.w, r.h, 0, PANEL, PANEL)
-    slider(dc, 192, "Character size", "${o.size}%", (o.size - 40) * 298 / 140)
-    let speed = if o.speed % 100 == 0 { "${o.speed / 100}x" } else if o.speed % 100 < 10 { "${o.speed / 100}.0${o.speed % 100}x" } else { "${o.speed / 100}.${o.speed % 100}x" }
-    slider(dc, 242, "Motion speed", speed, (o.speed - 25) * 298 / 175)
-}
-
-priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: i32) needs { Gdi } {
-    panel(dc, 0, 0, 1120, 818, 0, 0x101015, EDGE)
-    eye_icon(dc)
-    text_at(dc, 71, 17, 24, 600, WHITE, "Nocturne", 0)
-    stroke(dc, 184, 25, 184, 43, 1, EDGE)
-    text_at(dc, 204, 25, 14, 400, MUTED, "ASCII wallpapers   /   Blood 0.3.0", 0)
-    label(dc, 827, 25, "Start with Windows")
-    toggle(dc, 966, 24, on_login)
-    stroke(dc, 1039, 34, 1052, 34, 2, WHITE)
-    stroke(dc, 1080, 28, 1092, 40, 2, WHITE)
-    stroke(dc, 1092, 28, 1080, 40, 2, WHITE)
-    panel(dc, 753, 67, 340, 397, 26, PANEL, EDGE)
-    text_at(dc, 774, 82, 18, 600, WHITE, "Customize", 0)
-    text_at(dc, 1065, 87, 13, 400, MUTED, "Reset", 2)
-    button(dc, 774, 120, 78, 31, "Colour +", false)
-    if o.palette == 7 { panel(dc, 780, 147, 66, 3, 2, o.custom.to_u32(), o.custom.to_u32()) }
-    for k in 0i32..7 {
-        let x = 877 + k * 30
-        if o.palette == k {
-            panel(dc, x - 13, 123, 26, 26, 26, WHITE, WHITE)
-            panel(dc, x - 11, 125, 22, 22, 22, PANEL, PANEL)
-        }
-        let c = if k == 0 { 0xe590eb } else { tint(k) }
-        panel(dc, x - 9, 127, 18, 18, 18, c, c)
-        if k == 0 { panel(dc, x - 5, 131, 10, 10, 10, 0x78d8fa, 0x78d8fa) }
-    }
-    draw_sliders(dc, o)
-    label(dc, 774, 267, "React to cursor")
-    toggle(dc, 1036, 266, o.track)
-    label(dc, 774, 297, "Pause in full screen")
-    toggle(dc, 1036, 296, o.auto_pause)
-    stroke(dc, 774, 332, 1072, 332, 1, EDGE)
-    panel(dc, 774, 344, 298, 39, 12, 0x292932, 0x292932)
-    panel(dc, 789, 358, 15, 10, 2, 0x292932, WHITE)
-    stroke(dc, 794, 370, 800, 370, 1, WHITE)
-    label(dc, 815, 354, display_name(screens, o.display))
-    stroke(dc, 1046, 361, 1052, 367, 1, WHITE)
-    stroke(dc, 1052, 367, 1058, 361, 1, WHITE)
-    draw_apply(dc, hover)
-}
-
-priv fn overlay(dc: u64, s: Settings, ed: Editor) needs { Gdi } {
-    if s.draft.scene == CREATED { panel(dc, 39, 79, 122, 26, 8, 0x14141a, EDGE) }
-    panel(dc, 48, 89, 7, 7, 7, CORAL, CORAL)
-    text_at(dc, 63, 84, 12, 500, WHITE, if ed.compare { "ORIGINAL" } else if s.paused { "PAUSED" } else { "LIVE  PREVIEW" }, 0)
-    panel(dc, 683, 81, 36, 36, 14, PANEL, PANEL)
-    stroke(dc, 695, 105, 707, 93, 1, WHITE)
-    stroke(dc, 695, 105, 695, 100, 1, WHITE)
-    stroke(dc, 695, 105, 700, 105, 1, WHITE)
-    stroke(dc, 707, 93, 702, 93, 1, WHITE)
-    stroke(dc, 707, 93, 707, 98, 1, WHITE)
-    let at = if s.draft.scene == CREATED { find_art(ed, s.draft.media) } else { -1 }
-    let heading = if at < 0 { title(s.draft.scene) } else { clipped(basename(ed.items[at.to_u64()].path), 32) }
-    let message = if ed.sampling { "Click the colour you want to change. Press Esc to cancel." }
-        else if ed.compare { "Original image. Choose Back to ASCII to continue editing." }
-        else if at >= 0 && ed.tab == 2 { "Your changes are saved automatically in My Creations." }
-        else { hint(s.draft.scene) }
-    text_at(dc, 48, 390, 25, 600, WHITE, heading, 0)
-    text_at(dc, 48, 426, 14, 400, MUTED, message, 0)
-    panel(dc, 676, 407, 40, 40, 14, PANEL, PANEL)
-    if s.paused {
-        stroke(dc, 692, 421, 701, 427, 2, WHITE)
-        stroke(dc, 701, 427, 692, 433, 2, WHITE)
-        stroke(dc, 692, 433, 692, 421, 2, WHITE)
-    } else {
-        stroke(dc, 693, 421, 693, 433, 1, WHITE)
-        stroke(dc, 699, 421, 699, 433, 1, WHITE)
-    }
 }

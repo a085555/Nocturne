@@ -1,0 +1,237 @@
+namespace nocturne
+
+priv fn preview_options(app: Studio) -> Options {
+    let o = app.state.draft
+    if o.scene == CREATED && o.crop.width == 0 {
+        let (w, h) = canvas_size(o, app.screens)
+        o.crop.width = std.num.min(32767, w).to_i16()
+        o.crop.height = std.num.min(32767, h).to_i16()
+    }
+    o
+}
+
+// The preview uses the wallpaper's aspect, crop, live quality level and
+// glyph settings. Limit the smaller in-window pass to its own pixel budget,
+// not the aspect of a fixed 16:9 render target.
+priv fn preview_extent(w: i32, h: i32, full: bool, level: i32) -> (i32, i32) {
+    let (rw, rh) = live_scale(w, h, level)
+    if full { return (rw, rh) }
+    let k = std.num.min(1.0, std.f64.sqrt(1440000.0 / rw.to_f64() / rh.to_f64()))
+    (std.num.max(1, std.f64.round(rw.to_f64() * k).to_i32()), std.num.max(1, std.f64.round(rh.to_f64() * k).to_i32()))
+}
+
+priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, cursor: Point) {
+    tick_ui(mut app, lib, cursor, dt)
+    if app.edit.picker { colour_plane(mut app.edit) }
+    let o = preview_options(app)
+    if app.edit.compare && o.scene == CREATED { o.crop.style = -1 }
+    let big = app.full != 0
+    let (w, h) = canvas_size(o, app.screens)
+    let (rw, rh) = preview_extent(w, h, big, app.pace.level)
+    let ow = slot.frame.grid.width
+    let oh = slot.frame.grid.height
+    let prev_ch = slot.frame.grid.ch
+    fit_job(mut slot, lib, rw, rh, live_detail(o.size, app.pace.level))
+    let resized = ow != slot.frame.grid.width || oh != slot.frame.grid.height || prev_ch != slot.frame.grid.ch
+    let rerender = !slot.ready || resized || slot.choice != o || slot.gaze.time != app.gaze.time || !app.state.paused
+    let switched = slot.choice.scene != o.scene || (o.scene == CREATED && slot.choice.media != o.media)
+    if switched && slot.ready && !app.ui.reduced && !big { slot.fade_until = app.ui.elapsed + SCENE_FADE }
+    let fading = slot.fade_until > 0.0
+    if app.ui.elapsed >= slot.fade_until || app.ui.reduced || big { slot.fade_until = 0.0 }
+    slot.redraw = app.dirty || app.sliders_dirty || app.hover != app.painted_hover || fading ||
+        slot.player != app.ui.player || slot.tooltip != app.ui.tooltip
+    slot.player = app.ui.player
+    slot.tooltip = app.ui.tooltip
+    if !app.state.paused {
+        let r = app.bounds
+        let b = app.big
+        let (x, y) = if big {
+            let area = art_bounds(box(b.x, b.y, b.w, b.h), w, h)
+            (axis(cursor.x, area.x, area.w), axis(cursor.y, area.y, area.h))
+        } else {
+            preview_target(preview_rect(app), (cursor.x - r.x).to_f64() * app.ui.w.to_f64() / r.w.to_f64(),
+                (cursor.y - r.y).to_f64() * app.ui.h.to_f64() / r.h.to_f64())
+        }
+        advance(mut app.gaze, dt, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
+    }
+    queue(mut slot, o, app.gaze, rerender)
+    if !rerender { slot.present = slot.redraw }
+}
+
+// The gradient is generated from a clean copy of just the overlapping rows.
+// This leaves the wallpaper, export buffer and transition capture untouched.
+@overflow(wrap)
+priv fn darken_strip(mut band: [u32], src: [u32], first: i32, width: i32, height: i32) {
+    for y in 0..height {
+        let v = (y + 1).to_f64() / height.to_f64()
+        let a = 256 - (228.0 * ease(v * 1.25)).to_u32()
+        let row = (y * width).to_u64()
+        let input = first.to_u64() + row
+        for x in 0..width.to_u64() {
+            let c = src[input + x]
+            band[row + x] = ((((c & 0xff00ff) * a) >> 8) & 0xff00ff) | ((((c & 0xff00) * a) >> 8) & 0xff00)
+        }
+    }
+}
+
+priv fn transport_button(dc: u64, app: Studio, id: i32) needs { Art, Gdi } {
+    let r = player_rect(app, id)
+    let x = r.x + r.w / 2
+    let y = r.y + r.h / 2
+    let down = app.ui.press == id
+    let c = if down { CORAL } else { WHITE }
+    let back = wash(app, id, 0x141519, 0x363841)
+    let pad = if down { 2 } else { 0 }
+    panel(dc, r.x + pad, r.y + pad, r.w - pad * 2, r.h - pad * 2, 16, back,
+        if app.ui.focus == id { CORAL } else { 0x3a3c45 })
+    let g = vector_pen(dc, x, y)
+    if id == 11 {
+        icon_lines(g, c.to_i32(), [-7,-2,-7,-7, -7,-7,-2,-7, 2,-7,7,-7, 7,-7,7,-2,
+            -7,2,-7,7, -7,7,-2,7, 2,7,7,7, 7,7,7,2])
+    } else if app.state.paused {
+        shape(g, c.to_i32(), [-4.5,-7.5, 8.0,0.0, -4.5,7.5])
+    } else {
+        for u in [-3.5f64, 3.5] {
+            line(g, c.to_i32(), 2.75, u, -5.5, u, 5.5, 255)
+        }
+    }
+    end_vector(g)
+}
+
+priv fn player_text(app: Studio) -> str {
+    if app.ui.focus == 204 { return "Use the arrow keys to reposition the image." }
+    if app.edit.compare { return "Original image" }
+    if app.state.paused { return "Paused" }
+    if app.state.draft.scene == CREATED {
+        if app.edit.advanced { return "Drag to reposition the image." }
+        let (w, h) = canvas_size(app.state.draft, app.screens)
+        return "$w × $h"
+    }
+    if !app.state.draft.track { return "Cursor interaction off" }
+    hint(app.state.draft.scene)
+}
+
+priv fn player_content(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
+    let bottom = r.y + r.h
+    let name = scene_name(app)
+    let saved = Gdi.save(dc)
+    let _ = Gdi.clip(dc, r.x, r.y, r.x + r.w - 114, bottom)
+    text_at(dc, r.x + 21, bottom - 60, 20, 600, WHITE, name, 0)
+    text_at(dc, r.x + 21, bottom - 33, 14, 400, 0xc3c6cf, player_text(app), 0)
+    let _ = Gdi.restore(dc, saved)
+    transport_button(dc, app, 12)
+    transport_button(dc, app, 11)
+    let tip = app.ui.tooltip
+    if tip == 11 || tip == 12 {
+        let full = tip == 11
+        let right = r.x + r.w - (if full { 16 } else { 58 })
+        let w = if full { 137 } else { 116 }
+        let caption = if full { "Full screen" } else if app.state.paused { "Play" } else { "Pause" }
+        panel(dc, right - w, bottom - 94, w, 31, 11, PANEL, EDGE)
+        text_at(dc, right - w + 10, bottom - 87, 13, 500, WHITE, caption, 0)
+        mono(dc, right - 10, bottom - 86, 12, MUTED, if full { "F11" } else { "Space" }, 2)
+    }
+}
+
+priv fn draw_player(mut view: Viewport, app: Studio) needs { Win, Art, Gdi } {
+    let opacity = (ease(app.ui.player) * 255.0 + 0.5).to_u32()
+    if opacity == 0 { return }
+    let s = stage(app)
+    let r = player_bounds(app)
+    let tile = view.tile
+    let hud = view.hud
+    let a = view.art
+    let end = std.num.clamp(device_coord(r.y + r.h - s.y, s.h, tile.h), hud.h, tile.h)
+    let top = end - hud.h
+    let _ = Gdi.blit(hud.dc, 0, 0, hud.w, hud.h, tile.dc, 0, top, 0xcc0020)
+    let first = std.num.max(top, a.y)
+    let rows = std.num.min(end, a.y + a.h) - first
+    if rows > 0 {
+        let n = (rows * a.w).to_u64()
+        if view.band.len() != n { view.band = Vec.filled(n, 0) }
+        darken_strip(mut view.band, view.samples, (first - a.y) * a.w, a.w, rows)
+        preview_pixels(hud.dc, a.x, first - top, a.w, rows, view.band)
+    }
+    let saved = Gdi.save(hud.dc)
+    let _ = Gdi.mapping(hud.dc, 8)
+    let _ = Gdi.extent(hud.dc, s.w, s.h, 0)
+    let _ = Gdi.viewport(hud.dc, tile.w, tile.h, 0)
+    let _ = Gdi.origin(hud.dc, s.x, s.y + device_coord(top, tile.h, s.h), 0)
+    player_content(hud.dc, app, r)
+    let _ = Gdi.restore(hud.dc, saved)
+    if opacity == 255 || Gdi.alpha(tile.dc, 0, top, hud.w, hud.h, hud.dc, 0, 0, hud.w, hud.h, opacity << 16) == 0 {
+        let _ = Gdi.blit(tile.dc, 0, top, hud.w, hud.h, hud.dc, 0, 0, 0xcc0020)
+    }
+    if (r.w == s.w && r.h == s.h) && (a.w != tile.w || a.h != tile.h) { view.clear_matte = true }
+}
+
+priv fn merge_preview(studio: Sheet, view: Viewport) needs { Gdi } {
+    let _ = Gdi.blit(studio.dc, view.left, view.top, view.tile.w, view.tile.h, view.tile.dc, 0, 0, 0xcc0020)
+}
+
+priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images: [Sheet]) needs { Art, Win, Gdi, std.tasks.Tasks } {
+    if app.full != 0 {
+        // Never fade back from a stale windowed preview on return from F11.
+        view.scene = -1
+        view.prev = []
+        view.mix = []
+        return
+    }
+    let chrome = app.dirty || app.sliders_dirty
+    if chrome { draw_workspace(studio, images, app) }
+    fit_view(mut view, app, f)
+    mix_preview(mut view, app, f)
+    draw_player(mut view, app)
+    if app.ui.focus == 204 {
+        outline(view.tile.dc, inset(view.art,3),6,0xffffffff,0xff9cae,1.5)
+        view.clear_matte = true
+    }
+    if !app.ui.reduced && !app.state.paused {
+        let saved = map_sheet(studio,app.ui.w,app.ui.h)
+        draw_beacon(studio.dc,app)
+        let _ = Gdi.restore(studio.dc,saved)
+    }
+    if chrome { merge_preview(studio, view) }
+}
+
+priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet, _personal: bool) needs { Win, Gdi } {
+    if app.full != 0 {
+        let dc = Win.dc(app.full)
+        let b = app.big
+        let (w, h) = canvas_size(app.state.draft, app.screens)
+        let r = art_bounds(box(0, 0, b.w, b.h), w, h)
+        if r.w < b.w {
+            let _ = Win.black(dc, 0, 0, r.x, b.h, 0x42)
+            let _ = Win.black(dc, r.x + r.w, 0, b.w - r.x - r.w, b.h, 0x42)
+        }
+        if r.h < b.h {
+            let _ = Win.black(dc, 0, 0, b.w, r.y, 0x42)
+            let _ = Win.black(dc, 0, r.y + r.h, b.w, b.h - r.y - r.h, 0x42)
+        }
+        show_frame(dc, f, r.x, r.y, r.w, r.h)
+        let _ = Win.free(app.full, dc)
+    } else {
+        let dc = Win.dc(app.hwnd)
+        if app.dirty || app.sliders_dirty {
+            let _ = Gdi.blit(dc, 0, 0, studio.w, studio.h, studio.dc, 0, 0, 0xcc0020)
+        } else {
+            let _ = Gdi.blit(dc, view.left, view.top, view.tile.w, view.tile.h, view.tile.dc, 0, 0, 0xcc0020)
+            if !app.ui.reduced && !app.state.paused {
+                let x = device_coord(180,app.ui.w,studio.w)
+                let y = device_coord(17,app.ui.h,studio.h)
+                let _ = Gdi.blit(dc,x,y,device_coord(18,app.ui.w,studio.w),device_coord(18,app.ui.h,studio.h),studio.dc,x,y,0xcc0020)
+            }
+        }
+        let _ = Win.free(app.hwnd, dc)
+    }
+    app.sliders_dirty = false
+    app.painted_hover = app.hover
+    app.dirty = false
+}
+
+test "preview resolution respects the canvas and the gallery budget" {
+    assert preview_extent(3840, 2160, false, 0) == (1600, 900)
+    assert preview_extent(1080, 1920, false, 0) == (900, 1600)
+    assert preview_extent(1280, 720, false, 0) == (1280, 720)
+    assert preview_extent(3840, 2160, true, 1) == (2560, 1440)
+}

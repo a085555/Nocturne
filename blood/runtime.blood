@@ -1,88 +1,5 @@
 namespace nocturne
 
-priv fn preview_options(app: Studio) -> Options {
-    let o = app.state.draft
-    if o.scene == CREATED && o.crop.width == 0 {
-        let (w, h) = canvas_size(o, app.screens)
-        o.crop.width = std.num.min(32767, w).to_i16()
-        o.crop.height = std.num.min(32767, h).to_i16()
-    }
-    o
-}
-priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, cursor: Point) {
-    if app.edit.picker { colour_plane(mut app.edit) }
-    let o = preview_options(app)
-    if app.edit.compare && o.scene == CREATED { o.crop.style = -1 }
-    let big = app.full != 0
-    let r = app.bounds
-    let px = (cursor.x - r.x) * 1120 / r.w
-    let py = (cursor.y - r.y) * 818 / r.h
-    app.hover = if big { 0 } else { hover_target(hit(px, py, app.edit, o, count(lib)), o.scene) }
-    if app.state.paused && !app.dirty && !app.sliders_dirty {
-        if app.hover != app.painted_hover { slot.present = true }
-        return
-    }
-    let b = app.big
-    let w: i32 = if big { b.w } else { 1600 }
-    let h: i32 = if big { b.h } else { 900 }
-    let (rw, rh) = if big { live_scale(w, h, app.pace.level) } else { (w, h) }
-    fit_job(mut slot, lib, rw, rh, live_detail(o.size, app.pace.level))
-    if !app.state.paused {
-        let (x, y) = if big {
-            (axis(cursor.x, b.x, b.w), axis(cursor.y, b.y, b.h))
-        } else {
-            preview_target((cursor.x - r.x).to_f64() * 1120.0 / r.w.to_f64(), (cursor.y - r.y).to_f64() * 818.0 / r.h.to_f64())
-        }
-        advance(mut app.gaze, dt, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
-    }
-    queue(mut slot, o, app.gaze, true)
-}
-
-priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images: [Sheet]) needs { Win, Gdi, std.tasks.Tasks } {
-    if app.full != 0 { return }
-    if app.dirty {
-        controls(studio.dc, app.screens, app.state.draft, app.on_login, app.hover)
-        gallery(studio.dc, images, app)
-        panel(studio.dc, 27, 67, 706, 397, 0, 0, EDGE)
-    } else {
-        if app.sliders_dirty { draw_sliders(studio.dc, app.state.draft) }
-        if app.hover != app.painted_hover {
-            redraw_hover(studio.dc, images, app, app.painted_hover)
-            redraw_hover(studio.dc, images, app, app.hover)
-        }
-        if app.state.paused && !app.sliders_dirty { return }
-    }
-    preview(mut view, f, app.state, app.edit)
-}
-
-priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet, personal: bool) needs { Win, Gdi } {
-    if app.full != 0 {
-        let dc = Win.dc(app.full)
-        show_frame(dc, f, 0, 0, app.big.w, app.big.h)
-        let _ = Win.free(app.full, dc)
-        app.dirty = false
-        return
-    }
-    let r = app.bounds
-    let dc = Win.dc(app.hwnd)
-    if app.dirty {
-        let _ = Win.filter(dc, 4)
-        let _ = Gdi.stretch(dc, 0, 0, r.w, r.h, studio.dc, 0, 0, 1120, 818, 0xcc0020)
-    } else if app.sliders_dirty || app.painted_hover != app.hover {
-        let _ = Win.filter(dc, 4)
-        if app.sliders_dirty { present_region(dc, studio, r, slider_area()) }
-        if app.painted_hover != app.hover {
-            present_hover(dc, studio, r, app.painted_hover, personal)
-            present_hover(dc, studio, r, app.hover, personal)
-        }
-    }
-    app.sliders_dirty = false
-    app.painted_hover = app.hover
-    let _ = Gdi.blit(dc, view.left, view.top, view.tile.w, view.tile.h, view.tile.dc, 0, 0, 0xcc0020)
-    let _ = Win.free(app.hwnd, dc)
-    app.dirty = false
-}
-
 priv fn refresh(mut app: Studio) needs { Win, Shell } {
     let screens = displays()
     let changed = app.screens != screens
@@ -90,6 +7,10 @@ priv fn refresh(mut app: Studio) needs { Win, Shell } {
         app.screens = move screens
         if app.full != 0 { full_screen(mut app) }
         app.bounds = bounds(app.screens[0])
+        app.ui.maximized = false
+        app.ui.normal = app.bounds
+        extent_ui(mut app.ui,app.bounds,app.screens[0].dpi)
+        hide_popovers(mut app)
         let r = app.bounds
         let _ = Win.position(app.hwnd, 0, r.x, r.y, r.w, r.h, 0x14)
         app.dirty = true
@@ -127,15 +48,17 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
     }
     let screens = displays()
     let primary = screens[0]
-    let r = bounds(primary)
+    let r = if smoke { box(0,0,1232,844) } else { bounds(primary) }
     let hwnd = window(r, false)
     if hwnd == 0 { return 3 }
-    let app = Studio { hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
+    let ui = workspace(r,if smoke { 96 } else { primary.dpi },smoke || reduced_motion())
+    let app = Studio { ui, hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
         pace: pace(), edit, on_login: !smoke && !gallery_test && login(exe, false), hidden: false, done: false, dirty: true, sliders_dirty: false, repaint: true,
         hover: 0, painted_hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
+    if !smoke { app.ui.proxy = Win.create(0,c"BUTTON",c"Nocturne",0x5001000b,0,0,0,0,hwnd,0,Win.module(0),0) }
     select_scene(mut app, state.draft.scene)
     if !app.edit.notice.is_empty() { app.edit.tab = 2 }
-    let studio = sheet(1120, 818)
+    let studio = sheet(r.w,r.h)
     let view = viewport(r.w, r.h)
     let images = thumbnails(lib)
     let jobs: Vec<Job> = [job(lib, 1600, 900, state.draft.size)]
@@ -144,13 +67,15 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
         let _ = plan(mut app, mut jobs, lib, true, Point { x: 0, y: 0 }, 0.0)
         render_jobs(mut jobs, lib)
         compose(app, jobs[0].frame, mut view, studio, images)
-        let _ = Gdi.stretch(studio.dc, 28, 68, 704, 395, view.tile.dc, 0, 0, view.tile.w, view.tile.h, 0xcc0020)
+        merge_preview(studio,view)
         capture_sheet(studio, "studio.bgra")?
         let log = "scenes=${count(lib)}\nscreens=${app.screens.len()}\n"
         for s in app.screens { log.push("${display_name(app.screens, s.id)}  (${s.x},${s.y})\n") }
+        let workspace_ok = workspace_check(mut app,lib,images,mut log)? && inspect_commands(lib,mut log)
         // Exercise the actual message queue without changing user preferences.
-        let x = (275 * r.w / 1120).to_u64()
-        let y = (490 * r.h / 818).to_u64()
+        let tab = centre(strip_rect(app,14))
+        let x = tab.x.to_u64()
+        let y = tab.y.to_u64()
         let _ = Win.post(hwnd, 513, 1, x | (y << 16))
         let _ = Win.post(hwnd, 514, 0, x | (y << 16))
         let _ = Win.post(hwnd, 256, 50, 0)
@@ -180,7 +105,7 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
             good = probe_media(fixture, mut app, mut lib, mut view, studio, images, mut jobs, mut log)?
         }
         std.sys.Fs.write_atomic("smoke.txt", log)?
-        if !good || !controls_ok { return 5 }
+        if !good || !controls_ok || !workspace_ok { return 5 }
         app.done = true
     } else {
         if state.resume {
@@ -217,6 +142,7 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
         while !app.done && Win.window(hwnd) != 0 {
             if signal != 0 && Win.wait(signal, 0) == 0 { open_studio(mut app) }
             events(mut app, lib)
+            announce_focus(mut app)
             if app.done && sent && app.edit.pending <= 0 {
                 app.done = false
                 let _ = Win.popup(hwnd, c"Finish or cancel the open image dialog before exiting.", c"Nocturne", 64)
@@ -243,18 +169,18 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
             let dt = (start - last).to_f64() / hz
             last = start
             if (start - check).to_f64() > hz * 2.0 {
-                let old_w = app.bounds.w
-                let old_h = app.bounds.h
                 refresh(mut app)
-                if app.bounds.w != old_w || app.bounds.h != old_h {
-                    dispose(view.tile)
-                    view = viewport(app.bounds.w, app.bounds.h)
-                }
+                app.ui.reduced = reduced_motion()
                 check = start
             }
             let cursor = Point { x: 0, y: 0 }
             let _ = Win.cursor(mut cursor)
             if app.held != 0 { drag(mut app, cursor) }
+            if studio.w != app.bounds.w || studio.h != app.bounds.h {
+                dispose(studio)
+                studio = sheet(app.bounds.w,app.bounds.h)
+                app.dirty = true
+            }
             let shown = !app.hidden && Win.minimized(hwnd) == 0
             let key_id = load_key(app, shown)
             if key_id != app.pace.key {
@@ -271,7 +197,7 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 render_jobs(mut jobs, lib)
                 if jobs[0].present { compose(app, jobs[0].frame, mut view, studio, images) }
                 let render_end = ticks()
-                if !app.state.paused { wait_frame(timer, deadline, hz) }
+                wait_frame(timer,deadline,hz)
                 let copy_start = ticks()
                 present(mut app, jobs, view, studio, count(lib) == 26)
                 if !app.state.paused && app.held == 0 && !app.edit.loading {
@@ -320,7 +246,10 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 saved = snapshot(app.state)
             }
             if changed != 0 && (start - changed).to_f64() > hz * 0.4 {
-                if !(persist(path, saved, app.edit.items) ?? false) && report {
+                if persist(path, saved, app.edit.items) ?? false {
+                    app.ui.saved = 1.6
+                    app.dirty = true
+                } else if report {
                     let _ = Win.popup(hwnd, c"Settings could not be saved. Run Nocturne from a writable folder.", c"Nocturne", 48)
                     report = false
                 }
@@ -338,7 +267,7 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
     if app.full != 0 { let _ = Win.destroy(app.full) }
     let _ = Win.destroy(hwnd)
     for image in images { dispose(image) }
-    dispose(view.tile)
+    dispose_view(view)
     dispose(studio)
     0
 }

@@ -5,7 +5,7 @@ priv fn capture_editor(name: str, mut app: Studio, lib: Library, mut view: Viewp
     let _ = plan(mut app, mut jobs, lib, true, Point { x: 0, y: 0 }, 0.0)
     render_jobs(mut jobs, lib)
     compose(app, jobs[0].frame, mut view, studio, images)
-    let _ = Gdi.stretch(studio.dc, 28, 68, 704, 395, view.tile.dc, 0, 0, view.tile.w, view.tile.h, 0xcc0020)
+    merge_preview(studio,view)
     capture_sheet(studio, name)?
 }
 
@@ -13,6 +13,7 @@ priv fn capture_editor(name: str, mut app: Studio, lib: Library, mut view: Viewp
 // attach a wallpaper, or open an interactive file dialog in this mode.
 priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: Viewport, studio: Sheet, images: [Sheet],
     mut jobs: Vec<Job>, mut log: str) -> bool needs { Art, MediaIO, ExportIO, Gdi, Win, Clock, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    app.ui = workspace(app.bounds,96,true)
     app.edit = editor("")
     app.state = initial()
     lib.imports.clear()
@@ -27,7 +28,8 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     for i in 0..before.len() {
         if before[i] == jobs[0].frame.pixels[i] { continue }
         changed += 1
-        if i % 1600 < 540 || i % 1600 > 1060 { outside += 1 }
+        let stride = jobs[0].frame.grid.width.to_u64()
+        if stride == 1600 && jobs[0].frame.grid.height == 900 && (i % stride < 540 || i % stride > 1060) { outside += 1 }
     }
     log.push("iris_pixels=$changed outside=$outside\n")
     if changed < 100 || outside != 0 { return false }
@@ -41,7 +43,7 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     received(mut app, mut lib, Loaded { path: file.clone(), image })
     capture_editor("create.bgra", mut app, lib, mut view, studio, images, mut jobs)?
     let first = signature(jobs[0].frame.pixels)
-    if save_pixels(std.sys.utf8_to_utf16_nul("ascii.png"), jobs[0].frame.pixels, 1600, 900) != 1 { return false }
+    if save_pixels(std.sys.utf8_to_utf16_nul("ascii.png"), jobs[0].frame.pixels, jobs[0].frame.grid.width, jobs[0].frame.grid.height) != 1 { return false }
     dump_pixels("ascii.bgra", jobs[0].frame.pixels)?
     let recipe = app.state.draft
     let o = preview_options(app)
@@ -65,14 +67,16 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     app.gaze.time = 1.2
     capture_editor("framing.bgra", mut app, lib, mut view, studio, images, mut jobs)?
     let second = signature(jobs[0].frame.pixels)
-    if save_pixels(std.sys.utf8_to_utf16_nul("pan.png"), jobs[0].frame.pixels, 1600, 900) != 1 { return false }
+    if save_pixels(std.sys.utf8_to_utf16_nul("pan.png"), jobs[0].frame.pixels, jobs[0].frame.grid.width, jobs[0].frame.grid.height) != 1 { return false }
     app.edit.tab = 3
     capture_editor("library.bgra", mut app, lib, mut view, studio, images, mut jobs)?
     let serialized = encode(app.state)
     serialized.push(creation_line(app.edit.items[0]))
     let saved = editor(serialized)
     if decode(serialized, 25) != app.state || saved.items.len() != 1 || saved.items[0].opts != recipe { return false }
-    let proof = frame(lib, 1600, 900, cell(1600, 900, 65))
+    let pw = jobs[0].frame.grid.width
+    let ph = jobs[0].frame.grid.height
+    let proof = frame(lib,pw,ph,cell(pw,ph,65))
     let picture = lib.imports[0].image
     let unique: std.Set<u64> = std.Set.new<u64>()
     let limit = std.num.min(96, picture.ends.len())
@@ -85,7 +89,7 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
         artwork(mut proof, lib, o, m, 1.0, pos)
         let _ = unique.insert(signature(proof.pixels))
         if k == limit / 2 {
-            if save_pixels(std.sys.utf8_to_utf16_nul("middle.png"), proof.pixels, 1600, 900) != 1 { return false }
+            if save_pixels(std.sys.utf8_to_utf16_nul("middle.png"), proof.pixels, pw, ph) != 1 { return false }
             let still = o
             still.effect = 1
             still.still = pos.to_i16()
