@@ -22,28 +22,39 @@ priv fn viewport(w: i32, h: i32) -> Viewport needs { Win, Gdi } {
         samples: Vec.filled((tw * th).to_u64(), 0) }
 }
 
-priv fn downsample(mut view: Viewport, src: [u32]) {
+// Four 8-bit channels sum to at most 1020. Red and blue have eight
+// unused bits between them, so these pairwise sums stay within a u32.
+@overflow(wrap)
+priv fn sample_rows(mut out: [u32], first: u64, width: u64, rows: [u64], cols: [u64], src: [u32]) {
     let k: u64 = 0
-    for j in 0..view.tile.h.to_u64() {
-        let hi = view.rows[j * 2] * 1600
-        let lo = view.rows[j * 2 + 1] * 1600
-        for i in 0..view.tile.w.to_u64() {
-            let x = view.cols[i * 2]
-            let y = view.cols[i * 2 + 1]
+    for j in first..(first + out.len() / width) {
+        let hi = rows[j * 2] * 1600
+        let lo = rows[j * 2 + 1] * 1600
+        for i in 0..width {
+            let x = cols[i * 2]
+            let y = cols[i * 2 + 1]
             let a = src[hi + x]
             let b = src[hi + y]
             let c = src[lo + x]
             let d = src[lo + y]
             let rb = (a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff)
             let green = (a & 0xff00) + (b & 0xff00) + (c & 0xff00) + (d & 0xff00)
-            view.samples[k] = ((rb >> 2) & 0xff00ff) | ((green >> 2) & 0xff00)
+            out[k] = ((rb >> 2) & 0xff00ff) | ((green >> 2) & 0xff00)
             k += 1
         }
     }
 }
 
-priv fn preview(mut view: Viewport, f: Frame, s: Settings) needs { Gdi, Win } {
-    downsample(mut view, f.pixels)
+priv fn downsample(mut dst: [u32], width: u64, rows: [u64], cols: [u64], src: [u32]) needs { std.tasks.Tasks } {
+    // Whole rows let every worker reuse the same horizontal sampling table.
+    let band = std.num.max(32, (dst.len() / width + 7) / 8)
+    std.tasks.par_for_chunks_mut(mut dst, width * band) { i, mut chunk =>
+        sample_rows(mut chunk, i * band, width, rows, cols, src)
+    }
+}
+
+priv fn preview(mut view: Viewport, f: Frame, s: Settings) needs { Gdi, Win, std.tasks.Tasks } {
+    downsample(mut view.samples, view.tile.w.to_u64(), view.rows, view.cols, f.pixels)
     let t = view.tile
     let header = Header { size: 40, width: t.w, height: -t.h, planes: 1, bits: 32, compression: 0,
         length: 0, xp: 0, yp: 0, used: 0, important: 0 }

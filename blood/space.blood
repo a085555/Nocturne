@@ -1,16 +1,30 @@
 namespace nocturne
 
 priv fn stars(mut pixels: [u32], grid: Grid, m: Motion, rate: f64) {
-    for j in 0..grid.rows {
-        for i in 0..grid.cols {
-            let s: f64 = hash(i + 23, j)
-            if s > 0.019 * rate {
-                continue
+    // A fixed sky and a nearer population moving at different depths.
+    // Position is independent of the character grid, including on wide screens.
+    let width = grid.cols.to_f64() * grid.sx
+    let height = grid.rows.to_f64() * grid.sy
+    let count = (width * height * 151.0 * rate).to_i32()
+    for n in 0..count {
+        let d = square(hash(11, n))
+        let x = width * (hash(47, n) - 0.5) - m.x * d * 0.081
+        let y = height * (hash(n, 67) - 0.5) - m.y * d * 0.063
+        let pulse = 0.5 + 0.5 * std.f64.sin(17.0 * d + m.time * (0.53 + 1.5 * d))
+        let b = (0.21 + 0.72 * pulse) * (0.25 + 0.75 * d)
+        let color = rgb(b * 0.79, b * 0.89, b)
+        dot(mut pixels, grid, x, y, ".,.:+*".byte((5.99 * d).to_u64()), color, 2)
+        if d > 0.92 && hash(88, n) > 0.68 {
+            let glint = square(pulse) * (0.62 + m.activity * 0.38)
+            for side in [-1i32, 1] {
+                for k in 1i32..=3 {
+                    let scale = glint / k.to_f64()
+                    let dx = (side * k).to_f64()
+                    let ink = rgb(0.56 * scale, 0.77 * scale, scale)
+                    dot(mut pixels, grid, x + dx * grid.sx, y, 45, ink, 2)
+                    if k < 3 { dot(mut pixels, grid, x, y + dx * grid.sy, 124, ink, 2) }
+                }
             }
-            let h: f64 = hash(i, j)
-            let pulse: f64 = 0.53 + 0.46 * std.f64.sin(17.0 * h + m.time * (0.53 + 1.5 * h))
-            let amp: f64 = (0.2 + 0.75 * pulse) * (0.3 + 0.69 * h)
-            mark(mut pixels, grid, i, j, ".,.:+*".byte((((5.99 * square(h))).to_i32()).to_u64()), rgb(amp * 0.83, amp * 0.86, amp), 2)
         }
     }
 }
@@ -57,7 +71,7 @@ priv fn horizon(mut pixels: [u32], grid: Grid, m: Motion) {
                 let dust: f64 = ease((1.73 - disk_r) / 1.24) * plane
                 intensity = dust * (0.18 + 0.41 * whorl + 0.25 * bands + 0.35 * rand + 0.28 * bell((y - 0.125 * h) / 0.043) + 0.34 * bell((y - edge) / 0.024))
             }
-            if r > 0.305 {
+            if r > 0.305 && (r < 0.98 || std.f64.abs(y) < 0.25) {
                 // The back of the same disc wraps above and below the shadow.
                 let width: f64 = if y < 0.0 { 0.205 } else { 0.057 }
                 let ring: f64 = (r - 0.376) / width
@@ -69,6 +83,11 @@ priv fn horizon(mut pixels: [u32], grid: Grid, m: Motion) {
                 let plasma: f64 = ease((r - 0.34) / 0.1) * bell((r - 0.5) / 0.26) * 0.32 * wind
                 let flat: f64 = bell(y / (0.054 + 0.041 * std.f64.abs(x))) * ease((1.8 - std.f64.abs(x)) / 1.4) * ease((r - 0.324) / 0.08)
                 intensity = std.num.max(intensity, halo) + plasma + flat * (0.28 + 0.42 * rand)
+                if r < 0.82 {
+                    let eddy = 0.5 + 0.5 * std.f64.cos(phase * 2.0 + 16.0 * ring + 3.0 * wind)
+                    let caustic = bell((ring - 0.72 - 0.035 * std.f64.sin(phase)) / 0.068)
+                    intensity += caustic * (0.12 + 0.53 * eddy) + cloud * (0.39 * square(eddy) - 0.12)
+                }
             }
             intensity = (intensity + 0.9 * peak) * (0.96 - 0.226 * x + 0.13 * std.f64.sin(t * 1.4 + 3.0 * a)) * (0.85 + 0.25 * rand)
             if intensity < 0.047 {
@@ -79,6 +98,21 @@ priv fn horizon(mut pixels: [u32], grid: Grid, m: Motion) {
             }
             let hot: f64 = sat((intensity - 0.34) * 1.25)
             mark(mut pixels, grid, i, j, tone(intensity, rand), rgb(intensity * 1.61, intensity * (0.38 + 0.6 * hot), intensity * (0.154 + 0.628 * hot * hot)), ((16.0 * sat(intensity))).to_i32())
+        }
+    }
+    // Long luminous arcs follow the same tilted disc as the infalling dust.
+    for n in 0i32..22 {
+        let orbit = 0.59 + hash(n, 4) * 1.02
+        let start = hash(n, 85) * 6.283 + t * (0.39 + 1.23 / orbit)
+        for j in 0i32..58 {
+            let s = j.to_f64() / 58.0
+            let theta = start - 0.62 * s
+            let x = std.f64.cos(theta) * (orbit + s * 0.038)
+            let y = std.f64.sin(theta) * orbit * (0.19 + 0.084 * h) - bend * x * x * 0.63
+            if x * x + y * y < 0.28 || std.f64.abs(y) < 0.14 { continue }
+            let b = (0.48 + 0.52 * hash(11, n)) * (1.0 - s) * ease((std.f64.abs(y) - 0.14) * 11.0)
+            dot(mut pixels, grid, cs * x - sn * y + 0.181 * m.x, cs * y + sn * x + 0.139 * m.y,
+                if j < 2 { 42 } else if j < 27 { 45 } else { 46 }, rgb(b, b * 0.68, b * 0.36), 5)
         }
     }
     // Infalling dots follow tightening elliptical orbits.
@@ -139,15 +173,22 @@ priv fn planet(mut pixels: [u32], grid: Grid, m: Motion) {
                     let z: f64 = std.f64.sqrt(std.num.max(0.0, 1.0 - x * x - y * y))
                     let lon: f64 = std.f64.atan2(x, z) - t * 0.364
                     let lat: f64 = y * std.f64.cos(open) + z * std.f64.sin(open)
-                    let storm: f64 = noise(lon * 6.0, lat * 32.0 + t * 0.3)
+                    // Differential cloud drift and a rotating oval weather system.
+                    let dx = std.f64.sin(lon + 0.32)
+                    let dy = lat + 0.18
+                    let vortex = bell(dx / 0.31) * bell(dy / 0.126) * ease(std.f64.cos(lon + 0.32))
+                    let spiral = 1.7 * vortex * std.f64.sin(14.0 * dx + t * 1.35)
+                    let storm = noise(lon * 6.0 + 0.17 * t * lat - dy * vortex * 32.0, lat * 32.0 + spiral)
+                    lat += 0.056 * dx * vortex + 0.008 * (storm - 0.5)
                     let band: f64 = 0.53 + 0.2 * std.f64.sin(lat * 22.0 + 0.9 * std.f64.sin(lat * 14.0) + 0.84 * storm) + 0.14 * std.f64.sin(52.0 * lat + storm * 3.0) + 0.15 * h
                     let light: f64 = 0.13 + 0.94 * sat(lx * x + ly * y + 0.68 * z)
                     if lat > 0.36 && lat < 0.48 {
                         light *= 0.51
                     }
                     let edge: f64 = std.f64.pow(1.0 - z, 2.0) * (0.51 - 0.235 * x)
-                    let b: f64 = light * band
-                    mark(mut pixels, grid, i, j, tone(b + edge, h), rgb(b * 1.3 + edge, b * (0.72 + 0.31 * storm) + edge * 0.92, b * 0.55 + edge * 0.6), 2)
+                    let clouds = 0.12 * std.f64.sin(lat * 139.0 + 2.56 * storm) + 0.16 * vortex
+                    let b = light * (band + clouds) + 0.17 * bell((vortex - 0.59) / 0.15)
+                    mark(mut pixels, grid, i, j, tone(b + edge, h), rgb(b * 1.3 + edge, b * (0.72 + 0.31 * storm - 0.41 * vortex) + edge * 0.92, b * (0.55 - 0.26 * vortex) + edge * 0.6), 2)
                 } else {
                     if d < planet + 0.083 {
                         let edge: f64 = 0.43 * bell((d - planet) / 0.038) * (0.67 - x * 0.8)
@@ -171,7 +212,9 @@ priv fn planet(mut pixels: [u32], grid: Grid, m: Motion) {
                 if u * u + v * v > 1.0 {
                     continue
                 }
-                let b: f64 = 0.15 + sat(-0.63 * u - 0.33 * v + 0.52 * std.f64.sqrt(1.0 - u * u - v * v)) * (0.66 + 0.32 * hash(i, j))
+                let z = std.f64.sqrt(sat(1.0 - u * u - v * v))
+                let craters = noise(5.0 * std.f64.atan2(u, z) - 0.32 * t, 6.0 * v + k.to_f64())
+                let b = 0.11 + sat(lx * u + ly * v + 0.52 * z) * (0.57 + 0.57 * craters) + 0.28 * square(1.0 - z)
                 mark(mut pixels, grid, ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32() + i, ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32() + j, tone(b, 0.4), rgb(b, b * 0.91, b * 0.82), 2)
             }
         }

@@ -31,7 +31,7 @@ priv struct Grid {
     sx: f64, sy: f64, tint: u32, masks: Vec<u32>
 }
 
-priv struct Layers { depth: Vec<f64>, gray: Vec<f64> }
+priv struct Layers { depth: Vec<f64>, gray: Vec<f64>, normals: Vec<(f64, f64)> }
 priv struct Frame { grid: Grid, layers: Layers, pixels: Vec<u32> }
 @derive(Copy)
 priv struct Bone { x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, shade: f64 }
@@ -90,6 +90,9 @@ priv fn colorize(color: u32, accent: u32) -> u32 {
     (((accent & 0xff00ff) * k >> 8) & 0xff00ff) + (((accent & 0xff00) * k >> 8) & 0xff00) + white * 0x10101
 }
 
+// Cell indices are clipped below, and a channel pair times 256 fits in u32.
+// Keep the glyph loop free of per-pixel integer overflow checks.
+@overflow(wrap)
 priv fn mark(mut pixels: [u32], grid: Grid, x: i32, y: i32, letter: u8, color: i32, glow: i32) {
     if letter == 32 || color == 0 || x < 0 || y < 0 || x >= grid.cols || y >= grid.rows { return }
     let ink = if grid.tint == 0 { color.to_u32() } else { colorize(color.to_u32(), grid.tint) }
@@ -146,10 +149,16 @@ priv fn typecase(source: [u8], w: i32, h: i32) -> Vec<u32> {
     masks
 }
 
+priv fn glyph_width(ch: i32) -> i32 {
+    std.num.max(3, std.f64.round(ch.to_f64() * 0.60).to_i32())
+}
+
 priv fn frame(lib: Library, w: i32, h: i32, ch: i32) -> Frame {
-    let cw = std.f64.round(ch.to_f64() * 0.69).to_i32()
+    // Consolas has narrow stems. Keep at least three samples across each
+    // glyph, and use the extra columns for more horizontal silhouette detail.
+    let cw = glyph_width(ch)
     let grid = Grid { width: w, height: h, cols: w / cw, rows: h / ch, cw, ch, sx: 0.0, sy: 0.0, tint: 0, masks: typecase(lib.font, cw, ch) }
-    Frame { grid, pixels: Vec.filled((w * h).to_u64(), 0), layers: Layers { depth: [], gray: [] } }
+    Frame { grid, pixels: Vec.filled((w * h).to_u64(), 0), layers: Layers { depth: [], gray: [], normals: [] } }
 }
 
 priv fn paint(mut f: Frame, lib: Library, scene: i32, m: Motion, palette: i32, zoom: f64) needs { Art } {

@@ -1,7 +1,7 @@
 namespace nocturne
 
 // Sweep a lit sphere along a curve, keeping the front surface per character.
-priv fn bead(grid: Grid, mut layers: Layers, x: f64, y: f64, z: f64, radius: f64, hue: f64, t: f64, metal: bool) {
+priv fn bead(grid: Grid, mut layers: Layers, x: f64, y: f64, z: f64, radius: f64, hue: f64, metal: bool) {
     let ix: i32 = ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32()
     let iy: i32 = ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32()
     let rx: i32 = ((radius / grid.sx)).to_i32() + 1
@@ -21,31 +21,51 @@ priv fn bead(grid: Grid, mut layers: Layers, x: f64, y: f64, z: f64, radius: f64
                 continue
             }
             layers.depth[k.to_u64()] = d
-            let b: f64 = 0.0
             if metal {
-                let ry2: f64 = v * w * 2.0 + 0.26 * std.f64.sin(4.0 * u * w + t * 0.73) + 0.24 * x
-                let shine: f64 = bell((ry2 + 0.62) / 0.26) + 0.8 * bell((ry2 - 0.41) / 0.12)
-                let field: f64 = 0.5 + 0.5 * std.f64.sin(9.0 * ry2 + 2.0 * x + 3.0 * u * w)
-                b = (0.101 + 0.32 * field + 0.724 * shine + 0.33 * square(1.0 - w)) * (0.86 + 0.34 * z)
+                // Overlapping spheres cover the same cell many times. Shade
+                // only the visible normal once the depth pass is complete.
+                layers.normals[k.to_u64()] = (u, v)
             } else {
-                b = (0.19 + sat(-0.49 * u - 0.49 * v + 0.57 * w) * 0.73 + 0.47 * bell((u + 0.36) / 0.26) * bell((v + 0.33) / 0.29)) * (0.85 + 0.64 * z)
+                let b = (0.19 + sat(-0.49 * u - 0.49 * v + 0.57 * w) * 0.73 + 0.47 * bell((u + 0.36) / 0.26) * bell((v + 0.33) / 0.29)) * (0.85 + 0.64 * z)
+                layers.gray[k.to_u64()] = b + 4.0 * hue
             }
-            layers.gray[k.to_u64()] = (b + 4.0 * hue)
         }
     }
 }
 
-priv fn material(mut pixels: [u32], grid: Grid, layers: Layers, metal: bool) {
+priv fn material(mut pixels: [u32], grid: Grid, layers: Layers, metal: bool, t: f64) {
     for j in 0..grid.rows {
         for i in 0..grid.cols {
             let k: i32 = j * grid.cols + i
             if layers.depth[k.to_u64()] == 0.0 {
                 continue
             }
+            let h = hash(i, j)
+            if metal {
+                let (u, v) = layers.normals[k.to_u64()]
+                let w = std.f64.sqrt(sat(1.0 - u * u - v * v))
+                let x = (i.to_f64() - 0.5 * grid.cols.to_f64()) * grid.sx
+                let z = layers.depth[k.to_u64()] - 1.5 - 0.147 * w
+                let rx = 2.0 * u * w
+                let ry = 2.0 * v * w + 0.26 * std.f64.sin(2.0 * rx + t * 0.73) + 0.24 * x
+                let strip = bell((ry + 0.62) / 0.24) + 0.78 * bell((ry - 0.41) / 0.125)
+                let field = 0.5 + 0.5 * std.f64.sin(9.0 * ry + 2.0 * x + 1.5 * rx)
+                let refraction = rx + 0.27 * std.f64.sin(t + 4.0 * ry)
+                let cool = bell((refraction - 0.62) / 0.093)
+                let warm = bell((refraction + 0.53) / 0.17) * bell((ry + 0.06) / 0.56)
+                let b = (0.078 + 0.36 * field + 0.83 * strip + 0.47 * square(1.0 - w)) * (0.86 + 0.39 * z)
+                let col = rgb(0.73 * b + 0.26 * b * b + 0.67 * warm, 0.78 * b + 0.24 * b * b + 0.41 * cool, b * 1.36 + 0.46 * cool + 0.57 * warm)
+                mark(mut pixels, grid, i, j, tone(b + 0.32 * (cool + warm), h), col, 6)
+                continue
+            }
             let hue: i32 = (layers.gray[k.to_u64()]).to_i32() / 4
             let b: f64 = layers.gray[k.to_u64()] - (4 * hue).to_f64()
-            let h: f64 = hash(i, j)
-            let col: i32 = if metal { rgb(0.75 * b + 0.23 * b * b, 0.73 * b + 0.23 * b * b, 1.31 * b) } else { if hue == 0 { rgb(0.42 * b * b, b, b * 0.91) } else { if hue == 1 { rgb(0.36 * b, 0.59 * b, 1.25 * b) } else { rgb(0.94 * b, b, b) } } }
+            let col = match hue {
+                0 => rgb(0.42 * b * b, b, b * 0.91),
+                1 => rgb(0.36 * b, 0.59 * b, 1.25 * b),
+                2 => rgb(0.94 * b, b, b),
+                _ => rgb(1.31 * b, 0.68 * b, 0.4 * b)
+            }
             mark(mut pixels, grid, i, j, tone(b, h), col, 6)
         }
     }
@@ -65,25 +85,30 @@ priv fn helix(mut pixels: [u32], grid: Grid, mut layers: Layers, m: Motion) {
         let wave: f64 = 0.043 * std.f64.sin(8.0 * p + t) + 0.18 * m.x * bell(y / 0.47)
         let dx: f64 = 0.298 * std.f64.cos(turn)
         let dz: f64 = 0.298 * std.f64.sin(turn)
-        let pulse: f64 = bell((p - frac(t * 0.27)) / 0.032)
+        let pulse = bell((p - frac(t * 0.27)) / 0.052) + 0.65 * bell((p - frac(0.48 - t * 0.19)) / 0.033)
         let fade: f64 = 0.38 + 0.62 * ease(std.num.min(p, 1.0 - p) * 7.0)
         for a in [-1i32, 1] {
             let x: f64 = a.to_f64() * dx + wave
-            bead(grid, mut layers, x * cs + y * sn, y * cs - x * sn, a.to_f64() * dz, (0.061 + 0.013 * pulse) * fade, if a > 0 { 1.0 } else { 0.0 }, t, false)
+            bead(grid, mut layers, x * cs + y * sn, y * cs - x * sn, a.to_f64() * dz, (0.061 + 0.013 * pulse) * fade, if a > 0 { 1.0 } else { 0.0 }, false)
             if s % 17 == 0 {
-                bead(grid, mut layers, x * cs + y * sn, y * cs - x * sn, a.to_f64() * dz, 0.078 * fade, if pulse > 0.6 { 2.0 } else if a > 0 { 1.0 } else { 0.0 }, t, false)
+                bead(grid, mut layers, x * cs + y * sn, y * cs - x * sn, a.to_f64() * dz, 0.078 * fade, if pulse > 0.6 { 2.0 } else if a > 0 { 1.0 } else { 0.0 }, false)
             }
         }
         if s % 17 != 0 {
             continue
         }
+        // The charge travelling down the backbone lights one rung at a time.
+        let polarity = if (s / 17) % 3 == 0 { -1.0 } else { 1.0 }
+        let beam = (frac(0.69 * t + p * 1.83) * 2.0 - 1.0) * polarity
         for k in -17i32..=17 {
             let q: f64 = k.to_f64() / 17.0
             let x: f64 = q * dx + wave
-            bead(grid, mut layers, x * cs + y * sn, y * cs - x * sn, q * dz, (0.016 + 0.009 * pulse) * fade, 2.0, t, false)
+            let charge = bell((q - beam) / 0.16)
+            let ink = if charge > 0.31 || pulse > 0.47 { 3.0 } else if absi(k) < 6 { 2.0 } else if q * polarity > 0.0 { 1.0 } else { 0.0 }
+            bead(grid, mut layers, x * cs + y * sn, y * cs - x * sn, q * dz, (0.019 + 0.012 * pulse + 0.016 * charge) * fade, ink, false)
         }
     }
-    material(mut pixels, grid, layers, false)
+    material(mut pixels, grid, layers, false, t)
 }
 
 priv fn knot(mut pixels: [u32], grid: Grid, mut layers: Layers, m: Motion) {
@@ -99,6 +124,9 @@ priv fn knot(mut pixels: [u32], grid: Grid, mut layers: Layers, m: Motion) {
     let c: f64 = std.f64.cos(az)
     let s: f64 = std.f64.sin(az)
     stars(mut pixels, grid, m, 0.42)
+    if layers.normals.len() != layers.depth.len() {
+        layers.normals = Vec.filled(layers.depth.len(), (0.0, 0.0))
+    }
     for n in 0i32..500 {
         let p: f64 = n.to_f64() / 500.0 * 2.0 * 3.141592653589793
         let x: f64 = 0.227 * (std.f64.sin(p) + 2.0 * std.f64.sin(2.0 * p))
@@ -107,9 +135,9 @@ priv fn knot(mut pixels: [u32], grid: Grid, mut layers: Layers, m: Motion) {
         let tx: f64 = q * x + w * z
         let tz: f64 = q * z - w * x
         let ty: f64 = v * y - u * tz
-        bead(grid, mut layers, tx * c - ty * s, ty * c + tx * s, v * tz + u * y, 0.147 + 0.009 * std.f64.sin(9.0 * p - t * 2.6), 0.0, t, true)
+        bead(grid, mut layers, tx * c - ty * s, ty * c + tx * s, v * tz + u * y, 0.147 + 0.009 * std.f64.sin(9.0 * p - t * 2.6), 0.0, true)
     }
-    material(mut pixels, grid, layers, true)
+    material(mut pixels, grid, layers, true, t)
 }
 
 priv fn ridge(x: f64, k: i32) -> f64 {
@@ -133,6 +161,18 @@ priv fn storm(mut pixels: [u32], grid: Grid, m: Motion) {
         for j in 0..grid.rows {
             let y: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy
             let rnd: f64 = hash(i, j)
+            if y > 0.52 {
+                // Perspective compresses the ripples toward the opposite shore.
+                let depth = (y - 0.52) / 0.48
+                let swell = std.f64.sin(35.0 * std.f64.sqrt(depth) - 2.31 * t + 1.21 * std.f64.sin(7.2 * x + t))
+                let chop = noise(x * 14.0 + 0.5 * t, y * 156.0 - 1.4 * t)
+                let near = 0.065 + 0.34 * depth
+                let shine = 0.78 * bell((x - mx + 0.06 * swell) / near) + 1.29 * flash * bell((x - bolt) / (near * 1.3))
+                let light = (0.094 + 0.12 * chop + shine * (0.21 + 0.75 * chop)) * (0.59 + 0.37 * swell) * ease(1.3 - depth)
+                let foam = light * (0.53 + 0.94 * rnd)
+                dot(mut pixels, grid, x, y, if foam > 0.3 { 61 } else { 45 }, rgb(foam * 0.62, foam * 0.81, foam * 1.47), 5)
+                continue
+            }
             let light: f64 = 0.0
             if y < std.num.min(a, std.num.min(b, c)) {
                 let d: f64 = std.f64.sqrt(square(x - mx) + square(y - my))
@@ -159,6 +199,19 @@ priv fn storm(mut pixels: [u32], grid: Grid, m: Motion) {
                 }
             }
             mark(mut pixels, grid, i, j, tone(light, rnd), rgb(light * 0.77, light * 0.79, light * 1.31), 2)
+        }
+    }
+    // Distant pines anchor the waterline in front of the mountain layers.
+    for tree in 0i32..157 {
+        let x = (hash(tree, 62) - 0.5) * 4.4 - 0.16 * m.x
+        let height = (0.048 + hash(89, tree) * 0.32) * ease(std.f64.abs(x) * 0.94)
+        let rows = (height / grid.sy).to_i32()
+        for y in 0..rows {
+            let reach = (y.to_f64() * grid.sy / grid.sx * 0.225 * (0.7 + 0.45 * hash(tree, y))).to_i32()
+            for limb in -reach..=reach {
+                let edge = if limb == -reach { 0.13 + 0.28 * flash } else { 0.04 }
+                dot(mut pixels, grid, x + limb.to_f64() * grid.sx, 0.52 - (rows - y).to_f64() * grid.sy, 88, rgb(edge * 0.36, edge * 0.51, edge), 2)
+            }
         }
     }
     for branch in 0i32..6 {

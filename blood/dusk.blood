@@ -1,5 +1,24 @@
 namespace nocturne
 
+// Draw a silk lantern and its tassel around a fixed suspension point.
+priv fn lantern(g: Brushwork, x: f64, y: f64, phase: f64, wind: f64, size: f64) needs { Art } {
+    let pivot = save(g)
+    translate(g, x, y)
+    rotate(g, 9.0 * std.f64.sin(phase) + 12.0 * wind)
+    scale(g, size, size)
+    let flicker = 0.5 + 0.5 * std.f64.sin(phase * 2.61)
+    line(g, 0x270e23, 6.0, 0.0, 0.0, 0.0, 94.0, 255)
+    oval(g, 0xff3827, 0.0, 49.0, 49.0, 52.0, (58.0 + 35.0 * flicker).to_i32())
+    oval(g, 0xff4428, 0.0, 49.0, 24.0, 31.0, 255)
+    oval(g, 0xffdf8d, 0.0, 49.0, 14.0, 24.0, (188.0 + 67.0 * flicker).to_i32())
+    for band in 0i32..3 {
+        let v = 19.0 + band.to_f64() * 30.0
+        line(g, 0x440f23, if band == 1 { 3.0 } else { 7.0 }, -17.0, v, 17.0, v, 201)
+    }
+    line(g, 0xff5941, 7.0, 0.0, 82.0, 11.0 * std.f64.sin(phase - 0.79), 107.0, 255)
+    restore(g, pivot)
+}
+
 priv fn moon(g: Brushwork, m: Motion) needs { Art } {
     let t: f64 = m.time
     let mx: f64 = 81.0 * m.x
@@ -18,7 +37,7 @@ priv fn moon(g: Brushwork, m: Motion) needs { Art } {
         oval(g, 0x610e24, x, y, 239.0 * hash(k, 3), 5.0 + 8.0 * hash(k, 5), 122)
     }
     for k in 0i32..9 {
-        let x: f64 = ((-668 + 167 * k).to_f64() + 32.0 * m.x)
+        let x = (-668 + 167 * k).to_f64() + (if k % 2 == 0 { 32.0 } else { 18.0 }) * m.x
         let y: f64 = (248.0 - 201.0 * hash(39, k))
         if k == 4 {
             continue
@@ -31,10 +50,24 @@ priv fn moon(g: Brushwork, m: Motion) needs { Art } {
             line(g, 0x901324, 5.0, x - size.to_f64(), v - 12.0, x, v - 31.0, 255)
             line(g, 0xb2253c, 4.0, x, v - 31.0, x + size.to_f64() * 0.72, v - 3.0, 255)
             line(g, 0x701631, 4.0, x + size.to_f64() * 0.72, v - 3.0, x + size.to_f64(), v - 14.0, 255)
-            for j in -2i32..3 {
-                line(g, 0xd71d33, 6.0, x + (j * 11).to_f64(), v + 24.0, x + (j * 11).to_f64(), v + 37.0, 151)
+            let lamp = (146.0 + 63.0 * std.f64.sin(t * 1.47 + k.to_f64() * 3.1 + n.to_f64())).to_i32()
+            for j in -1i32..=1 {
+                let u = x + (j * 18).to_f64()
+                line(g, 0xff6740, 8.0, u, v + 23.0, u, v + 38.0, lamp)
             }
         }
+    }
+    // Warm windows in the valley, with floating sky lanterns at different depths.
+    for n in 0i32..15 {
+        let f = frac(hash(27, n) - (0.033 + 0.022 * hash(n, 53)) * t)
+        let side = if n % 2 == 0 { 1.0 } else { -1.0 }
+        let x = side * (292.0 + 449.0 * hash(17, n)) + 53.0 * std.f64.sin(f * 6.0 + n.to_f64()) - 48.0 * m.x
+        let y = f * 1010.0 - 520.0
+        let r = 5.0 + 10.0 * hash(n, 42)
+        let alpha = (246.0 * ease(f * 7.0) * ease((1.0 - f) * 5.0)).to_i32()
+        oval(g, 0xff2226, x, y, r * 2.27, r * 2.47, alpha / 3)
+        oval(g, 0xff9749, x, y, r, r * 1.32, alpha)
+        oval(g, 0xffebaa, x, y + 0.3 * r, r * 0.55, r * 0.81, alpha)
     }
     // Crouching figure. The head and scarf share the neck pivot.
     let state: u32 = save(g)
@@ -63,7 +96,10 @@ priv fn moon(g: Brushwork, m: Motion) needs { Art } {
     line(g, 0x090814, 17.0, -86.0, 115.0, 237.0, -206.0, 255)
     line(g, 0xffaf82, 4.0, 126.0, -113.0, 234.0, -211.0, 255)
     line(g, 0x19051b, 12.0, 88.0, -132.0, 158.0, -67.0, 255)
-    translate(g, 24.0, -126.0)
+    line(g, 0xcb2439, 5.0, -112.0, 187.0, -64.0, 137.0, 224)
+    line(g, 0xe03e4c, 7.0, 72.0, 121.0, 159.0, 99.0, 201)
+    curve(g, 0xa91e33, 5.0, 97.0, 153.0, 136.0, 141.0, 156.0, 149.0, 198.0, 118.0, 230)
+    translate(g, 24.0, -126.0 + 3.5 * std.f64.sin(2.1 * t))
     rotate(g, (12.0 * m.y + 4.0 * std.f64.sin(t * 1.4)))
     shape(g, 0x0c0510, [-72.0, -65.0, -34.0, -117.0, 38.0, -118.0, 65.0, -78.0, 64.0, -39.0, 88.0, -21.0, 69.0, -13.0, 53.0, 27.0, -21.0, 27.0, -79.0, -17.0])
     shape(g, 0x330d1b, [-86.0, -58.0, -43.0, -104.0, 38.0, -101.0, 69.0, -64.0, 19.0, -67.0])
@@ -82,7 +118,7 @@ priv fn moon(g: Brushwork, m: Motion) needs { Art } {
         let f: f64 = frac(hash(i, 19) + 0.067 * t)
         let x: f64 = 970.0 * (f - 0.5)
         let y: f64 = -281.0 + 119.0 * std.f64.sin(i.to_f64() + 3.0 * f) + 34.0 * std.f64.cos(i.to_f64() + 1.73 * t)
-        let wing: f64 = 25.0 * std.f64.sin(7.0 * t + (3 * i).to_f64())
+        let wing = (15.0 + 16.0 * hash(19, i)) * std.f64.sin((5.2 + 2.1 * hash(i, 31)) * t + (3 * i).to_f64())
         curve(g, 0x100718, 8.0, x - 36.0, y - wing, x - 11.0, y - 9.0, x - 6.0, y + 3.0, x, y + 7.0, 255)
         curve(g, 0x100718, 8.0, x + 30.0, y - wing, x + 11.0, y - 9.0, x + 6.0, y + 3.0, x, y + 7.0, 255)
     }
@@ -107,6 +143,11 @@ priv fn chakra(g: Brushwork, m: Motion) needs { Art } {
     shape(g, 0x173657, [-212.0, 58.0, -165.0, 139.0, -188.0, 195.0, -121.0, 197.0, -131.0, 134.0])
     line(g, 0xd6feff, 10.0, -214.0, 45.0, -143.0, 125.0, 255)
     line(g, 0x7bd4ee, 10.0, 179.0, 90.0, 110.0, 150.0, 255)
+    for k in 0i32..5 {
+        let h = k.to_f64()
+        line(g, 0x4cc5ff, 5.0, -267.0 - h * 24.0, 314.0 + h * 24.0, -157.0 - 3.0 * h, 365.0 + h * 20.0, 170)
+    }
+    curve(g, 0xddffff, 6.0, -149.0, 178.0, -52.0, 248.0, 13.0, 205.0, 47.0, 175.0, 240)
     let bob: f64 = 14.0 * std.f64.sin(2.32 * t)
     translate(g, (56.0 * m.x), (-99.0 + bob))
     glow(g, 0x00caff, 0.0, 0.0, 406.0, 368.0, 35)
@@ -114,7 +155,27 @@ priv fn chakra(g: Brushwork, m: Motion) needs { Art } {
     oval(g, 0x54efff, 0.0, 0.0, r + 6.0, r + 6.0, 255)
     oval(g, 0x095dae, 0.0, 0.0, r, r, 255)
     glow(g, 0x48caff, -28.0, -41.0, 173.0, 173.0, 33)
-    for i in 0i32..30 {
+    // Charge builds up around the sphere, then leaks out along branching arcs.
+    for arm in 0i32..6 {
+        let seed = arm.to_f64()
+        let phase = 1.0472 * seed + t * 0.71 + m.x * 0.63
+        let surge = 0.5 + 0.5 * std.f64.sin(seed * 1.7 + 3.12 * t)
+        let reach = 96.0 + 145.0 * surge + 85.0 * m.activity
+        let x = std.f64.cos(phase) * r
+        let y = std.f64.sin(phase) * r
+        for k in 1i32..=7 {
+            let q = k.to_f64() / 7.0
+            let angle = phase - q * 0.43 + 0.082 * std.f64.sin(k.to_f64() * 8.91 + t * 4.64 + seed)
+            let a = std.f64.cos(angle) * (r + reach * q)
+            let b = std.f64.sin(angle) * (r + reach * q)
+            let alpha = ((0.37 + 0.63 * surge) * (255.0 - 204.0 * q)).to_i32()
+            line(g, 0x78efff, 9.0 - 5.0 * q, x, y, a, b, alpha)
+            if k == 4 { line(g, 0x2f9fff, 5.0, a, b, 1.12 * a - 0.14 * b, 1.12 * b + 0.14 * a, alpha) }
+            x = a
+            y = b
+        }
+    }
+    for i in 0i32..24 {
         let orbit: u32 = save(g)
         rotate(g, ((142 * i).to_f64() + t * (if i % 2 == 0 { 62.0 } else { -71.0 })))
         let u: f64 = ((if i % 4 == 1 { 1.23 } else { 0.97 }) * r)
@@ -127,8 +188,9 @@ priv fn chakra(g: Brushwork, m: Motion) needs { Art } {
     }
     for k in 0i32..47 {
         let a: f64 = t * 1.19 + 6.28 * hash(5, k)
-        let d: f64 = r + 43.0 + frac(t * 0.36 + hash(1, k)) * 218.0
-        line(g, 0x10c7ff, 4.0, std.f64.cos(a) * d, std.f64.sin(a) * d, std.f64.cos(a + 0.064) * (d + 54.0), std.f64.sin(a + 0.064) * (d + 54.0), 132)
+        let p = frac(t * 0.36 + hash(1, k))
+        let d = r + 43.0 + p * 218.0
+        line(g, 0x10c7ff, 4.0, std.f64.cos(a) * d, std.f64.sin(a) * d, std.f64.cos(a + 0.064) * (d + 54.0), std.f64.sin(a + 0.064) * (d + 54.0), (194.0 * std.f64.sin(p * 3.14159)).to_i32())
     }
     glow(g, 0xffffff, 0.0, 0.0, 71.0, 71.0, 92)
     restore(g, state)
@@ -141,14 +203,29 @@ priv fn shrine(g: Brushwork, m: Motion) needs { Art } {
     glow(g, 0xe14b75, x, y, 733.0, 453.0, 41)
     oval(g, 0xff8b8f, x, y, 188.0, 188.0, 255)
     oval(g, 0xffceae, x, y, 167.0, 167.0, 255)
-    for i in -110i32..110 {
-        let u: f64 = (i * 9).to_f64()
-        let a: f64 = 97.0 - 233.0 * bell((u - 194.0 + 51.0 * m.x) / 168.0) - 65.0 * noise(i.to_f64() * 0.062, 8.0)
-        let b: f64 = 125.0 - 138.0 * noise(i.to_f64() * 0.053, 4.0)
-        line(g, 0x70315a, 13.0, u, a, u, 161.0, 255)
-        line(g, 0xd06080, 12.0, u, a, u, a + 47.0 * hash(2, i), 255)
-        line(g, 0x361333, 13.0, u, b, u, 161.0, 255)
+    // Three continuous silhouettes replace hundreds of vertical line draws.
+    let far: Vec<f64> = [-990.0, 165.0]
+    let ridge: Vec<f64> = [-990.0, 165.0]
+    let near: Vec<f64> = [-990.0, 165.0]
+    for i in -110i32..=110 {
+        let u = (i * 9).to_f64()
+        let a = 97.0 - 233.0 * bell((u - 194.0 + 51.0 * m.x) / 168.0) - 65.0 * noise(i.to_f64() * 0.062, 8.0)
+        let b = 125.0 - 138.0 * noise(i.to_f64() * 0.053, 4.0)
+        far.push(u)
+        far.push(a)
+        ridge.push(u)
+        ridge.push(a + 47.0 * hash(2, i))
+        near.push(u)
+        near.push(b)
     }
+    for v in [990.0f64, 165.0] {
+        far.push(v)
+        ridge.push(v)
+        near.push(v)
+    }
+    shape(g, 0xd06080, far)
+    shape(g, 0x70315a, ridge)
+    shape(g, 0x361333, near)
     let state: u32 = save(g)
     translate(g, (-54.0 * m.x), 0.0)
     shape(g, 0x180925, [-324.0, -187.0, -207.0, -158.0, 214.0, -158.0, 324.0, -187.0, 288.0, -123.0, 167.0, -106.0, -169.0, -106.0, -295.0, -123.0])
@@ -160,6 +237,12 @@ priv fn shrine(g: Brushwork, m: Motion) needs { Art } {
         line(g, 0x260822, 47.0, (side * 172).to_f64(), -117.0, (side * 202).to_f64(), 190.0, 255)
         line(g, 0xfb3e57, 12.0, (side * 157).to_f64(), -107.0, (side * 187).to_f64(), 163.0, 255)
         line(g, 0x0f0820, 56.0, (side * 198).to_f64(), 135.0, (side * 202).to_f64(), 198.0, 255)
+    }
+    for side in [-1i32, 1] {
+        let u = side.to_f64()
+        lantern(g, 254.0 * u, -36.0, 2.1 * t + 0.68 * u, m.x, 1.16)
+        lantern(g, 578.0 * u, -293.0, 1.73 * t - 1.13 * u, m.x, 0.86)
+        line(g, 0x35102c, 6.0, 578.0 * u, -356.0, 578.0 * u, -290.0, 254)
     }
     curve(g, 0xb34d67, 7.0, -172.0, -31.0, -72.0, 61.0, 70.0, 61.0, 172.0, -31.0, 255)
     for i in -3i32..=3 {
@@ -173,6 +256,10 @@ priv fn shrine(g: Brushwork, m: Motion) needs { Art } {
         let ripple: f64 = std.f64.sin(f * 39.0 - 2.0 * t)
         let a: f64 = 165.0 * (1.0 - f) * std.f64.sin(1.8 + f * 2.7)
         let c: i32 = 0xac3e75
+        if k < 36 {
+            let u = (if k % 2 == 0 { -254.0 } else { 254.0 }) + 19.0 * ripple
+            line(g, 0xff7042, 6.0, u - 19.0, h, u + 21.0, h, (209.0 * (1.0 - f * 1.6)).to_i32())
+        }
         line(g, c, 4.0, -690.0 + 29.0 * ripple, h, 650.0 - 27.0 * ripple, h, ((114.0 * (1.0 - f))).to_i32())
         line(g, 0xff919d, 5.0, -151.0 - a + 46.0 * ripple, h, -97.0 + a + 29.0 * ripple, h, ((241.0 * (1.0 - f))).to_i32())
         for s in [-1i32, 1] {

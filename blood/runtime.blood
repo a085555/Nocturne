@@ -26,7 +26,7 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
     queue(mut slot, o, app.gaze, true)
 }
 
-priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images: [Sheet]) needs { Win, Gdi } {
+priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images: [Sheet]) needs { Win, Gdi, std.tasks.Tasks } {
     if app.full != 0 { return }
     if app.dirty {
         controls(studio.dc, app.screens, app.state.draft, app.on_login, app.hover)

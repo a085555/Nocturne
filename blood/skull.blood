@@ -44,6 +44,25 @@ priv fn skull(mut pixels: [u32], grid: Grid, mut layers: Layers, points: [Bone],
         }
         layers.gray[slot.to_u64()] = p.shade * (shade + 0.28 * (1.0 - front))
     }
+    // Backlit wisps grow from the temples. The later depth pass hides
+    // each wisp where it passes behind the skull.
+    for side in [-1i32, 1] {
+        let dir = side.to_f64()
+        for strand in 0i32..11 {
+            let offset = hash(side, strand) * 5.8
+            let span = 0.36 + 0.64 * hash(strand, 87)
+            for l in 0i32..144 {
+                let p = l.to_f64() / 143.0
+                let level = 10.0 * p - t * 1.52 + offset
+                let width = 0.48 + 0.25 * p + 0.104 * std.f64.sin(level) + 0.035 * std.f64.sin(level * 2.04)
+                let x = width * dir + 0.078 * sa - (0.15 * m.x + 0.17 * (m.target_x - m.x)) * p
+                let y = 0.22 - p * 1.31 * span + bob
+                let pulse = square(0.5 + 0.5 * std.f64.cos(15.0 * p - 2.96 * t + offset))
+                let b = std.f64.sin(3.141593 * p) * (0.27 + 0.45 * pulse + 0.16 * m.activity)
+                dot(mut pixels, grid, x, y, tone(b, 0.26), rgb(0.37 * b, 0.71 * b, 1.44 * b), 6)
+            }
+        }
+    }
     let power: f64 = 0.67 + 0.17 * std.f64.sin(t * 2.6) + 0.12 * std.f64.sin(t * 3.9) + 0.21 * m.activity
     for side in [-1i32, 1] {
         let ex: f64 = side.to_f64() * 0.25 + 0.028 * m.x
@@ -67,6 +86,9 @@ priv fn skull(mut pixels: [u32], grid: Grid, mut layers: Layers, points: [Bone],
                     continue
                 }
                 let b: f64 = (0.37 + power) * (0.53 * bell(x / 0.123) * bell(y / 0.093) + 1.88 * bell(x / 0.052) * bell(y / 0.045) + 0.39 * bell(y / 0.017) * bell(x / 0.179))
+                let iris = std.f64.sqrt(square(x / 0.086) + square(y / 0.071))
+                b += 0.62 * bell((iris - 0.94 - 0.085 * power) / 0.17) * power
+                b *= 0.072 + 0.928 * ease(iris / (0.38 - 0.14 * m.activity))
                 if b < 0.1 {
                     continue
                 }
@@ -86,7 +108,10 @@ priv fn skull(mut pixels: [u32], grid: Grid, mut layers: Layers, points: [Bone],
             if i > 0 && layers.depth[(k - 1).to_u64()] > 0.3 + layers.depth[k.to_u64()] {
                 light *= 0.51
             }
-            let glint: f64 = 0.17 * bell(((j.to_f64() - grid.rows.to_f64() * 0.5) * grid.sy - 0.91 * std.f64.sin(t * 0.6)) / 0.13)
+            let glint = 0.19 * bell(((j.to_f64() - grid.rows.to_f64() * 0.5) * grid.sy - 0.91 * std.f64.sin(t * 0.6)) / 0.13)
+            if i + 1 < grid.cols && layers.depth[k.to_u64()] - layers.depth[(k + 1).to_u64()] > 0.17 {
+                glint += 0.22 * power
+            }
             mark(mut pixels, grid, i, j, tone(light + glint, n), rgb(light * 0.84, light * 0.94 + glint * 0.6, light * 1.11 + glint), 5)
         }
     }

@@ -1,5 +1,26 @@
 namespace nocturne
 
+// Infer the stroke direction from four subcell samples. Keep the normal
+// tonal ramp inside solid areas, where an oriented glyph would lose ink.
+priv fn stroke_glyph(p: i32, q: i32, r: i32, s: i32, shade: f64, grain: f64) -> u8 {
+    if shade > 0.19 && shade < 0.72 {
+        let a = (p >> 16) + ((p >> 8) & 255) + (p & 255)
+        let b = (q >> 16) + ((q >> 8) & 255) + (q & 255)
+        let c = (r >> 16) + ((r >> 8) & 255) + (r & 255)
+        let d = (s >> 16) + ((s >> 8) & 255) + (s & 255)
+        let dx = b + d - a - c
+        let dy = c + d - a - b
+        if absi(dx) + absi(dy) > 305 {
+            if absi(dx) > absi(dy) * 3 { return 124 }
+            if absi(dy) > absi(dx) * 3 { return 61 }
+            return if dx * dy > 0 { 47 } else { 92 }
+        }
+    }
+    tone(shade, grain)
+}
+
+// Samples are 24-bit RGB and the grid is bounded by the 4K pixel budget.
+@overflow(wrap)
 priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art } {
     let w: i32 = grid.cols * 2
     let h: i32 = grid.rows * 2
@@ -24,9 +45,9 @@ priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art 
                 continue
             }
             // Keep narrow folds and rim lights legible in the deep shadows.
-            let b: f64 = std.f64.pow(v, 0.71) * (0.84 + 0.22 * grain)
-            spark *= 1.0 + 0.61 * square(1.0 - v)
-            mark(mut pixels, grid, i, j, tone(b, grain), rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b), ((3.0 + b * 12.0)).to_i32())
+            let b = std.f64.sqrt(v) * (0.57 + 0.43 * std.f64.sqrt(v)) * (0.84 + 0.22 * grain)
+            spark *= 1.0 + 0.79 * square(1.0 - v)
+            mark(mut pixels, grid, i, j, stroke_glyph(p, q, r, s, b, grain), rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b), ((3.0 + b * 12.0)).to_i32())
         }
     }
 }
@@ -75,6 +96,10 @@ priv fn mask(g: Brushwork, m: Motion) needs { Art } {
     let breathe: f64 = std.f64.sin(t * 1.84)
     glow(g, 0x8c001a, 0.0, -10.0, 505.0, 486.0, 24)
     ash(g, m, 0xff163c, 397)
+    // The light behind the seam spreads as the pieces separate.
+    let heat = 0.5 + 0.5 * std.f64.sin(3.1 * t + 0.45 * breathe)
+    let flare = 0.24 + 0.37 * heat + 0.39 * m.activity
+    oval(g, 0xda0627, 0.0, 12.0, 76.0 + 23.0 * flare, 265.0, (165.0 * flare).to_i32())
     let saved: u32 = save(g)
     translate(g, (72.0 * m.x), (52.0 * m.y + 11.0 * breathe))
     rotate(g, (-6.0 * m.x + 2.0 * std.f64.sin(t * 0.86)))
@@ -83,8 +108,16 @@ priv fn mask(g: Brushwork, m: Motion) needs { Art } {
         let side: i32 = if n == 0 { 1 } else { -1 }
         let part: u32 = save(g)
         scale(g, side.to_f64(), 1.0)
-        let drift: f64 = (7.0 * std.f64.sin(t * 1.73 + side.to_f64()) + m.activity * 26.0)
+        let drift = 5.0 + 6.0 * std.f64.sin(t * 1.73 + side.to_f64()) + m.activity * 43.0
         translate(g, drift / 2.0, side.to_f64() * drift / 3.0)
+        // Ribbon tips lag the temples when the mask changes direction.
+        let lag = (m.target_x - m.x) * side.to_f64() * 121.0
+        for ribbon in 0i32..3 {
+            let phase = t * 1.87 + ribbon.to_f64() * 0.61 + side.to_f64() * 0.63
+            let height = 107.0 * std.f64.sin(phase) - 95.0 + 24.0 * ribbon.to_f64()
+            let reach = 482.0 + 65.0 * std.f64.sin(phase + 1.3) + lag
+            curve(g, if ribbon == 0 { 0xfc1837 } else { 0xab0b2d }, (12 - ribbon * 4).to_f64(), 156.0, -65.0, 313.0, height - 112.0, 355.0, height + 121.0, reach, height - 69.0, 161)
+        }
         let bone: i32 = if n == 0 { 0xcab9ad } else { 0xe7ddd0 }
         shape(g, 0x852335, [12.0, -198.0, 211.0, -222.0, 265.0, -142.0, 254.0, -27.0, 293.0, -47.0, 227.0, 108.0, 199.0, 118.0, 141.0, 261.0, 35.0, 360.0, -4.0, 364.0])
         shape(g, bone, [0.0, -271.0, 102.0, -253.0, 183.0, -217.0, 225.0, -163.0, 238.0, -47.0, 215.0, 15.0, 244.0, 19.0, 179.0, 102.0, 157.0, 215.0, 73.0, 311.0, 0.0, 351.0])
@@ -95,6 +128,14 @@ priv fn mask(g: Brushwork, m: Motion) needs { Art } {
         shape(g, 0xffc4a0, [193.0, -178.0, 271.0, -292.0, 316.0, -410.0, 279.0, -255.0, 237.0, -182.0])
         shape(g, 0x390e1b, [203.0, -172.0, 260.0, -225.0, 210.0, -161.0])
         shape(g, 0x390e1b, [234.0, -228.0, 280.0, -275.0, 238.0, -216.0])
+        for ridge in 0i32..4 {
+            let u = ridge.to_f64()
+            let x = 235.0 + 19.0 * u
+            let y = -259.0 - 36.0 * u
+            let shine = 0.5 + 0.5 * std.f64.sin(3.0 * t - u)
+            line(g, 0x34091d, 8.0, x - 12.0, y - 15.0, x + 35.0 - 7.0 * u, y + 14.0, 220)
+            line(g, 0xffddb2, 5.0, x - 11.0, y - 21.0, x + 35.0 - 7.0 * u, y + 8.0, (90.0 + 161.0 * shine).to_i32())
+        }
         shape(g, 0x852133, [15.0, -244.0, 121.0, -214.0, 166.0, -168.0, 109.0, -188.0, 153.0, -130.0, 56.0, -182.0])
         shape(g, 0x170a14, [8.0, -213.0, 83.0, -145.0, 133.0, -137.0, 101.0, -98.0, 54.0, -123.0])
         shape(g, 0x110612, [21.0, -57.0, 194.0, -126.0, 215.0, -93.0, 189.0, -17.0, 85.0, 32.0, 41.0, 22.0])
@@ -102,27 +143,48 @@ priv fn mask(g: Brushwork, m: Motion) needs { Art } {
         shape(g, 0x0b060e, [68.0, 95.0, 185.0, 44.0, 142.0, 146.0, 128.0, 102.0])
         shape(g, 0x5a1624, [25.0, 2.0, 58.0, 106.0, 23.0, 92.0, 0.0, 117.0])
         shape(g, 0x130911, [0.0, 130.0, 114.0, 156.0, 168.0, 122.0, 145.0, 212.0, 0.0, 314.0])
+        let jaw = (4.0 + 16.0 * m.activity) * (0.5 + 0.5 * std.f64.sin(2.3 * t + 0.54 * breathe))
+        shape(g, 0x7b0924, [6.0, 196.0, 54.0, 218.0, 121.0, 176.0, 46.0, 249.0, 0.0, 261.0])
         for i in 0i32..5 {
             let x: f64 = (i * 30).to_f64()
             let y: f64 = 138.0 + 18.0 * std.f64.sin(i.to_f64() * 0.85)
             shape(g, 0xf9ecd8, [x, y, x + 24.0, y, x + 9.0, y + 58.0 + (if i == 3 { 25.0 } else { 0.0 })])
-            y = (301 - i * 17).to_f64()
+            y = (292 - i * 17).to_f64() + jaw
             shape(g, 0xb19d99, [x, y, x + 22.0, y - 14.0, x + 15.0, y - 62.0])
         }
         let dx: f64 = (side.to_f64() * m.x * 24.0)
         let dy: f64 = (m.y * 16.0)
-        glow(g, 0xff0027, 110.0, -43.0, 126.0, 65.0, 36)
+        let lid = 1.0 - 0.90 * blink(t + 0.035 * side.to_f64()) - 0.13 * m.activity
+        glow(g, 0xff0027, 110.0, -43.0, 128.0, 69.0 * lid, (23.0 + 23.0 * flare).to_i32())
+        let socket = save(g)
+        translate(g, 110.0, -45.0)
+        scale(g, 1.0, lid)
+        translate(g, -110.0, 45.0)
         shape(g, 0xff1631, [44.0, -35.0, 187.0, -97.0, 150.0, -42.0, 92.0, -7.0])
         oval(g, 0xff9039, 110.0 + dx, -45.0 + dy, 18.0, 31.0, 255)
         oval(g, 0xfff7d4, 110.0 + dx, -45.0 + dy, 9.0, 22.0, 255)
+        oval(g, 0x4b0317, 110.0 + dx, -45.0 + dy, 4.5, 18.0, 255)
+        restore(g, socket)
+        let ember = (76.0 + 179.0 * flare).to_i32()
+        shape(g, 0x3d0f21, [23.0, 47.0, 78.0, 75.0, 122.0, 48.0, 81.0, 87.0, 116.0, 113.0, 67.0, 102.0])
+        line(g, 0xff331f, 7.0, 47.0, 67.0, 84.0, 97.0, ember)
+        line(g, 0xffac73, 5.0, 84.0, 97.0, 124.0, 64.0, ember)
         line(g, 0xff3827, 5.0, 74.0, -25.0, 356.0 + 64.0 * breathe, -130.0, 160)
         line(g, 0x291525, 7.0, 38.0, -244.0, 85.0, -208.0, 255)
         line(g, 0x291525, 6.0, 85.0, -208.0, 67.0, -198.0, 255)
         line(g, 0x291525, 6.0, 67.0, -198.0, 132.0, -146.0, 255)
+        line(g, 0xff542c, 5.0, 69.0, -194.0, 129.0, -143.0, ember)
+        line(g, 0x6b1129, 5.0, 95.0, -169.0, 142.0, -175.0, 255)
+        line(g, 0xffa780, 4.0, 82.0, -202.0, 108.0, -216.0, ember)
         for i in 0i32..7 {
             let x: f64 = (259.0 + hash(n, i) * 107.0 + 21.0 * std.f64.sin(t + i.to_f64()) + drift)
             let y: f64 = ((i * 62 - 197).to_f64() + 22.0 * std.f64.cos(1.25 * t + i.to_f64() * 0.73))
-            shape(g, if i % 3 == 0 { 0xf63649 } else { 0x916463 }, [x, y, x + 14.0, y - 43.0, x + 26.0, y - 14.0])
+            let spin = 1.46 * t + 2.1 * i.to_f64()
+            let tilt = 18.0 * std.f64.sin(spin)
+            let span = 10.0 + 19.0 * std.f64.abs(std.f64.cos(spin * 0.85))
+            x += (21.0 + drift) * std.f64.sin(spin + 0.56)
+            shape(g, if i % 3 == 0 { 0xf63649 } else { 0x916463 }, [x, y, x + tilt, y - 43.0, x + span, y - 14.0])
+            line(g, 0xffb986, 4.0, x, y, x + tilt, y - 43.0, ember)
         }
         restore(g, part)
     }
@@ -133,15 +195,24 @@ priv fn sword(g: Brushwork, m: Motion) needs { Art } {
     let t: f64 = m.time
     glow(g, 0x008dc1, 5.0, -70.0, 637.0, 493.0, 32)
     ash(g, m, 0x18deff, 360)
-    for i in 0i32..29 {
-        let f: f64 = frac(t * 0.239 + i.to_f64() * 0.035)
+    for i in 0i32..19 {
+        let f: f64 = frac(t * 0.239 + i.to_f64() / 19.0)
         let x: f64 = (hash(i, 9) - 0.5) * 1050.0
         curve(g, 0x16ceff, 2.0 + hash(i, 12) * 14.0, x, 470.0, x - 250.0, 141.0, x + 220.0 * std.f64.sin(i.to_f64() + t), -169.0, x + 96.0 * m.x, -470.0, ((76.0 * std.f64.sin(3.141592653589793 * f))).to_i32())
     }
     let saved: u32 = save(g)
     translate(g, (m.x * 96.0), (m.y * 32.0 + 5.0 * std.f64.sin(2.0 * t)))
     // Split robe, folded sleeves and a wind-blown shoulder mantle.
-    let wind: f64 = (41.0 * std.f64.sin(t * 2.41))
+    let gust = 43.0 * (m.target_x - m.x)
+    let wind = (38.0 + 18.0 * m.activity) * std.f64.sin(t * 2.41) + gust
+    let tip = 57.0 * std.f64.sin(t * 2.41 - 1.73) + gust
+    // Layered scarf strips follow the same gust with a phase delay at the tip.
+    for layer in 0i32..3 {
+        let u = layer.to_f64()
+        let end_y = tip * (1.0 - u * 0.48) - 109.0 + u * 107.0
+        curve(g, 0x10668c, 24.0 - u * 7.0, -56.0, -134.0, -254.0, -7.0 + wind, -387.0, -271.0 + end_y + u * 111.0, -626.0, end_y, 220)
+        curve(g, 0x91faff, 5.0, -56.0, -136.0, -254.0, -10.0 + wind, -387.0, -278.0 + end_y + u * 111.0, -626.0, end_y, 205)
+    }
     shape(g, 0x030919, [-96.0, 87.0, 71.0, 37.0, 224.0, 438.0, 51.0, 437.0, -16.0, 236.0, -107.0, 439.0, -249.0, 387.0])
     shape(g, 0x266987, [-20.0, 112.0, -165.0, 402.0, -84.0, 239.0])
     shape(g, 0x0e405a, [44.0, 164.0, 103.0, 374.0, 78.0, 239.0, 158.0, 417.0])
@@ -151,7 +222,7 @@ priv fn sword(g: Brushwork, m: Motion) needs { Art } {
     shape(g, 0x020c1b, [2.0, -113.0, 78.0, -167.0, 163.0, 34.0, 113.0, 98.0, 24.0, 3.0, -86.0, 75.0])
     shape(g, 0x11accb, [-121.0, 55.0, 105.0, 16.0, 104.0, 47.0, -110.0, 94.0])
     shape(g, 0x081421, [-129.0, -115.0, -12.0, -157.0, -174.0, 82.0, -273.0, 185.0, -500.0, 224.0 + wind, -340.0, 149.0 + wind, -543.0, 163.0 - wind, -273.0, 80.0, -170.0, -16.0])
-    shape(g, 0x84ebff, [-38.0, -206.0, -159.0, -167.0, -329.0, -90.0 + wind, -524.0, -107.0 - wind, -659.0, -41.0, -530.0, -61.0, -356.0, -37.0 + wind, -198.0, -70.0, -384.0, 44.0 + wind, -192.0, -32.0, -109.0, -39.0])
+    shape(g, 0x84ebff, [-38.0, -206.0, -159.0, -167.0, -329.0, -90.0 + wind, -524.0, -107.0 - wind, -659.0, -41.0 + tip, -530.0, -61.0 + 0.44 * tip, -356.0, -37.0 + wind, -198.0, -70.0, -384.0, 44.0 + wind, -192.0, -32.0, -109.0, -39.0])
     shape(g, 0x158bac, [-87.0, -169.0, -325.0, -57.0 + wind, -212.0, -81.0, -185.0, -40.0])
     shape(g, 0xc2faff, [-51.0, -280.0, 48.0, -288.0, 63.0, -241.0, 91.0, -207.0, 66.0, -205.0, 56.0, -163.0, 9.0, -171.0, -38.0, -204.0])
     shape(g, 0x05101e, [-117.0, -273.0, -66.0, -267.0, -143.0, -320.0, -58.0, -301.0, -76.0, -369.0, -13.0, -325.0, 2.0, -396.0, 34.0, -326.0, 111.0, -363.0, 73.0, -303.0, 128.0, -294.0, 65.0, -271.0, 37.0, -214.0, 12.0, -244.0, -10.0, -182.0, -55.0, -198.0, -94.0, -242.0])
@@ -159,14 +230,34 @@ priv fn sword(g: Brushwork, m: Motion) needs { Art } {
     line(g, 0x04152a, 9.0, 44.0, -230.0, 68.0, -236.0, 255)
     shape(g, 0x0a4a6c, [22.0, -118.0, 110.0, -166.0, 207.0, -7.0, 172.0, 59.0, 92.0, 31.0])
     shape(g, 0x031020, [69.0, -92.0, 142.0, -38.0, 182.0, 47.0, 122.0, 101.0, 74.0, 13.0])
+    // Light from the blade runs along the raised cuff, belt and folded robe.
+    let shine = (181.0 + 70.0 * std.f64.sin(t * 2.6)).to_i32()
+    curve(g, 0x70ebff, 6.0, 57.0, -133.0, 133.0, -143.0, 128.0, -51.0, 196.0, -10.0, shine)
+    shape(g, 0x257ba6, [92.0, -61.0, 154.0, 3.0, 139.0, 56.0, 136.0, 27.0])
+    line(g, 0x9cffff, 5.0, -113.0, 81.0, 104.0, 39.0, shine)
+    for k in 0i32..6 {
+        let p = k.to_f64()
+        let x = 53.0 + 29.0 * p + (0.9 - 0.12 * p) * wind
+        curve(g, 0x217293, if k % 2 == 0 { 7.0 } else { 4.0 }, 7.0 + 13.0 * p, 76.0, 43.0 + 8.0 * p, 190.0, x - 17.0, 304.0, x, 421.0, 146)
+    }
     oval(g, 0xa9eeed, 175.0, 40.0, 34.0, 29.0, 255)
     translate(g, 179.0, 42.0)
     rotate(g, (-26.0 + 24.0 * m.y + 7.0 * std.f64.sin(0.93 * t)))
     line(g, 0x523155, 22.0, -141.0, 0.0, 82.0, 0.0, 255)
+    for k in 0i32..10 {
+        let u = (k * 18 - 136).to_f64()
+        line(g, 0xffda97, 6.0, u, -9.0, u + 10.0, 9.0, 212)
+    }
     line(g, 0xf6cd8c, 14.0, 58.0, -46.0, 58.0, 39.0, 255)
     curve(g, 0x36e6ff, 34.0, 75.0, 0.0, 240.0, 3.0, 358.0, -4.0, 534.0, -69.0, 95)
     curve(g, 0x89fcff, 18.0, 75.0, 0.0, 240.0, 3.0, 358.0, -4.0, 526.0, -66.0, 255)
     curve(g, 0xffffff, 8.0, 75.0, 3.0, 240.0, 7.0, 358.0, 0.0, 536.0, -69.0, 255)
+    let gleam = frac(t * 0.46)
+    let gx = 80.0 + 433.0 * gleam
+    let gy = -62.0 * gleam * gleam * gleam
+    let energy = std.f64.sin(3.14159 * gleam)
+    oval(g, 0xbcffff, gx, gy, 49.0 * energy, 19.0 * energy, 144)
+    line(g, 0xffffff, 6.0, gx - 24.0 * energy, gy - 75.0 * energy, gx + 24.0 * energy, gy + 75.0 * energy, 230)
     for k in 0i32..28 {
         let p: f64 = frac(t * 0.63 + k.to_f64() * 0.0357)
         oval(g, 0xffffff, 79.0 + 438.0 * p, -60.0 * p * p + 18.0 * std.f64.sin(16.0 * p - 5.0 * t), 3.0, 6.0, 255)

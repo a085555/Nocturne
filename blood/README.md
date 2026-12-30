@@ -11,6 +11,12 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 - **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in a new INI beside the Blood executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
+## Animation detail in 0.2.3
+
+The 15 public scenes have finer ASCII outlines and new motion. At 65% character size the full-screen grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440. The height stays the same. The gallery scales its own 1600 × 900 preview to the window. Use **F11** to judge the character detail on your display.
+
+Try moving across **Oni Fracture** to separate the mask and set the shards tumbling. Watch **Crimson Eye** for iris movement and reflections along the eyelid. **Night Storm** reflects lightning in the lake, **Sakura Shrine** adds swinging lanterns, and **Liquid Chrome** computes reflections on the visible surface of the knot.
+
 ## Mouse interaction in 0.2.2
 
 Moving across the gallery redraws just the affected cards or Apply button. Dragging a slider refreshes the slider area and preview. The gallery wakes on input while paused. Cursor motion eases back to neutral past the preview edges, and the animated scenes smooth sudden pointer movement before using it to drive effects. The four scenes with drifting embers group them by opacity to reduce drawing work without changing the character grid or particle count.
@@ -33,7 +39,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 
 | Mode | What it checks |
 | --- | --- |
-| `--verify` | Parallel and serial image agreement, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
+| `--verify` | Parallel and serial image agreement, preview scaling at three sizes, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
 | `--smoke` | Window, gallery, mouse and keyboard messages, display list. Writes `smoke.txt` and a 1120 × 818 BGRA image. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |
 | `--benchmark` or `--4k` | Scene render times at 1080p or 4K with 65% character size, three warm-up frames and 40 measured frames per scene. |

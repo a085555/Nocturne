@@ -56,9 +56,32 @@ priv fn verify_workers(lib: Library, mut report: str) -> bool needs { Art, std.t
     true
 }
 
+// Compare parallel strips with the full preview at fractional display scales.
+// Both outputs include a final band shorter than the others.
+priv fn verify_preview(mut report: str) -> bool needs { std.tasks.Tasks } {
+    let source: Vec<u32> = Vec.filled(1600 * 900, 0)
+    for i in 0..source.len() { source[i] = (i.to_u32() * 251) & 0xffffff }
+    for pair in [(704u64, 395u64), (880, 494), (1408, 790)] {
+        let (w, h) = pair
+        let cols = sampling_axis(w.to_i32(), 1600)
+        let rows = sampling_axis(h.to_i32(), 900)
+        let full: Vec<u32> = Vec.filled(w * h, 0)
+        let bands: Vec<u32> = Vec.filled(w * h, 0)
+        sample_rows(mut full, 0, w, rows, cols, source)
+        downsample(mut bands, w, rows, cols, source)
+        if full != bands || signature(full) == 0 {
+            report.push("Preview scaling mismatch at ${w}x$h\n")
+            return false
+        }
+    }
+    report.push("Parallel preview scaling matches full-frame sampling at three sizes.\n")
+    true
+}
+
 priv fn verify(lib: Library) -> u8 needs { Art, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let report = ""
     let ok = verify_workers(lib, mut report)
+    if !verify_preview(mut report) { ok = false }
     for pair in [(800i32, 600i32), (1366, 768), (1920, 1080), (2560, 1440), (3440, 1440),
         (5120, 1440), (1080, 1920), (1440, 2560), (3840, 2160), (7680, 4320)] {
         let (w, h) = pair
@@ -81,4 +104,22 @@ test "palette remapping retains bright highlights" {
     assert colorize(0, tint(1)) == 0
     assert colorize(0xffffff, tint(1)) > 0xf08080
     assert tint(0) == 0
+}
+
+test "the fine grid preserves a readable minimum and fits another 96 columns at 1080p" {
+    assert 1920 / glyph_width(cell(1920, 1080, 65)) == 480
+    assert 2560 / glyph_width(cell(2560, 1440, 65)) == 512
+    let last: i32 = 0
+    for height in 4i32..=34 {
+        let w = glyph_width(height)
+        assert w >= 3 && w >= last && w <= height
+        last = w
+    }
+}
+
+test "diagonal and vertical contours follow their subcell samples" {
+    assert stroke_glyph(0xffffff, 0, 0, 0, 0.52, 0.1) == 47
+    assert stroke_glyph(0, 0xffffff, 0, 0, 0.52, 0.1) == 92
+    assert stroke_glyph(0xffffff, 0, 0xffffff, 0, 0.52, 0.1) == 124
+    assert stroke_glyph(0x202020, 0x202020, 0x202020, 0x202020, 0.52, 0.1) == tone(0.52, 0.1)
 }

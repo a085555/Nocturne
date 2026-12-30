@@ -88,7 +88,9 @@ priv fn illustrate(scene: i32, m: Motion, w: i32, h: i32, sx: f64, sy: f64) -> V
     let dc: u64 = 0
     let pen: u64 = 0
     let brush: u64 = 0
-    let format: i32 = 0x22009
+    // A premultiplied surface keeps translucent paths in their blend format.
+    // The opaque black clear keeps the completed RGB channels unattenuated.
+    let format: i32 = 0xe200b
     if Art.bitmap(w, h, 0, format, 0, mut bmp) != 0 { return wash }
     let _ = Art.graphics(bmp, mut dc)
     let _ = Art.pen(0xffffffff, 1.0, 0, mut pen)
