@@ -1,0 +1,111 @@
+namespace nocturne
+
+// Windows GDI+ is used only to rasterize the articulated vector illustrations.
+// The character sampling, lighting and motion run in Blood.
+@repr(C) @derive(Copy)
+priv struct GdiInput { version: u32, debug_fn: u64, no_thread: i32, no_codecs: i32 }
+@repr(C) @derive(Copy)
+priv struct Rect { x: i32, y: i32, w: i32, h: i32 }
+@repr(C) @derive(Copy)
+priv struct BitmapData { w: u32, h: u32, stride: i32, format: i32, scan: u64, reserved: u64 }
+@derive(Copy)
+priv struct Brushwork { dc: u64, brush: u64, pen: u64 }
+
+priv extern service Art {
+    fn start(mut token: u64, cfg: GdiInput, output: u64) -> i32 = "GdiplusStartup"
+    fn finish(token: u64) = "GdiplusShutdown"
+    fn bitmap(w: i32, h: i32, stride: i32, format: i32, scan: u64, mut bmp: u64) -> i32 = "GdipCreateBitmapFromScan0"
+    fn graphics(bmp: u64, mut dc: u64) -> i32 = "GdipGetImageGraphicsContext"
+    fn clear(dc: u64, color: u32) -> i32 = "GdipGraphicsClear"
+    fn smooth(dc: u64, mode: i32) -> i32 = "GdipSetSmoothingMode"
+    fn fill(color: u32, mut brush: u64) -> i32 = "GdipCreateSolidFill"
+    fn set_fill(brush: u64, color: u32) -> i32 = "GdipSetSolidFillColor"
+    fn pen(color: u32, width: f32, units: i32, mut p: u64) -> i32 = "GdipCreatePen1"
+    fn set_pen(p: u64, color: u32) -> i32 = "GdipSetPenColor"
+    fn set_width(p: u64, w: f32) -> i32 = "GdipSetPenWidth"
+    fn ellipse(dc: u64, brush: u64, x: f32, y: f32, w: f32, h: f32) -> i32 = "GdipFillEllipse"
+    fn polygon(dc: u64, brush: u64, @ptr pts: [f32], n: i32, mode: i32) -> i32 = "GdipFillPolygon"
+    fn line(dc: u64, p: u64, x: f32, y: f32, a: f32, b: f32) -> i32 = "GdipDrawLine"
+    fn curve(dc: u64, p: u64, x: f32, y: f32, a: f32, b: f32, u: f32, v: f32, e: f32, f: f32) -> i32 = "GdipDrawBezier"
+    fn translate(dc: u64, x: f32, y: f32, order: i32) -> i32 = "GdipTranslateWorldTransform"
+    fn scale(dc: u64, x: f32, y: f32, order: i32) -> i32 = "GdipScaleWorldTransform"
+    fn rotate(dc: u64, a: f32, order: i32) -> i32 = "GdipRotateWorldTransform"
+    fn save(dc: u64, mut value: u32) -> i32 = "GdipSaveGraphics"
+    fn restore(dc: u64, value: u32) -> i32 = "GdipRestoreGraphics"
+    fn lock(bmp: u64, area: Rect, mode: u32, format: i32, mut data: BitmapData) -> i32 = "GdipBitmapLockBits"
+    fn unlock(bmp: u64, mut data: BitmapData) -> i32 = "GdipBitmapUnlockBits"
+    fn copy(@ptr mut dst: [i32], src: u64, bytes: u64) -> u64 = "memcpy"
+    fn dispose_dc(dc: u64) -> i32 = "GdipDeleteGraphics"
+    fn dispose_pen(pen: u64) -> i32 = "GdipDeletePen"
+    fn dispose_brush(brush: u64) -> i32 = "GdipDeleteBrush"
+    fn dispose_image(bmp: u64) -> i32 = "GdipDisposeImage"
+}
+
+priv fn argb(c: i32, alpha: i32) -> u32 { c.to_u32() | (std.num.clamp(alpha, 0, 255).to_u32() << 24) }
+priv fn translate(g: Brushwork, x: f64, y: f64) needs { Art } { let _ = Art.translate(g.dc, x.to_f32(), y.to_f32(), 0) }
+priv fn scale(g: Brushwork, x: f64, y: f64) needs { Art } { let _ = Art.scale(g.dc, x.to_f32(), y.to_f32(), 0) }
+priv fn rotate(g: Brushwork, a: f64) needs { Art } { let _ = Art.rotate(g.dc, a.to_f32(), 0) }
+priv fn save(g: Brushwork) -> u32 needs { Art } {
+    let value: u32 = 0
+    let _ = Art.save(g.dc, mut value)
+    value
+}
+priv fn restore(g: Brushwork, value: u32) needs { Art } { let _ = Art.restore(g.dc, value) }
+priv fn oval(g: Brushwork, c: i32, x: f64, y: f64, rx: f64, ry: f64, alpha: i32) needs { Art } {
+    let _ = Art.set_fill(g.brush, argb(c, alpha))
+    let _ = Art.ellipse(g.dc, g.brush, (x - rx).to_f32(), (y - ry).to_f32(), (rx * 2.0).to_f32(), (ry * 2.0).to_f32())
+}
+priv fn glow(g: Brushwork, c: i32, x: f64, y: f64, w: f64, h: f64, alpha: i32) needs { Art } {
+    for i in 0i32..9 {
+        let k = (9 - i).to_f64() / 9.0
+        oval(g, c, x, y, w * k, h * k, alpha)
+    }
+}
+priv fn shape(g: Brushwork, c: i32, coords: [f64]) needs { Art } {
+    let pts: Vec<f32> = Vec.filled(coords.len(), 0.0)
+    for i in 0..coords.len() { pts[i] = coords[i].to_f32() }
+    let _ = Art.set_fill(g.brush, argb(c, 255))
+    let _ = Art.polygon(g.dc, g.brush, pts, (coords.len() / 2).to_i32(), 0)
+}
+priv fn line(g: Brushwork, c: i32, width: f64, x: f64, y: f64, a: f64, b: f64, alpha: i32) needs { Art } {
+    let _ = Art.set_pen(g.pen, argb(c, alpha))
+    let _ = Art.set_width(g.pen, width.to_f32())
+    let _ = Art.line(g.dc, g.pen, x.to_f32(), y.to_f32(), a.to_f32(), b.to_f32())
+}
+priv fn curve(g: Brushwork, c: i32, width: f64, x: f64, y: f64, a: f64, b: f64, u: f64, v: f64, e: f64, f: f64, alpha: i32) needs { Art } {
+    let _ = Art.set_pen(g.pen, argb(c, alpha))
+    let _ = Art.set_width(g.pen, width.to_f32())
+    let _ = Art.curve(g.dc, g.pen, x.to_f32(), y.to_f32(), a.to_f32(), b.to_f32(), u.to_f32(), v.to_f32(), e.to_f32(), f.to_f32())
+}
+priv fn illustrate(scene: i32, m: Motion, w: i32, h: i32, sx: f64, sy: f64) -> Vec<i32> needs { Art } {
+    let wash: Vec<i32> = Vec.filled((w * h).to_u64(), 0)
+    let bmp: u64 = 0
+    let dc: u64 = 0
+    let pen: u64 = 0
+    let brush: u64 = 0
+    let format: i32 = 0x22009
+    if Art.bitmap(w, h, 0, format, 0, mut bmp) != 0 { return wash }
+    let _ = Art.graphics(bmp, mut dc)
+    let _ = Art.pen(0xffffffff, 1.0, 0, mut pen)
+    let _ = Art.fill(0xff000000, mut brush)
+    let _ = Art.clear(dc, 0xff000000)
+    let _ = Art.smooth(dc, 4)
+    let g = Brushwork { dc, pen, brush }
+    translate(g, w.to_f64() * 0.5, h.to_f64() * 0.5)
+    scale(g, 0.004 / sx, 0.004 / sy)
+    match scene {
+        10 => mask(g, m), 11 => sword(g, m), 12 => moon(g, m),
+        13 => chakra(g, m), _ => shrine(g, m)
+    }
+    let _ = Art.dispose_dc(dc)
+    let _ = Art.dispose_pen(pen)
+    let _ = Art.dispose_brush(brush)
+    let area = Rect { x: 0, y: 0, w, h }
+    let data = BitmapData { w: 0, h: 0, stride: 0, format: 0, scan: 0, reserved: 0 }
+    if Art.lock(bmp, area, 1, format, mut data) == 0 {
+        if data.stride == w * 4 { let _ = Art.copy(mut wash, data.scan, (w * h * 4).to_u64()) }
+        let _ = Art.unlock(bmp, mut data)
+    }
+    let _ = Art.dispose_image(bmp)
+    wash
+}

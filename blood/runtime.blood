@@ -1,0 +1,203 @@
+namespace nocturne
+
+priv fn draw(mut app: Studio, lib: Library, mut f: Frame, mut view: Viewport, studio: Sheet, images: [Sheet], dt: f64, cursor: Point) needs { Win, Art, Gdi } {
+    let o = app.state.draft
+    let big = app.full != 0
+    let r = app.bounds
+    let px = (cursor.x - r.x) * 1120 / r.w
+    let py = (cursor.y - r.y) * 818 / r.h
+    let next_hover = hit(px, py, app.anime_page, count(lib))
+    if next_hover != app.hover { app.dirty = true }
+    app.hover = next_hover
+    if app.state.paused && !app.dirty { return }
+    let b = app.big
+    let w: i32 = if big { b.w } else { 1600 }
+    let h: i32 = if big { b.h } else { 900 }
+    let scale = std.num.min(1.0, std.f64.sqrt(8294400.0 / w.to_f64() / h.to_f64()))
+    let width = std.f64.round(w.to_f64() * scale).to_i32()
+    let height = std.f64.round(h.to_f64() * scale).to_i32()
+    if f.grid.width != width || f.grid.height != height || f.grid.ch != cell(width, height, o.size) {
+        f = fitted(lib, w, h, o.size)
+    }
+    if !app.state.paused {
+        let inside = px >= 28 && px <= 732 && py >= 68 && py <= 463
+        let x = if big { axis(cursor.x, b.x, b.w) } else if inside { axis(px, 28, 704) } else { 0.0 }
+        let y = if big { axis(cursor.y, b.y, b.h) } else if inside { axis(py, 68, 395) } else { 0.0 }
+        advance(mut app.gaze, dt, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
+    }
+    paint(mut f, lib, o.scene, app.gaze, o.palette, 1.0)
+    if big {
+        let dc = Win.dc(app.full)
+        show_frame(dc, f, 0, 0, w, h)
+        let _ = Win.free(app.full, dc)
+        return
+    }
+    if app.dirty {
+        controls(studio.dc, app.screens, o, app.on_login, app.hover)
+        gallery(studio.dc, images, app.state, app.anime_page, app.hover)
+        panel(studio.dc, 27, 67, 706, 397, 0, 0, EDGE)
+    }
+    preview(mut view, f, app.state)
+    let dc = Win.dc(app.hwnd)
+    if app.dirty {
+        let _ = Win.filter(dc, 4)
+        let _ = Gdi.stretch(dc, 0, 0, r.w, r.h, studio.dc, 0, 0, 1120, 818, 0xcc0020)
+    }
+    let _ = Gdi.blit(dc, view.left, view.top, view.tile.w, view.tile.h, view.tile.dc, 0, 0, 0xcc0020)
+    let _ = Win.free(app.hwnd, dc)
+    app.dirty = false
+}
+
+priv fn refresh(mut app: Studio, lib: Library) needs { Win, Shell } {
+    let screens = displays()
+    let changed = app.screens != screens
+    if changed {
+        app.screens = move screens
+        if app.full != 0 { full_screen(mut app) }
+        app.bounds = bounds(app.screens[0])
+        let r = app.bounds
+        let _ = Win.position(app.hwnd, 0, r.x, r.y, r.w, r.h, 0x14)
+        app.dirty = true
+    }
+    if app.state.resume && (changed || !healthy(app.walls)) {
+        let o = app.state.applied
+        if !activate(mut app, lib, o, true) && app.hidden { open_studio(mut app) }
+    }
+}
+
+priv fn capture_sheet(s: Sheet) needs { Gdi, std.sys.Fs } fails { std.sys.IoError } {
+    let buf: Vec<u32> = Vec.filled((s.w * s.h).to_u64(), 0)
+    let fmt = Header { size: 40, width: s.w, height: -s.h, planes: 1, bits: 32,
+        compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let _ = Gdi.select(s.dc, s.old)
+    let _ = Gdi.bits(s.dc, s.bitmap, 0, s.h.to_u32(), mut buf, mut fmt, 0)
+    let _ = Gdi.select(s.dc, s.bitmap)
+    dump_pixels("studio.bgra", buf)?
+}
+
+priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64) -> u8 needs { Win, Art, Clock, Login, Shell, Gdi, std.sys.Fs } fails { std.sys.IoError } {
+    let exe = executable()
+    if exe.len() < 5 { return 2 }
+    let path = "${exe[0..(exe.len() - 4)]}.ini"
+    let data = if smoke || gallery_test { "" } else { std.sys.Fs.read_text(path) ?? "" }
+    let state = decode(data, count(lib))
+    let screens = displays()
+    let primary = screens[0]
+    let r = bounds(primary)
+    let hwnd = window(r, false)
+    if hwnd == 0 { return 3 }
+    let app = Studio { hwnd, bounds: r, full: 0, big: primary, screens, state, walls: desktop(), gaze: motion(),
+        anime_page: false, on_login: login(exe, false), hidden: false, done: false, dirty: true, repaint: true,
+        hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
+    select_scene(mut app, state.draft.scene)
+    let studio = sheet(1120, 818)
+    let view = viewport(r.w, r.h)
+    let images = thumbnails(lib)
+    let f = fitted(lib, 1600, 900, state.draft.size)
+    let hz = frequency()
+    if smoke {
+        draw(mut app, lib, mut f, mut view, studio, images, 0.0, Point { x: 0, y: 0 })
+        let _ = Gdi.stretch(studio.dc, 28, 68, 704, 395, view.tile.dc, 0, 0, view.tile.w, view.tile.h, 0xcc0020)
+        capture_sheet(studio)?
+        let log = "scenes=${count(lib)}\nscreens=${app.screens.len()}\n"
+        for s in app.screens { log.push("${display_name(app.screens, s.id)}  (${s.x},${s.y})\n") }
+        // Exercise the actual message queue without changing user preferences.
+        let x = (275 * r.w / 1120).to_u64()
+        let y = (490 * r.h / 818).to_u64()
+        let _ = Win.post(hwnd, 513, 1, x | (y << 16))
+        let _ = Win.post(hwnd, 514, 0, x | (y << 16))
+        let _ = Win.post(hwnd, 256, 50, 0)
+        let _ = Win.post(hwnd, 256, 32, 0)
+        events(mut app, lib)
+        let controls_ok = app.state.draft.scene == 11 && app.state.paused
+        log.push("controls=$controls_ok\n")
+        if check_shell {
+            // Check placement on each physical display without covering the
+            // user's wallpaper or changing any persistent shell settings.
+            let tiny: Vec<Screen> = []
+            for display in app.screens {
+                let s = display
+                s.w = 1
+                s.h = 1
+                tiny.push(s)
+            }
+            let attached = apply(mut app.walls, lib, tiny, defaults())
+            let ok = attached && healthy(app.walls) && app.walls.surfaces.len() == tiny.len()
+            close_desktop(mut app.walls)
+            let added = tray(hwnd, 0)
+            let removed = tray(hwnd, 2)
+            log.push("wallpaper=$ok tray=$added cleanup=$removed\n")
+        }
+        std.sys.Fs.write_atomic("smoke.txt", log)?
+        app.done = true
+    } else {
+        if state.resume {
+            let applied = activate(mut app, lib, state.applied, true)
+            app.hidden = applied && sign_in
+        }
+        if gallery_test { let _ = Win.show(app.hwnd, 8) }
+        else if !app.hidden { open_studio(mut app) }
+    }
+    let saved = state
+    let changed: u64 = 0
+    let last = ticks()
+    let begin = last
+    let frames: u64 = 0
+    let check = last
+    let report = true
+    while !app.done && Win.window(hwnd) != 0 {
+        if signal != 0 && Win.wait(signal, 0) == 0 { open_studio(mut app) }
+        events(mut app, lib)
+        if app.done { break }
+        let start = ticks()
+        let dt = (start - last).to_f64() / hz
+        last = start
+        if (start - check).to_f64() > hz * 2.0 {
+            let old_w = app.bounds.w
+            let old_h = app.bounds.h
+            refresh(mut app, lib)
+            if app.bounds.w != old_w || app.bounds.h != old_h {
+                dispose(view.tile)
+                view = viewport(app.bounds.w, app.bounds.h)
+            }
+            check = start
+        }
+        let cursor = Point { x: 0, y: 0 }
+        let _ = Win.cursor(mut cursor)
+        if app.held != 0 { drag(mut app, cursor) }
+        let shown = !app.hidden && Win.minimized(hwnd) == 0
+        if shown { draw(mut app, lib, mut f, mut view, studio, images, dt, cursor) }
+        wallpaper(mut app.walls, lib, app.state, dt, cursor, app.repaint)
+        app.repaint = false
+        if gallery_test {
+            frames += 1
+            if (start - begin).to_f64() >= 6.0 * hz {
+                std.sys.Fs.write_atomic("blood-gallery.txt", "$frames")?
+                break
+            }
+        }
+        if !gallery_test && app.state != saved {
+            changed = start
+            saved = app.state
+        }
+        if changed != 0 && (start - changed).to_f64() > hz * 0.4 {
+            if !(persist(path, saved) ?? false) && report {
+                let _ = Win.popup(hwnd, c"Settings could not be saved. Run Nocturne from a writable folder.", c"Nocturne", 48)
+                report = false
+            }
+            changed = 0
+        }
+        let used = (ticks() - start).to_f64() * 1000.0 / hz
+        let period: f64 = if app.state.paused || (!shown && app.walls.surfaces.len() == 0) { 65.0 } else { 31.0 }
+        if used < period { Clock.sleep((period - used).to_u32()) }
+    }
+    if !smoke && !gallery_test && (changed != 0 || saved != app.state) { let _ = persist(path, app.state) ?? false }
+    close_desktop(mut app.walls)
+    if app.state.resume { let _ = tray(hwnd, 2) }
+    if app.full != 0 { let _ = Win.destroy(app.full) }
+    let _ = Win.destroy(hwnd)
+    for image in images { dispose(image) }
+    dispose(view.tile)
+    dispose(studio)
+    0
+}

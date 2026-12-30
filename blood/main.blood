@@ -1,0 +1,34 @@
+namespace nocturne
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, Art, Assets, Clock, Win, Gdi, Login, Shell } {
+        let _ = Win.dpi(-4)
+        let token: u64 = 0
+        let cfg = GdiInput { version: 1, debug_fn: 0, no_thread: 0, no_codecs: 0 }
+        if Art.start(mut token, cfg, 0) != 0 { return 1 }
+        defer Art.finish(token)
+        let args = std.os.args()
+        let mode = if args.len() > 0 { args[0].clone() } else { "" }
+        let smoke = mode == "--smoke" || mode == "--shell-test"
+        let bench = mode == "--capture" || mode == "--4k" || mode == "--benchmark"
+        let signal: u64 = 0
+        if !bench && !smoke && mode != "--gallery-test" && mode != "--verify" {
+            signal = Win.event(0, 0, 0, c"Local\\Nocturne-Blood")
+            if signal != 0 && Win.error() == 183 {
+                let _ = Win.signal(signal)
+                let _ = Win.close(signal)
+                return 0
+            }
+        }
+        let lib = library()
+        if lib.points.len() == 0 { return 2 }
+        if mode == "--verify" { return verify(lib)? }
+        if bench {
+            measure(lib, mode == "--capture", mode == "--4k")?
+            return 0
+        }
+        let result = run(lib, mode == "--sign-in", smoke, mode == "--shell-test", mode == "--gallery-test", signal)?
+        if signal != 0 { let _ = Win.close(signal) }
+        result
+    }
+}

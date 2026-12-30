@@ -1,0 +1,77 @@
+namespace nocturne
+
+priv fn luma(b: u8) -> f64 {
+    return if b.to_i32() >= 128 { 0.98 } else { b.to_f64() / 63.0 }
+}
+
+priv fn red(b: u8) -> f64 {
+    return if b.to_i32() <= 128 { 0.0 } else { sat(((b.to_i32() - 128)).to_f64() / 42.0) }
+}
+
+priv fn vision(mut pixels: [u32], grid: Grid, reel: [u8], m: Motion) {
+    let w: i32 = 498
+    let h: i32 = 210
+    let count: i32 = reel.len().to_i32() / (w * h)
+    let time: f64 = frac(m.time / 14.0) * 14.0
+    let t: f64 = m.time
+    let frame: f64 = time * 30.0
+    // Play the reveal once, then oscillate smoothly through the moving
+    // eyes at the end. A short blackout hides the return to the close-up.
+    let last: f64 = (count - 1).to_f64()
+    let start: f64 = std.num.min(55.0, last - 15.0)
+    let range: f64 = last - start
+    if frame > start {
+        frame = start + range * (0.5 - 0.5 * std.f64.cos((frame - start) / range * 3.141592653589793 * 0.78))
+    }
+    let offset: i32 = std.num.min(count - 1, (std.f64.round(frame)).to_i32()) * w * h
+    let fade: f64 = ease((14.0 - time) * 5.0) * ease(time * 5.0 + 0.12)
+    let fit: f64 = std.num.min(grid.width.to_f64() * 0.9 / w.to_f64(), grid.height.to_f64() * 0.865 / h.to_f64()) * (1.0 + 0.013 * std.f64.sin(t * 1.8))
+    let move_x: f64 = (8.0 * m.x + 0.88 * std.f64.sin(t * 1.8)) * ease(time * 1.44)
+    let move_y: f64 = (6.0 * m.y + 0.7 * std.f64.cos(t * 1.17)) * ease(time * 1.44)
+    let drift: f64 = 0.009 * m.x
+    for i in 0..grid.cols {
+        let fx: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.cw.to_f64() / fit + w.to_f64() * (0.5 - drift) - 0.5
+        let x: i32 = fx.to_i32()
+        if x < 1 || x >= w - 1 {
+            continue
+        }
+        let ax: f64 = fx - x.to_f64()
+        let px: f64 = std.num.max(0.0, std.num.min((w - 2).to_f64(), fx - move_x))
+        let u: i32 = px.to_i32()
+        let bx: f64 = px - u.to_f64()
+        let trail: f64 = std.f64.pow(hash(i, 175), 8.0)
+        for j in 0..grid.rows {
+            let fy: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.ch.to_f64() / fit + h.to_f64() * (0.5 - 0.009 * m.y) - 0.5
+            let y: i32 = fy.to_i32()
+            let grain: f64 = hash(i, j)
+            if y < 1 || y >= h - 1 {
+                let a: f64 = trail * ease(1.0 - (std.num.min(absi(y), absi(y - h))).to_f64() / 86.0) * (0.24 + 0.38 * frac(y.to_f64() * 0.041 - t * 0.58)) * fade
+                if a > 0.087 {
+                    mark(mut pixels, grid, i, j, tone(a, grain), rgb(a, a * 0.21, a * 0.29), 2)
+                }
+                continue
+            }
+            let p: i32 = offset + x + w * y
+            // Sample each layer at its own subpixel position, so the pupils
+            // and contours move continuously across the finer grid.
+            let ay: f64 = fy - y.to_f64()
+            let l: f64 = (luma(reel[p.to_u64()]) * (1.0 - ax) + luma(reel[(p + 1).to_u64()]) * ax) * (1.0 - ay) + (luma(reel[(p + w).to_u64()]) * (1.0 - ax) + luma(reel[(p + w + 1).to_u64()]) * ax) * ay
+            let py: f64 = std.num.max(0.0, std.num.min((h - 2).to_f64(), fy - move_y))
+            let v: i32 = py.to_i32()
+            let by: f64 = py - v.to_f64()
+            let q: i32 = offset + u + w * v
+            let red: f64 = ((red(reel[q.to_u64()]) * (1.0 - bx) + red(reel[(q + 1).to_u64()]) * bx) * (1.0 - by) + (red(reel[(q + w).to_u64()]) * (1.0 - bx) + red(reel[(q + w + 1).to_u64()]) * bx) * by) * ease((l - 0.24) * 2.1)
+            let feather: f64 = ease((std.num.min(x, w - 1 - x)).to_f64() / 64.0) * ease(y.to_f64() / 17.0) * ease(((h - 1 - y)).to_f64() / 8.0)
+            let a1: f64 = fade * feather
+            let luminosity: f64 = std.f64.pow(sat((l - 0.057) * 1.23), 0.52) * (0.87 + 0.13 * grain)
+            let b: f64 = luminosity * a1
+            let pulse: f64 = 0.86 + 0.13 * std.f64.sin(3.0 * t + fx * 0.035)
+            let cold: f64 = b * (1.0 - red)
+            let k: f64 = std.num.max(b * 0.891, red * pulse * a1)
+            if k < 0.033 {
+                continue
+            }
+            mark(mut pixels, grid, i, j, tone(k, grain), rgb(cold + red * pulse * a1, cold * 0.963 + 0.039 * red * a1, cold * 1.09 + 0.087 * red * a1), ((12.0 * k)).to_i32())
+        }
+    }
+}

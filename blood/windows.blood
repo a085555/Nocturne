@@ -1,0 +1,124 @@
+namespace nocturne
+
+@repr(C) @derive(Copy)
+priv struct Point { x: i32, y: i32 }
+@repr(C) @derive(Copy)
+priv struct Message { hwnd: u64, id: u32, wp: u64, lp: u64, time: u32, x: i32, y: i32, reserved: u32 }
+@repr(C) @derive(Copy)
+priv struct Header {
+    size: u32, width: i32, height: i32, planes: u16, bits: u16, compression: u32
+    length: u32, xp: i32, yp: i32, used: u32, important: u32
+}
+@repr(C) @derive(Copy)
+priv struct Info {
+    size: u32, x: i32, y: i32, right: i32, bottom: i32
+    left: i32, top: i32, end_x: i32, end_y: i32, flags: u32
+}
+
+priv extern service Win {
+    fn dpi(mode: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    fn device(adapter: u64, index: u32, @ptr mut data: [u8], flags: u32) -> i32 = "EnumDisplayDevicesA"
+    fn mode(@ptr name: [u8], index: i32, @ptr mut out: [u8]) -> i32 = "EnumDisplaySettingsA"
+    fn monitor(move pt: Point, flags: u32) -> u64 = "MonitorFromPoint"
+    fn info(monitor: u64, mut info: Info) -> i32 = "GetMonitorInfoA"
+    fn scale(monitor: u64, kind: i32, mut x: u32, mut y: u32) -> i32 = "GetDpiForMonitor"
+    fn metric(index: i32) -> i32 = "GetSystemMetrics"
+    fn cursor(mut p: Point) -> i32 = "GetCursorPos"
+    fn local(hwnd: u64, mut p: Point) -> i32 = "ScreenToClient"
+    fn module(name: u64) -> u64 = "GetModuleHandleA"
+    fn path(module: u64, @ptr mut buf: [u16], n: u32) -> u32 = "GetModuleFileNameW"
+    fn create(ex: u32, kind: std.ffi.CStr, name: std.ffi.CStr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, module: u64, param: u64) -> u64 = "CreateWindowExA"
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow"
+    fn show(hwnd: u64, mode: i32) -> i32 = "ShowWindow"
+    fn focus(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn front() -> u64 = "GetForegroundWindow"
+    fn window(hwnd: u64) -> i32 = "IsWindow"
+    fn minimized(hwnd: u64) -> i32 = "IsIconic"
+    fn visible(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn position(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn rect(hwnd: u64, mut rect: Rect) -> i32 = "GetWindowRect"
+    fn layered(hwnd: u64, key: u32, alpha: u8, flags: u32) -> i32 = "SetLayeredWindowAttributes"
+    fn find(class_name: std.ffi.CStr, title: u64) -> u64 = "FindWindowA"
+    fn child(hwnd: u64, after: u64, kind: std.ffi.CStr, title: u64) -> u64 = "FindWindowExA"
+    fn related(hwnd: u64, cmd: u32) -> u64 = "GetWindow"
+    fn style(hwnd: u64, index: i32) -> i32 = "GetWindowLongA"
+    fn timeout(hwnd: u64, id: u32, wp: u64, lp: u64, flags: u32, wait: u32, mut result: u64) -> u64 = "SendMessageTimeoutA"
+    fn post(hwnd: u64, msg: u32, wp: u64, lp: u64) -> i32 = "PostMessageA"
+    fn send(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "SendMessageA"
+    fn peek(mut msg: Message, hwnd: u64, first: u32, last: u32, remove: u32) -> i32 = "PeekMessageA"
+    fn dispatch(msg: Message) -> u64 = "DispatchMessageA"
+    fn translate(msg: Message) -> i32 = "TranslateMessage"
+    fn capture(hwnd: u64) -> u64 = "SetCapture"
+    fn release() -> i32 = "ReleaseCapture"
+    fn dc(hwnd: u64) -> u64 = "GetDC"
+    fn free(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn stretch(dc: u64, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, @ptr pixels: [u32], info: Header, usage: u32, rop: u32) -> i32 = "StretchDIBits"
+    fn filter(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
+    fn popup(hwnd: u64, message: std.ffi.CStr, title: std.ffi.CStr, flags: u32) -> i32 = "MessageBoxA"
+    fn icon(module: u64, id: u64) -> u64 = "LoadIconA"
+    fn event(attr: u64, manual: i32, initial: i32, name: std.ffi.CStr) -> u64 = "CreateEventA"
+    fn error() -> u32 = "GetLastError"
+    fn signal(event: u64) -> i32 = "SetEvent"
+    fn wait(event: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn close(handle: u64) -> i32 = "CloseHandle"
+}
+
+priv fn executable() -> str needs { Win } {
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let n = Win.path(0, mut buf, 32768).to_u64()
+    std.sys.utf16_slice_to_utf8(buf[0..n]) ?? ""
+}
+
+priv fn show_frame(dc: u64, f: Frame, x: i32, y: i32, w: i32, h: i32) needs { Win } {
+    let fmt = Header { size: 40, width: f.grid.width, height: -f.grid.height, planes: 1, bits: 32,
+        compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let _ = Win.stretch(dc, x, y, w, h, 0, 0, f.grid.width, f.grid.height, f.pixels, fmt, 0, 0xcc0020)
+}
+
+@derive(Copy, Eq)
+priv struct Screen { id: i32, x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, work_w: i32, work_h: i32, dpi: i32 }
+
+priv fn read_i32(data: [u8], at: u64) -> i32 {
+    let top = data[at + 3].to_i32()
+    if top >= 128 { top -= 256 }
+    top * 16777216 + data[at + 2].to_i32() * 65536 + data[at + 1].to_i32() * 256 + data[at].to_i32()
+}
+
+priv fn screen_at(x: i32, y: i32, id: i32) -> Screen needs { Win } {
+    let handle = Win.monitor(Point { x, y }, 2)
+    let info = Info { size: 40, x: 0, y: 0, right: 0, bottom: 0, left: 0, top: 0, end_x: 0, end_y: 0, flags: 0 }
+    let _ = Win.info(handle, mut info)
+    let dx: u32 = 96
+    let dy: u32 = 96
+    let _ = Win.scale(handle, 0, mut dx, mut dy)
+    Screen { id, x: info.x, y: info.y, w: info.right - info.x, h: info.bottom - info.y,
+        left: info.left, top: info.top, work_w: info.end_x - info.left, work_h: info.end_y - info.top, dpi: std.num.max(96, dx.to_i32()) }
+}
+
+priv fn displays() -> Vec<Screen> needs { Win } {
+    let screens: Vec<Screen> = []
+    // DISPLAY_DEVICEA and DEVMODEA have fixed-size ANSI name fields. Read
+    // signed coordinates so displays above or left of the primary also fit.
+    for i in 0u32..128 {
+        let dev: Vec<u8> = Vec.filled(424, 0)
+        dev[0] = 168
+        dev[1] = 1
+        if Win.device(0, i, mut dev, 0) == 0 { break }
+        if (dev[164] & 9) != 1 { continue }
+        let mode: Vec<u8> = Vec.filled(156, 0)
+        mode[36] = 156
+        if Win.mode(dev[4..36], -1, mut mode) == 0 { continue }
+        let display = screen_at(read_i32(mode, 44), read_i32(mode, 48), i.to_i32() + 1)
+        if display.w == 0 || display.h == 0 { continue }
+        let duplicate = false
+        for s in screens { if s.x == display.x && s.y == display.y { duplicate = true } }
+        if duplicate { continue }
+        if display.x == 0 && display.y == 0 && screens.len() > 0 {
+            let other = screens[0]
+            screens[0] = display
+            screens.push(other)
+        } else { screens.push(display) }
+    }
+    if screens.len() == 0 { screens.push(screen_at(0, 0, 1)) }
+    screens
+}

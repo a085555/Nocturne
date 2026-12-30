@@ -1,0 +1,58 @@
+namespace nocturne
+
+// Compose the static controls only when they change. For animation, present
+// just the preview rectangle at native display resolution. Sample each
+// quadrant of a destination pixel to retain detail in fine ASCII strokes.
+priv struct Viewport {
+    tile: Sheet, left: i32, top: i32, cols: Vec<u64>, rows: Vec<u64>, samples: Vec<u32>
+}
+
+priv fn sampling_axis(n: i32, source: i32) -> Vec<u64> {
+    let axis: Vec<u64> = Vec.filled(n.to_u64() * 2, 0)
+    for i in 0..axis.len() { axis[i] = (2 * i + 1) * source.to_u64() / (4 * n.to_u64()) }
+    axis
+}
+
+priv fn viewport(w: i32, h: i32) -> Viewport needs { Win, Gdi } {
+    let left = 28 * w / 1120
+    let top = 68 * h / 818
+    let tw = 732 * w / 1120 - left
+    let th = 463 * h / 818 - top
+    Viewport { tile: sheet(tw, th), left, top, cols: sampling_axis(tw, 1600), rows: sampling_axis(th, 900),
+        samples: Vec.filled((tw * th).to_u64(), 0) }
+}
+
+priv fn downsample(mut view: Viewport, src: [u32]) {
+    let k: u64 = 0
+    for j in 0..view.tile.h.to_u64() {
+        let hi = view.rows[j * 2] * 1600
+        let lo = view.rows[j * 2 + 1] * 1600
+        for i in 0..view.tile.w.to_u64() {
+            let x = view.cols[i * 2]
+            let y = view.cols[i * 2 + 1]
+            let a = src[hi + x]
+            let b = src[hi + y]
+            let c = src[lo + x]
+            let d = src[lo + y]
+            let rb = (a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff)
+            let green = (a & 0xff00) + (b & 0xff00) + (c & 0xff00) + (d & 0xff00)
+            view.samples[k] = ((rb >> 2) & 0xff00ff) | ((green >> 2) & 0xff00)
+            k += 1
+        }
+    }
+}
+
+priv fn preview(mut view: Viewport, f: Frame, s: Settings) needs { Gdi, Win } {
+    downsample(mut view, f.pixels)
+    let t = view.tile
+    let header = Header { size: 40, width: t.w, height: -t.h, planes: 1, bits: 32, compression: 0,
+        length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let _ = Win.stretch(t.dc, 0, 0, t.w, t.h, 0, 0, t.w, t.h, view.samples, header, 0, 0xcc0020)
+    let _ = Gdi.mapping(t.dc, 8)
+    let _ = Gdi.extent(t.dc, 704, 395, 0)
+    let _ = Gdi.viewport(t.dc, t.w, t.h, 0)
+    let _ = Gdi.origin(t.dc, 28, 68, 0)
+    overlay(t.dc, s)
+    let _ = Gdi.origin(t.dc, 0, 0, 0)
+    let _ = Gdi.mapping(t.dc, 1)
+}

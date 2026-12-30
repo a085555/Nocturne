@@ -1,0 +1,51 @@
+namespace nocturne
+
+priv extern service Clock {
+    fn ticks(mut result: u64) -> i32 = "QueryPerformanceCounter"
+    fn frequency(mut result: u64) -> i32 = "QueryPerformanceFrequency"
+    fn sleep(ms: u32) = "Sleep"
+}
+
+priv fn ticks() -> u64 needs { Clock } {
+    let n: u64 = 0
+    let _ = Clock.ticks(mut n)
+    n
+}
+
+priv fn frequency() -> f64 needs { Clock } {
+    let n: u64 = 0
+    let _ = Clock.frequency(mut n)
+    n.to_f64()
+}
+
+priv fn dump_pixels(file: str, pixels: [u32]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.with_capacity(pixels.len() * 4)
+    for pixel in pixels { bytes.push_u32_le(pixel) }
+    std.sys.Fs.write_atomic(file, bytes)?
+}
+
+// Both renderers use the same motion samples, warm-up and character sizes.
+// Exclude file IO, screen presentation and the display refresh limiter.
+priv fn measure(lib: Library, capture: bool, wide: bool) needs { Art, Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let w: i32 = if capture { 1600 } else if wide { 3840 } else { 1920 }
+    let h: i32 = w * 9 / 16
+    let frames: i32 = if capture { 2 } else { 40 }
+    let ch = cell(w, h, 65)
+    let f = frame(lib, w, h, ch)
+    let hz = frequency()
+    let log = "scene,width,height,cell,frame,us\n"
+    for scene in 0..count(lib) {
+        let m = motion()
+        for i in 0..3 { paint(mut f, lib, scene, m, 0, 1.0) }
+        if capture { dump_pixels("blood-$scene.bgra", f.pixels)? }
+        for i in 0..frames {
+            let t = i.to_f64() / 30.0
+            advance(mut m, 1.0 / 30.0, 100, 0.75 * std.f64.sin(t * 1.82), 0.48 * std.f64.sin(t * 2.62))
+            let start = ticks()
+            paint(mut f, lib, scene, m, 0, 1.0)
+            let us = ((ticks() - start).to_f64() * 1000000.0 / hz).to_u64()
+            log.push("$scene,$w,$h,$ch,$i,$us\n")
+        }
+    }
+    std.sys.Fs.write_atomic("blood-$w.csv", log)?
+}

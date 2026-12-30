@@ -1,0 +1,44 @@
+Package {
+    name: "nocturne"
+    version: "0.2.0"
+    entry: "nocturne.main"
+    ffi: Ffi {
+        symbols: [
+            "AppendMenuW", "BitBlt", "CloseHandle", "CreateCompatibleBitmap",
+            "CreateCompatibleDC", "CreateEventA", "CreateFontA", "CreatePen",
+            "CreatePopupMenu", "CreateSolidBrush", "CreateWindowExA", "DeleteDC",
+            "DeleteObject", "DestroyMenu", "DestroyWindow", "DispatchMessageA",
+            "Ellipse", "EnumDisplayDevicesA", "EnumDisplaySettingsA", "FindResourceW",
+            "FindWindowA", "FindWindowExA", "GdipBitmapLockBits", "GdipBitmapUnlockBits",
+            "GdipCreateBitmapFromScan0", "GdipCreateFont", "GdipCreateFontFamilyFromName", "GdipCreatePen1",
+            "GdipCreateSolidFill", "GdipDeleteBrush", "GdipDeleteFont", "GdipDeleteFontFamily",
+            "GdipDeleteGraphics", "GdipDeletePen", "GdipDeleteStringFormat", "GdipDisposeImage",
+            "GdipDrawBezier", "GdipDrawLine", "GdipDrawString", "GdipFillEllipse",
+            "GdipFillPolygon", "GdipGetImageGraphicsContext", "GdipGraphicsClear", "GdiplusShutdown",
+            "GdiplusStartup", "GdipRestoreGraphics", "GdipRotateWorldTransform", "GdipSaveGraphics",
+            "GdipScaleWorldTransform", "GdipSetPenColor", "GdipSetPenWidth", "GdipSetSmoothingMode",
+            "GdipSetSolidFillColor", "GdipSetStringFormatAlign", "GdipSetStringFormatLineAlign", "GdipSetTextRenderingHint",
+            "GdipStringFormatGetGenericTypographic", "GdipTranslateWorldTransform", "GetCursorPos", "GetDC",
+            "GetDIBits", "GetDpiForMonitor", "GetForegroundWindow", "GetLastError",
+            "GetModuleFileNameW", "GetModuleHandleA", "GetMonitorInfoA", "GetSystemMetrics",
+            "GetWindow", "GetWindowLongA", "GetWindowRect", "IsIconic",
+            "IsWindow", "IsWindowVisible", "LineTo", "LoadIconA",
+            "LoadResource", "LockResource", "memcpy", "MessageBoxA",
+            "MonitorFromPoint", "MoveToEx", "PeekMessageA", "PostMessageA",
+            "QueryPerformanceCounter", "QueryPerformanceFrequency", "RegDeleteKeyValueW", "RegGetValueW",
+            "RegSetKeyValueW", "ReleaseCapture", "ReleaseDC", "RoundRect",
+            "RtlMoveMemory", "ScreenToClient", "SelectObject", "SendMessageA",
+            "SendMessageTimeoutA", "SetBkMode", "SetCapture", "SetEvent",
+            "SetForegroundWindow", "SetLayeredWindowAttributes", "SetMapMode", "SetProcessDpiAwarenessContext",
+            "SetStretchBltMode", "SetTextAlign", "SetTextColor", "SetViewportExtEx",
+            "SetWindowExtEx", "SetWindowOrgEx", "SetWindowPos", "Shell_NotifyIconA",
+            "ShowWindow", "SizeofResource", "Sleep", "StretchBlt",
+            "StretchDIBits", "TextOutA", "TrackPopupMenu", "TranslateMessage",
+            "WaitForSingleObject"
+        ]
+        windows: Link {
+            libs: ["libcmt", "libvcruntime", "libucrt", "user32", "gdi32", "gdiplus", "shell32", "advapi32", "kernel32", "shcore"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

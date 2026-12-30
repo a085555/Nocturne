@@ -1,0 +1,242 @@
+namespace nocturne
+
+priv struct Studio {
+    hwnd: u64, bounds: Rect, full: u64, big: Screen, screens: Vec<Screen>
+    state: Settings, walls: Desktop, gaze: Motion
+    anime_page: bool, on_login: bool, hidden: bool, done: bool, dirty: bool, repaint: bool
+    hover: i32, held: i32, grip: Point
+}
+
+priv fn bounds(s: Screen) -> Rect {
+    let fit = std.num.min(s.dpi.to_f64() / 96.0, std.num.min((s.work_w - 20).to_f64() / 1120.0, (s.work_h - 20).to_f64() / 818.0))
+    let w = std.num.max(1, (1120.0 * fit).to_i32())
+    let h = std.num.max(1, (818.0 * fit).to_i32())
+    Rect { x: s.left + (s.work_w - w) / 2, y: s.top + (s.work_h - h) / 2, w, h }
+}
+
+priv fn window(r: Rect, full: bool) -> u64 needs { Win } {
+    let ex: u32 = if full { 0x80 } else { 0x40000 }
+    let hwnd = Win.create(ex, c"STATIC", c"Nocturne - Blood", 0x80000100, r.x, r.y, r.w, r.h, 0, 0, Win.module(0), 0)
+    let _ = Win.send(hwnd, 0x80, 1, Win.icon(Win.module(0), 1))
+    hwnd
+}
+
+priv fn open_studio(mut app: Studio) needs { Win } {
+    app.hidden = false
+    let _ = Win.show(app.hwnd, 9)
+    let _ = Win.focus(app.hwnd)
+    app.dirty = true
+}
+
+priv fn full_screen(mut app: Studio) needs { Win } {
+    if app.full != 0 {
+        let _ = Win.destroy(app.full)
+        app.full = 0
+        open_studio(mut app)
+    } else {
+        let r = app.bounds
+        let b = screen_at(r.x + r.w / 2, r.y + r.h / 2, 0)
+        app.big = b
+        app.full = window(Rect { x: b.x, y: b.y, w: b.w, h: b.h }, true)
+        let _ = Win.show(app.full, 5)
+        let _ = Win.focus(app.full)
+    }
+    app.dirty = true
+}
+
+priv fn close_studio(mut app: Studio) needs { Win } {
+    if app.full != 0 { full_screen(mut app) }
+    else if app.walls.surfaces.len() > 0 {
+        let _ = Win.show(app.hwnd, 0)
+        app.hidden = true
+    } else { app.done = true }
+}
+
+priv fn select_scene(mut app: Studio, id: i32) {
+    app.state.draft.scene = id
+    app.anime_page = id >= 10
+    app.gaze = motion()
+    if id == 9 { app.gaze.time = 0.24 }
+    if id == 15 { app.gaze.time = 0.08 }
+    app.dirty = true
+}
+
+priv fn activate(mut app: Studio, lib: Library, o: Options, silent: bool) -> bool needs { Win, Shell } {
+    if !apply(mut app.walls, lib, app.screens, o) {
+        if !silent {
+            let _ = Win.popup(app.hwnd, c"Explorer could not attach the wallpaper. Check the selected display and try again.", c"Nocturne", 48)
+        }
+        return false
+    }
+    if !tray(app.hwnd, 0) && !tray(app.hwnd, 1) {
+        close_desktop(mut app.walls)
+        open_studio(mut app)
+        let _ = Win.popup(app.hwnd, c"The Windows notification area is unavailable. Try again when Explorer is ready.", c"Nocturne", 48)
+        return false
+    }
+    app.state.applied = o
+    app.state.resume = true
+    app.repaint = true
+    app.dirty = true
+    true
+}
+
+priv fn command(mut app: Studio, lib: Library, id: i32) needs { Win, Shell } {
+    if id == 1 { open_studio(mut app) }
+    if id == 2 { app.state.paused = !app.state.paused }
+    if id == 3 {
+        close_desktop(mut app.walls)
+        app.state.resume = false
+        let _ = tray(app.hwnd, 2)
+        open_studio(mut app)
+    }
+    if id == 4 { app.done = true }
+    if id >= 100 && id < 100 + count(lib) {
+        let o = app.state.applied
+        o.scene = id - 100
+        if activate(mut app, lib, o, false) { select_scene(mut app, o.scene) }
+    }
+    app.dirty = true
+}
+
+priv fn hit(x: i32, y: i32, anime_page: bool, scenes: i32) -> i32 {
+    if y < 65 {
+        if x >= 1066 { return 1 }
+        if x >= 1024 { return 2 }
+        if x >= 820 && x <= 1009 { return 3 }
+        return 20
+    }
+    if x >= 764 && x <= 1083 {
+        if y < 115 && x >= 1018 { return 4 }
+        if y >= 121 && y < 152 && x >= 862 && x < 1072 { return 30 + (x - 862) / 30 }
+        if y >= 179 && y <= 209 { return 5 }
+        if y >= 229 && y <= 258 { return 6 }
+        if y >= 260 && y <= 290 { return 7 }
+        if y >= 291 && y <= 321 { return 8 }
+        if y >= 344 && y <= 384 { return 9 }
+        if y >= 394 && y <= 438 { return 10 }
+    }
+    if x >= 678 && x <= 723 && y >= 76 && y <= 122 { return 11 }
+    if x >= 672 && x <= 720 && y >= 402 && y <= 452 { return 12 }
+    if x >= 960 && x <= 1093 && y >= 478 && y <= 508 { return 15 }
+    if y >= 475 && y <= 510 && x >= 108 && x <= 342 { return if x < 226 { 13 } else { 14 } }
+    for i in 0..scenes {
+        if (i >= 10) != anime_page { continue }
+        let r = card(i, scenes == 16)
+        if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return 100 + i }
+    }
+    0
+}
+
+priv fn drag(mut app: Studio, cursor: Point) needs { Win } {
+    if app.held == 20 {
+        app.bounds.x = cursor.x - app.grip.x
+        app.bounds.y = cursor.y - app.grip.y
+        let _ = Win.position(app.hwnd, 0, app.bounds.x, app.bounds.y, 0, 0, 0x15)
+    } else {
+        let x = std.num.clamp((cursor.x - app.bounds.x) * 1120 / app.bounds.w - 774, 0, 298)
+        if app.held == 5 { app.state.draft.size = 40 + (x * 140 + 149) / 298 }
+        if app.held == 6 { app.state.draft.speed = 25 + (x * 175 + 149) / 298 }
+        app.dirty = true
+    }
+}
+
+priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win, Login, Shell } {
+    app.dirty = true
+    if id == 1 { close_studio(mut app) }
+    else if id == 2 { let _ = Win.show(app.hwnd, 6) }
+    else if id == 3 {
+        let enabled = login(executable(), true)
+        if enabled == app.on_login {
+            let _ = Win.popup(app.hwnd, c"Windows did not change the sign-in setting.", c"Nocturne", 48)
+        }
+        app.on_login = enabled
+    } else if id == 4 {
+        let next = defaults()
+        next.scene = app.state.draft.scene
+        next.display = app.state.draft.display
+        app.state.draft = next
+    } else if id == 5 || id == 6 || id == 20 {
+        app.held = id
+        app.grip = Point { x: cursor.x - app.bounds.x, y: cursor.y - app.bounds.y }
+        let _ = Win.capture(app.hwnd)
+        drag(mut app, cursor)
+    } else if id == 7 { app.state.draft.track = !app.state.draft.track }
+    else if id == 8 { app.state.draft.auto_pause = !app.state.draft.auto_pause }
+    else if id == 9 { app.state.draft.display = screen_menu(app.hwnd, app.screens, app.state.draft.display) }
+    else if id == 10 {
+        let o = app.state.draft
+        let _ = activate(mut app, lib, o, false)
+    } else if id == 11 { full_screen(mut app) }
+    else if id == 12 { app.state.paused = !app.state.paused }
+    else if id == 13 || id == 14 { app.anime_page = id == 14 }
+    else if id == 15 && app.state.resume { command(mut app, lib, 3) }
+    else if id >= 30 && id < 37 { app.state.draft.palette = id - 30 }
+    else if id >= 100 && id < count(lib) + 100 { select_scene(mut app, id - 100) }
+}
+
+priv fn key(mut app: Studio, code: u64, scenes: i32) needs { Win } {
+    if code == 122 || (code == 27 && app.full != 0) { full_screen(mut app) }
+    else if code == 32 {
+        app.state.paused = !app.state.paused
+        app.dirty = true
+    } else if code >= 48 && code <= 57 {
+        let index = (code.to_i32() - 48 + 9) % 10 + (if app.anime_page { 10 } else { 0 })
+        if index < scenes { select_scene(mut app, index) }
+    } else if code == 37 || code == 39 {
+        let next = (app.state.draft.scene + scenes + (if code == 37 { -1 } else { 1 })) % scenes
+        select_scene(mut app, next)
+    }
+}
+
+priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
+    let msg = Message { hwnd: 0, id: 0, wp: 0, lp: 0, time: 0, x: 0, y: 0, reserved: 0 }
+    while Win.peek(mut msg, 0, 0, 0, 1) != 0 {
+        if msg.id == 18 { app.done = true }
+        let main = msg.hwnd == app.hwnd
+        if main || (app.full != 0 && app.full == msg.hwnd) {
+            if msg.id == TRAY_EVENT {
+                if msg.lp == 514 { open_studio(mut app) }
+                if msg.lp == 517 {
+                    let id = tray_menu(app.hwnd, app.state, count(lib))
+                    command(mut app, lib, id)
+                }
+                continue
+            }
+            if msg.id == 16 || (msg.id == 260 && msg.wp == 115) {
+                close_studio(mut app)
+                continue
+            }
+            if msg.id == 256 {
+                key(mut app, msg.wp, count(lib))
+                continue
+            }
+            if msg.id == 513 {
+                if !main {
+                    full_screen(mut app)
+                    continue
+                }
+                let x = (msg.lp & 65535).to_i32() * 1120 / app.bounds.w
+                let y = ((msg.lp >> 16) & 65535).to_i32() * 818 / app.bounds.h
+                let id = hit(x, y, app.anime_page, count(lib))
+                click(mut app, lib, id, Point { x: msg.x, y: msg.y })
+                continue
+            }
+            if msg.id == 514 {
+                app.held = 0
+                let _ = Win.release()
+                continue
+            }
+            if msg.id == 15 { app.dirty = true }
+        } else if msg.id == 15 { app.repaint = true }
+        let _ = Win.translate(msg)
+        let _ = Win.dispatch(msg)
+    }
+}
+
+test "gallery maps the personal and public anime pages independently" {
+    assert hit(1030, 700, true, 16) == 115
+    assert hit(1030, 700, true, 15) == 114
+    assert hit(1030, 700, false, 15) == 109
+    assert hit(814, 400, false, 15) == 10
+}

@@ -1,0 +1,112 @@
+namespace nocturne
+
+// Asymmetric lid movement, long pauses and the occasional double blink.
+priv fn blink(t: f64) -> f64 {
+    let phase: f64 = frac((t + 2.7) / 17.8) * 17.8
+    let d: f64 = std.num.min(std.f64.abs(phase - 6.5), std.num.min(std.f64.abs(phase - 12.1), std.num.min(std.f64.abs(phase - 12.54), std.f64.abs(phase - 16.75))))
+    return ease((0.17 - d) / 0.147)
+}
+
+priv fn eye(mut pixels: [u32], grid: Grid, gaze: Motion) {
+    let t: f64 = gaze.time
+    let blink: f64 = blink(t)
+    let cx: f64 = 0.46 * gaze.x + 0.034 * std.f64.sin(t * 0.86) + 0.026 * std.f64.tanh(5.0 * std.f64.sin(t * 0.51))
+    let cy: f64 = 0.149 * gaze.y + 0.023 * std.f64.sin(t * 1.13) + 0.009 * std.f64.cos(2.4 * t)
+    let iris: f64 = 0.416 + 0.008 * std.f64.sin(t * 1.5)
+    let pupil: f64 = 0.083 + 0.012 * std.f64.sin(t * 1.6) + 0.008 * std.f64.cos(t * 2.2) - 0.039 * gaze.activity
+    let stretch: f64 = 1.0 / std.f64.sqrt(1.0 - cx * cx * 0.99)
+    let breath: f64 = 0.987 + 0.038 * std.f64.sin(t * 1.25) + 0.02 * std.f64.cos(0.7 * t)
+    let scroll: f64 = t * 0.14
+    for i in 0..grid.cols {
+        let x: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.sx
+        if std.f64.abs(x) > 1.29 {
+            continue
+        }
+        let u: f64 = x / 1.026
+        let shape: f64 = sat(1.0 - u * u)
+        let curve: f64 = std.f64.pow(shape, 0.81)
+        let line: f64 = 0.055 * curve - 0.018 * u + 0.015 * std.f64.sin(u * 4.0)
+        let upper: f64 = line - curve * (0.397 * breath - 0.071 * cy) * (1.0 - blink)
+        let lower: f64 = line + curve * (0.259 * breath + 0.11 * cy) * (1.0 - blink)
+        let trail_x: f64 = x + 0.006 * std.f64.sin(t + 0.84 * i.to_f64())
+        let streak: f64 = std.f64.pow(hash(i, 724), 14.0) * 0.55 + 0.32 * bell((trail_x + 0.01) / 0.009) + 0.24 * bell((trail_x - cx * 0.6) / 0.018)
+        let dir: f64 = if hash(i, 2) > 0.27 { 1.0 } else { -1.0 }
+        let fall: f64 = dir * scroll * (0.65 + hash(i, 7))
+        for j in 0..grid.rows {
+            let y: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy
+            let h: f64 = hash(i, j)
+            let edge: f64 = std.num.min(y - upper, lower - y)
+            if edge <= 0.0 || shape == 0.0 {
+                let d: f64 = std.f64.abs(edge) + std.num.max(0.0, std.f64.abs(u) - 1.0)
+                if d > 0.65 {
+                    continue
+                }
+                let flow: f64 = frac(y * 1.74 - fall + hash(i, 471))
+                let streams: f64 = streak * (0.15 + std.f64.pow(flow, 5.0)) * (1.6 - 0.8 * std.f64.abs(x)) * ease(1.0 - d / 0.65)
+                let arc: f64 = bell((d - 0.055 - 0.033 * curve) / 0.026) * 0.14 + bell(d / 0.021) * 0.54
+                let shade: f64 = (0.12 * bell(d / 0.19) + arc) * curve * (0.34 + 0.72 * h) * (if y > line { 1.0 } else { 0.65 })
+                let lum: f64 = shade + streams
+                if lum < 0.065 {
+                    continue
+                }
+                let c: u8 = if streams > shade { " .:;|!101".byte((std.num.min(8, ((h * 3.0 + lum * 6.0)).to_i32())).to_u64()) } else { tone(lum + 0.035, h) }
+                mark(mut pixels, grid, i, j, c, rgb(lum, lum * (0.24 + h * 0.28), lum * 0.42), 2)
+                continue
+            }
+            let iris_x: f64 = (x - cx) * stretch / iris
+            let iris_y: f64 = (y - cy) / iris
+            let r2: f64 = iris_x * iris_x + iris_y * iris_y
+            let r: f64 = std.f64.sqrt(r2)
+            let angle: f64 = std.f64.atan2(iris_y, iris_x)
+            let a: f64 = angle + 0.046 * std.f64.sin(0.8 * t) + 0.11 * r
+            let light: f64 = ease((y - upper) / 0.162) * 0.72 + 0.28
+            light *= (0.61 + 0.39 * ease((lower - y) / 0.074)) * (0.5 + 0.5 * curve)
+            let grain: f64 = noise(18.0 * x + 3.0 * y, 25.0 * y) * 0.53 + 0.32 * h + 0.15
+            let red: f64 = 0.0
+            let green: f64 = 0.0
+            let blue: f64 = 0.0
+            let weight: f64 = 0.0
+            if r < 1.006 {
+                let fibers: f64 = noise(a * 33.0, 4.0 * r - 0.6 * t) * 0.46 + noise(a * 71.0, r * 3.0 + 0.36 * t) * 0.33 + 0.105 * (1.0 + std.f64.sin(123.0 * a + 7.0 * r + 2.0 * std.f64.sin(a * 17.0 + t)))
+                let pulse: f64 = bell((r - 0.22 - frac(t * 0.29) * 0.8) / 0.079)
+                let band: f64 = bell((r - 0.79) / 0.18)
+                let frill: f64 = bell((r - 0.38 - 0.04 * std.f64.sin(17.0 * a + t) - 0.028 * std.f64.sin(37.0 * a)) / 0.057)
+                let iris_light: f64 = (0.45 + 0.59 * fibers + 0.16 * grain + 0.17 * band + 0.12 * frill + 0.18 * pulse + 0.16 * iris_y)
+                let border: f64 = 0.045 + 0.955 * ease((1.0 - r) / 0.108)
+                let slit: f64 = std.f64.sqrt(square(iris_x / (pupil * (1.02 - 0.47 * std.f64.abs(iris_y)))) + square(iris_y / (pupil + 0.314)))
+                let inner: f64 = ease((slit - 0.86) / 0.35)
+                let fire: f64 = bell((slit - 1.32) / 0.29)
+                let glow: f64 = light * border * inner
+                red = iris_light * glow
+                green = (0.041 + 0.055 * grain + 0.08 * fibers + 0.115 * pulse * fibers + 0.31 * fire + 0.077 * frill + 0.092 * band) * glow
+                blue = (0.048 + 0.052 * grain + 0.035 * fibers + 0.12 * fire + 0.03 * frill) * glow
+                weight = (iris_light * 0.67 + fibers * 0.24 + fire * 0.18) * glow
+            } else {
+                // Branching capillaries and a dark limbal ring on the sclera.
+                let veins: f64 = noise(8.0 * x, 43.0 * y + std.f64.sin(x * 13.0 + t * 0.25) * 0.9 + std.f64.sin(39.0 * x + 31.0 * y) * 0.32)
+                let vein: f64 = ease((veins - 0.63) * 4.0) * 0.72
+                let pearl: f64 = (0.60 + 0.64 * grain) * light * ease((r - 1.0) / 0.13) * (0.64 + 0.36 * ease(shape * 2.0))
+                red = pearl + 0.24 * vein * light
+                green = pearl * (0.78 + 0.19 * h - vein)
+                blue = pearl * (0.7 + 0.18 * grain - 0.79 * vein)
+                weight = pearl * (0.77 + 0.36 * grain) - 0.12 * vein
+            }
+            // Reflections remain on the corneal surface as the iris looks around.
+            let sx: f64 = x - cx * 0.47 + 0.216 + 0.019 * std.f64.sin(t * 0.7)
+            let sy: f64 = y - cy * 0.34 + 0.161
+            let hot: f64 = 1.5 * bell(sx / 0.046) * bell(sy / 0.036) + 0.76 * bell((sx - 0.075) / 0.018) * bell((sy + 0.006) / 0.019) + 0.58 * bell((sx - 0.416) / 0.038) * bell((sy - 0.312) / 0.028)
+            let sheen: f64 = bell(sx / 0.14) * bell(sy / 0.071) * 0.33 + 0.36 * bell((lower - y - 0.024) / 0.012) * (0.25 + 0.75 * h)
+            let shine: f64 = (hot + sheen) * ease(edge / 0.035)
+            red += shine
+            green += shine * 0.925
+            blue += shine * 0.88
+            weight += shine
+            let rim: f64 = ease(edge / 0.023)
+            let glyph: u8 = tone(weight * rim, h)
+            if weight < 0.05 && shine < 0.05 {
+                continue
+            }
+            mark(mut pixels, grid, i, j, glyph, rgb(red * rim, green * rim, blue * rim), ((2.0 + 17.0 * sat(weight))).to_i32())
+        }
+    }
+}

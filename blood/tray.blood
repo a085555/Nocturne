@@ -1,0 +1,61 @@
+namespace nocturne
+
+priv extern service Shell {
+    fn notify(action: u32, @ptr data: [u8]) -> i32 = "Shell_NotifyIconA"
+    fn menu() -> u64 = "CreatePopupMenu"
+    fn item(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW"
+    fn choose(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn free(menu: u64) -> i32 = "DestroyMenu"
+}
+
+priv const TRAY_EVENT: u32 = 0x8042
+
+priv fn tray(hwnd: u64, action: u32) -> bool needs { Shell, Win } {
+    // Windows x64 NOTIFYICONDATAA V1, with the 64-byte tooltip.
+    let data = std.bytes.Bytes.new()
+    data.push_u64_le(104)
+    data.push_u64_le(hwnd)
+    data.push_u32_le(1)
+    data.push_u32_le(7)
+    data.push_u32_le(TRAY_EVENT)
+    data.push_u32_le(0)
+    data.push_u64_le(Win.icon(Win.module(0), 1))
+    data.push_str("Nocturne / Blood")
+    while data.len() < 104 { data.push_byte(0) }
+    Shell.notify(action, data) != 0
+}
+
+priv fn item(menu: u64, id: i32, value: str, checked: bool) needs { Shell } {
+    let flags: u32 = if id == 0 { 0x800 } else if checked { 8 } else { 0 }
+    let _ = Shell.item(menu, flags, id.to_u64(), std.sys.utf8_to_utf16_nul(value))
+}
+
+priv fn choose(menu: u64, hwnd: u64) -> i32 needs { Shell, Win } {
+    let p = Point { x: 0, y: 0 }
+    let _ = Win.cursor(mut p)
+    let _ = Win.focus(hwnd)
+    let result = Shell.choose(menu, 0x102, p.x, p.y, 0, hwnd, 0)
+    let _ = Shell.free(menu)
+    result
+}
+
+priv fn tray_menu(hwnd: u64, s: Settings, scenes: i32) -> i32 needs { Shell, Win } {
+    let menu = Shell.menu()
+    let list = Shell.menu()
+    item(menu, 1, "Open Nocturne", false)
+    for i in 0..scenes { item(list, 100 + i, title(i), s.applied.scene == i) }
+    let _ = Shell.item(menu, 0x10, list, std.sys.utf8_to_utf16_nul("Switch wallpaper"))
+    item(menu, 2, if s.paused { "Resume motion" } else { "Pause motion" }, false)
+    item(menu, 3, "Stop wallpaper", false)
+    item(menu, 0, "", false)
+    item(menu, 4, "Exit Nocturne", false)
+    choose(menu, hwnd)
+}
+
+priv fn screen_menu(hwnd: u64, screens: [Screen], selected: i32) -> i32 needs { Shell, Win } {
+    let menu = Shell.menu()
+    item(menu, 1, display_name(screens, 0), selected == 0)
+    for s in screens { item(menu, s.id + 1, display_name(screens, s.id), selected == s.id) }
+    let result = choose(menu, hwnd)
+    if result == 0 { selected } else { result - 1 }
+}

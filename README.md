@@ -1,5 +1,9 @@
 # Nocturne
 
+**Blood preview branch** · [Build the native Windows edition](blood/README.md) · [Classic source](https://github.com/a085555/Nocturne/tree/main)
+
+The native edition in `blood/` includes the same 15 scenes, interactive gallery and per-display wallpaper controls. Use `.\build-blood.ps1 -Test` for the native build. It saves its own settings. The stable downloads and .NET Framework instructions below are for the classic C# edition.
+
 Nocturne draws animated ASCII wallpapers behind the Windows desktop icons. Choose from 15 scenes, move the cursor to interact, and tune the character size, palette and speed. The animations run locally in a single portable executable.
 
 **[Download Nocturne.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne.exe)** · [Watch all 15 scenes](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne.mp4)

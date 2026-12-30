@@ -1,0 +1,195 @@
+namespace nocturne
+
+priv fn dot(mut pixels: [u32], grid: Grid, x: f64, y: f64, glyph: u8, color: i32, glow: i32) {
+    mark(mut pixels, grid, ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32(), ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32(), glyph, color, glow)
+}
+
+priv fn spores(mut pixels: [u32], grid: Grid, t: f64, hue: f64) {
+    for n in 0i32..340 {
+        let p: f64 = frac(hash(15, n) - t * (0.022 + hash(4, n) * 0.07))
+        let y: f64 = p * 2.1 - 1.05
+        let x: f64 = (hash(23, n) - 0.5) * 3.0 + 0.1 * std.f64.sin(n.to_f64() + 4.0 * p + t * 0.64)
+        let k: f64 = (1.0 - std.f64.abs(y)) * (0.23 + 0.67 * hash(2, n)) * (0.64 + 0.31 * std.f64.sin(n.to_f64() + 3.0 * t))
+        dot(mut pixels, grid, x, y, ".,'.:+".byte((n % 6).to_u64()), rgb(k * hue, k * (1.0 - hue * 0.47), k * (1.0 - 0.45 * hue)), 4)
+    }
+}
+
+priv fn medusa(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t: f64 = m.time
+    let pulse: f64 = std.f64.sin(2.56 * t + 0.49 * std.f64.sin(2.56 * t))
+    let w: f64 = 0.461 + 0.049 * pulse
+    let cx: f64 = 0.339 * m.x + 0.081 * std.f64.sin(t * 0.6)
+    let cy: f64 = -0.318 + 0.124 * m.y + 0.052 * std.f64.cos(2.56 * t) + 0.06 * std.f64.sin(0.94 * t)
+    spores(mut pixels, grid, t, 0.3)
+    for n in 0i32..39 {
+        let origin: f64 = ((n - 19)).to_f64() / 19.0
+        let length: f64 = 0.48 + 0.66 * hash(17, n) - 0.15 * std.f64.abs(origin)
+        let offset: f64 = 2.0 * 3.141592653589793 * hash(42, n)
+        let p: f64 = 0.0
+        while p < 1.0 {
+            let sw: f64 = 0.08 * std.f64.sin(9.0 * p - 2.0 * t + offset) + 0.035 * std.f64.sin(21.0 * p - 3.7 * t + offset)
+            let x: f64 = cx + w * origin * (0.98 - 0.47 * p) + p * (0.109 * std.f64.sin(5.0 * p - t) + sw - 0.193 * m.x)
+            let y: f64 = cy - 0.053 + p * length + 0.043 * std.f64.sin(7.0 * p + offset - 2.6 * t)
+            let b: f64 = (0.21 + 0.35 * hash(26, n) + 0.43 * bell((p - frac(t * 0.55 + 0.07 * n.to_f64())) / 0.083)) * ease((1.0 - p) * 4.0)
+            let core: f64 = 1.0 - std.f64.abs(origin)
+            b *= 0.71 + 0.37 * std.f64.cos(28.0 * p + offset - t * 3.0) + core * 0.27
+            let col: i32 = rgb(b * (0.62 + core * 0.58), b * (0.79 - 0.23 * core), b * 1.74)
+            dot(mut pixels, grid, x, y, if n % 4 == 0 { 124 } else { tone(b + 0.089, core) }, col, 4)
+            if n % 3 == 1 {
+                dot(mut pixels, grid, x + 0.026 * std.f64.cos(38.0 * p + offset - t * 4.0), y, 43, col, 4)
+            }
+            p += 0.42 * grid.sy
+        }
+    }
+    for j in 0..grid.rows {
+        for i in 0..grid.cols {
+            let x: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.sx - cx
+            let y: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy - cy
+            if std.f64.abs(x) > w * 1.06 || y < -0.58 || y > 0.159 {
+                continue
+            }
+            let u: f64 = x / w
+            let v: f64 = y / (0.465 - 0.046 * pulse)
+            let bottom: f64 = 0.077 * sat(1.0 - u * u) + 0.015 * std.f64.cos(43.0 * u + 2.56 * t)
+            let rad: f64 = std.f64.sqrt(u * u + square(std.num.min(0.0, v)))
+            if rad > 1.013 || y > bottom {
+                continue
+            }
+            let z: f64 = std.f64.sqrt(sat(1.0 - rad * rad))
+            let a: f64 = std.f64.atan2(u, z)
+            let ribs: f64 = std.f64.pow(0.5 + 0.5 * std.f64.cos(17.0 * a + 1.8 * std.f64.sin(4.0 * v + t)), 6.0)
+            let r: f64 = hash(i, j)
+            let edge: f64 = bell((1.0 - rad) / 0.053)
+            let lace: f64 = bell((bottom - y) / 0.032)
+            let pulse_ring: f64 = bell((v + 1.0 - frac(t * 0.405) * 1.21) / 0.122)
+            let core: f64 = bell(x / 0.26) * bell((y + 0.07) / 0.174) * (0.5 + 0.5 * std.f64.sin(46.0 * x + t))
+            let b: f64 = 0.135 + 0.13 * r + 0.31 * ribs + 0.45 * edge + 0.59 * lace + 0.23 * pulse_ring + 0.33 * core + 0.24 * v * v
+            mark(mut pixels, grid, i, j, tone(b, r), rgb(b * (0.46 + 0.47 * lace) + core * 0.39, b * (1.0 - 0.41 * core) + 0.19 * edge, b * 1.64), 9)
+        }
+    }
+}
+
+priv fn moth(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t: f64 = m.time
+    let phase: f64 = std.f64.sin(2.1 * t + 0.34 * std.f64.sin(3.0 * t)) * 0.5 + 0.5
+    let flap: f64 = 0.84 + 0.16 * phase - 0.18 * square(m.activity)
+    let cx: f64 = 0.137 * m.x + 0.04 * std.f64.sin(t)
+    let cy: f64 = 0.067 * m.y + 0.028 * std.f64.sin(2.1 * t)
+    spores(mut pixels, grid, t, 0.86)
+    for j in 0..grid.rows {
+        for i in 0..grid.cols {
+            let x: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.sx - cx
+            let y: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy - cy
+            let u: f64 = std.f64.abs(x) / (flap + 0.093 * (sign(x)).to_f64() * m.x)
+            if u > 1.06 || std.f64.abs(y) > 0.82 {
+                continue
+            }
+            let v: f64 = y - 0.23 * square(u) * (0.88 - phase) - x * 0.072 * m.y
+            let h: f64 = hash(i, j)
+            let b: f64 = 0.0
+            let ivory: f64 = 0.0
+            let a: f64 = std.f64.atan2(v, u)
+            let r: f64 = std.f64.sqrt(u * u + v * v)
+            let top: f64 = -0.68 * std.f64.sin(1.59 * u) - 0.089 + 0.147 * u * u * u + 0.08 * std.f64.cos(6.0 * u)
+            let lower: f64 = 0.175 * std.f64.sin(3.0 * u) + 0.032 - 0.6 * std.f64.pow(u, 12.0)
+            let lobe: f64 = square((u - 0.343) / 0.371) + square((v - 0.221 + 0.22 * (u - 0.3)) / 0.37)
+            let fringe: f64 = 0.043 * std.f64.sin(31.0 * a + 2.0 * r)
+            let upper: bool = v >= top && v < lower && u < 1.02
+            if upper || lobe < 1.0 + fringe {
+                let line: f64 = if upper { std.num.min(v - top, lower - v) } else { (0.985 - lobe + fringe) * 0.25 }
+                let vein_angle: f64 = if upper { 12.0 * std.f64.atan2(v + 0.08, u + 0.14) } else { 14.0 * std.f64.atan2(v, u) }
+                let vein: f64 = 0.5 + 0.5 * std.f64.sin(vein_angle * 3.41 + 1.25 * std.f64.sin(r * 4.0))
+                let band: f64 = r + (if upper { 0.088 } else { 0.039 }) * std.f64.cos(7.0 * a) + 0.019 * std.f64.sin(26.0 * a) + 0.022 * std.f64.sin(t + a * 3.0)
+                let fleck: f64 = noise(u * 42.0, v * 65.0 + t * 0.42)
+                b = 0.16 + 0.28 * vein + 0.19 * fleck + 0.19 * std.f64.sin(27.0 * band + 2.0 * vein) + 0.23 * bell((band - 0.72) / 0.093)
+                b *= 0.35 + 0.65 * ease(line / 0.068)
+                b += 0.55 * bell((line - 0.033) / 0.014) + 0.42 * bell((line - 0.088) / 0.036) * vein
+                ivory = 0.29 + 0.22 * std.f64.sin(23.0 * band) + 0.36 * bell((line - 0.067) / 0.014)
+                let d: f64 = if upper { std.f64.sqrt(square((u - 0.571) / 0.123) + square((v + 0.215) / 0.128)) } else { std.f64.sqrt(square((u - 0.384) / 0.148) + square((v - 0.343) / 0.141)) }
+                if d < 1.28 {
+                    b = 0.063 + 0.84 * bell((d - 0.878) / 0.193) + 0.56 * bell((d - 0.381) / 0.116) + 0.99 * bell(d / 0.189)
+                    ivory = 0.87 * bell((d - 0.779) / 0.21) + bell(d / 0.262)
+                }
+                b += (0.18 * bell((r - frac(t * 0.36) * 1.15) / 0.069) + 0.17 * h)
+                b *= 0.72 + 0.28 * phase
+            }
+            if std.f64.abs(x) < 0.071 && square(x / 0.069) + square((y - 0.04) / 0.411) < 1.0 {
+                b = (0.59 + 0.26 * std.f64.cos(70.0 * y) + 0.17 * h) * (1.0 - 0.77 * std.f64.abs(x) / 0.071)
+                ivory = 0.72
+            }
+            if y < -0.263 && y > -0.678 {
+                let q: f64 = (-y - 0.26) * 2.41
+                let dx: f64 = std.f64.abs(x) - 0.3 * q * q - 0.051 * q - 0.023 * std.f64.sin(t * 1.9) * q
+                if std.f64.abs(dx) < 0.01 + 0.02 * q {
+                    b = 0.58 + 0.22 * h
+                    ivory = 0.78
+                }
+            }
+            if b > 0.04 {
+                mark(mut pixels, grid, i, j, tone(b, h), rgb(1.35 * b, b * (0.47 + 0.57 * ivory), b * (0.09 + 0.64 * ivory)), 6)
+            }
+        }
+    }
+}
+
+priv fn rose(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t: f64 = m.time
+    let open: f64 = 0.5 + 0.5 * std.f64.sin(t * 0.67)
+    let x0: f64 = 0.13 * m.x + 0.021 * std.f64.sin(t)
+    let y0: f64 = 0.075 * m.y
+    spores(mut pixels, grid, t, 1.0)
+    for j in 0..grid.rows {
+        for i in 0..grid.cols {
+            let x: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.sx - x0
+            let y: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy - y0
+            y = (y + 0.071) / (0.879 - 0.115 * m.y)
+            x -= y * 0.14 * m.x
+            let r: f64 = std.f64.sqrt(x * x + y * y)
+            if r > 0.92 {
+                continue
+            }
+            let a: f64 = std.f64.atan2(y, x) + 0.18 * std.f64.sin(0.5 * t) + 0.49 * m.x
+            let n: f64 = hash(i, j)
+            let shade: f64 = 0.0
+            let light: f64 = 0.0
+            // Find the innermost visible petal first. Skip any whorl that cannot reach this radius.
+            for k in 0i32..=6 {
+                let ring: f64 = 0.103 + 0.106 * k.to_f64()
+                if ring * 1.162 * (0.88 + 0.17 * open) < r {
+                    continue
+                }
+                let count: f64 = 3.0 + std.f64.floor(k.to_f64() * 0.62)
+                let ang: f64 = count * (a - 0.672 * k.to_f64() + 0.39 * r + 0.051 * std.f64.sin(t + 0.56 * k.to_f64()))
+                let curl: f64 = 0.5 + 0.5 * std.f64.cos(ang + 0.34 * std.f64.sin(ang))
+                let edge: f64 = ring * (0.91 + 0.21 * curl + 0.042 * std.f64.sin(3.0 * a + k.to_f64())) * (0.88 + 0.17 * open)
+                let d: f64 = (edge - r) / (0.039 + 0.025 * k.to_f64())
+                if d < 0.0 {
+                    continue
+                }
+                let rim: f64 = bell((d - 0.14) / 0.19)
+                let layer: f64 = bell((d - 0.33) / 0.75)
+                shade = (0.13 + 0.43 * layer + 0.41 * rim + 0.145 * curl + 0.072 * n) * (0.89 - 0.25 * std.f64.sin(a + 0.35 * k.to_f64()))
+                light = rim * (0.22 + 0.65 * curl) + 0.26 * layer + 0.11 * n
+                if d > 1.0 {
+                    shade *= 0.74
+                }
+                break
+            }
+            if shade > 0.0 {
+                mark(mut pixels, grid, i, j, tone(shade + 0.15 * light, n), rgb(shade * 1.41 + 0.11 * light, 0.052 * shade + 0.41 * light, 0.25 * shade + 0.49 * light), 9)
+            }
+        }
+    }
+    for k in 0i32..11 {
+        let q: f64 = frac(0.091 * t + hash(33, k))
+        let x: f64 = (if k % 2 == 0 { -1.0 } else { 1.0 }) * (0.62 + 0.56 * hash(k, 2)) + 0.099 * std.f64.sin(q * 11.0 + k.to_f64())
+        for v in -2i32..=2 {
+            for u in -3i32..=3 {
+                let b: f64 = (1.0 - square(u.to_f64() / 3.51) - square((v.to_f64() + 0.45 * u.to_f64() * std.f64.sin(21.0 * q)) / 2.51)) * std.f64.sin(3.141592653589793 * q)
+                if b > 0.0 {
+                    dot(mut pixels, grid, x + u.to_f64() * grid.sx, 2.1 * q - 1.05 + v.to_f64() * grid.sy, tone(b, 0.14), rgb(b, 0.12 * b, 0.4 * b), 4)
+                }
+            }
+        }
+    }
+}

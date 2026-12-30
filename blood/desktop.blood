@@ -1,0 +1,150 @@
+namespace nocturne
+
+@derive(Copy)
+priv struct Host { prog: u64, parent: u64, icons: u64, paper: u64 }
+priv struct Surface { hwnd: u64, screen: Screen, frame: Frame, gaze: Motion, fresh: bool }
+priv struct Desktop { host: Host, surfaces: Vec<Surface> }
+
+priv fn desktop() -> Desktop {
+    Desktop { host: Host { prog: 0, parent: 0, icons: 0, paper: 0 }, surfaces: [] }
+}
+priv fn close_desktop(mut d: Desktop) needs { Win } {
+    for s in d.surfaces { let _ = Win.destroy(s.hwnd) }
+    d.surfaces.clear()
+}
+
+priv fn shell() -> Host needs { Win } {
+    let prog = Win.find(c"Progman", 0)
+    let host = Host { prog, parent: 0, icons: 0, paper: 0 }
+    if prog == 0 { return host }
+    let result: u64 = 0
+    for i in 0..2 { let _ = Win.timeout(prog, 0x052c, 13, i, 2, 800, mut result) }
+    let icons = Win.child(prog, 0, c"SHELLDLL_DefView", 0)
+    let paper = Win.child(prog, 0, c"WorkerW", 0)
+    if icons != 0 && ((Win.style(prog, -20) & 0x00200000) != 0 || paper != 0) {
+        return Host { prog, parent: prog, icons, paper }
+    }
+    // Older Explorer versions expose a second WorkerW beneath the icon host.
+    let window = prog
+    for i in 0..512 {
+        let view = Win.child(window, 0, c"SHELLDLL_DefView", 0)
+        if view != 0 {
+            let parent = Win.child(0, window, c"WorkerW", 0)
+            if parent != 0 { return Host { prog, parent, icons: view, paper: 0 } }
+        }
+        window = Win.child(0, if window == prog { 0 } else { window }, c"WorkerW", 0)
+        if window == 0 { break }
+    }
+    host
+}
+
+priv fn ordered(host: Host, hwnd: u64) -> bool needs { Win } {
+    if Win.visible(hwnd) == 0 { return false }
+    if host.parent != host.prog { return true }
+    let previous = Win.related(hwnd, 3)
+    while previous != 0 {
+        if previous == host.icons { return true }
+        if previous == host.paper { return false }
+        previous = Win.related(previous, 3)
+    }
+    false
+}
+
+priv fn healthy(d: Desktop) -> bool needs { Win } {
+    let h = d.host
+    if d.surfaces.len() == 0 || Win.window(h.parent) == 0 || Win.window(h.icons) == 0 { return false }
+    if h.prog == h.parent && Win.child(h.prog, 0, c"WorkerW", 0) != h.paper { return false }
+    for s in d.surfaces { if Win.window(s.hwnd) == 0 || !ordered(h, s.hwnd) { return false } }
+    true
+}
+
+priv fn covered(h: Host, s: Screen) -> bool needs { Win } {
+    let front = Win.front()
+    if front == h.parent || front == h.icons || front == h.paper || front == h.prog || front == 0 { return false }
+    if Win.child(front, 0, c"SHELLDLL_DefView", 0) != 0 { return false }
+    let r = Rect { x: 0, y: 0, w: 0, h: 0 }
+    Win.rect(front, mut r) != 0 && r.x <= s.x && r.y <= s.y && r.w >= s.x + s.w && r.h >= s.y + s.h
+}
+
+priv fn attach(h: Host, s: Screen) -> u64 needs { Win } {
+    if h.parent == 0 { return 0 }
+    let p = Point { x: s.x, y: s.y }
+    if Win.local(h.parent, mut p) == 0 { return 0 }
+    let raised = h.parent == h.prog
+    let ex: u32 = if raised { 0x080800a0 } else { 0x080000a0 }
+    // Always a child of Explorer, never a full-screen foreground fallback.
+    let hwnd = Win.create(ex, c"STATIC", c"", 0x44000000, p.x, p.y, s.w, s.h, h.parent, 0, Win.module(0), 0)
+    if hwnd == 0 { return 0 }
+    let after = if raised { h.icons } else { 0 }
+    if (raised && Win.layered(hwnd, 0, 255, 2) == 0) || Win.position(hwnd, after, p.x, p.y, s.w, s.h, 0x50) == 0 {
+        let _ = Win.destroy(hwnd)
+        return 0
+    }
+    hwnd
+}
+
+priv fn fitted(lib: Library, w: i32, h: i32, size: i32) -> Frame {
+    let factor = std.num.min(1.0, std.f64.sqrt(8294400.0 / w.to_f64() / h.to_f64()))
+    let width = std.num.max(1, std.f64.round(w.to_f64() * factor).to_i32())
+    let height = std.num.max(1, std.f64.round(h.to_f64() * factor).to_i32())
+    frame(lib, width, height, cell(width, height, size))
+}
+
+priv fn apply(mut d: Desktop, lib: Library, screens: [Screen], o: Options) -> bool needs { Win } {
+    let next = desktop()
+    next.host = shell()
+    for s in screens {
+        if o.display != 0 && o.display != s.id { continue }
+        let hwnd = attach(next.host, s)
+        if hwnd == 0 {
+            close_desktop(mut next)
+            return false
+        }
+        let gaze = motion()
+        if o.scene == 15 { gaze.time = 0.08 }
+        next.surfaces.push(Surface { hwnd, screen: s, frame: fitted(lib, s.w, s.h, o.size), gaze, fresh: true })
+    }
+    if next.surfaces.len() == 0 { return false }
+    close_desktop(mut d)
+    d = move next
+    true
+}
+
+priv fn axis(pos: i32, origin: i32, span: i32) -> f64 {
+    std.num.clamp(2.0 * (pos - origin).to_f64() / span.to_f64() - 1.0, -1.0, 1.0)
+}
+
+priv fn surface_tick(mut s: Surface, lib: Library, o: Options, dt: f64, p: Point, paused: bool) needs { Win, Art } {
+    let b = s.screen
+    if !paused {
+        let x = if o.track { axis(p.x, b.x, b.w) } else { 0.0 }
+        let y = if o.track { axis(p.y, b.y, b.h) } else { 0.0 }
+        advance(mut s.gaze, dt, o.speed, x, y)
+    }
+    if s.fresh || !paused { paint(mut s.frame, lib, o.scene, s.gaze, o.palette, 1.0) }
+    if Win.window(s.hwnd) == 0 { return }
+    let dc = Win.dc(s.hwnd)
+    if dc != 0 {
+        show_frame(dc, s.frame, 0, 0, b.w, b.h)
+        let _ = Win.free(s.hwnd, dc)
+        s.fresh = false
+    }
+}
+
+priv fn wallpaper(mut d: Desktop, lib: Library, settings: Settings, dt: f64, p: Point, repaint: bool) needs { Win, Art } {
+    if settings.paused && !repaint { return }
+    let o = settings.applied
+    for k in 0..d.surfaces.len() {
+        if !d.surfaces[k].fresh && o.auto_pause && covered(d.host, d.surfaces[k].screen) { continue }
+        surface_tick(mut d.surfaces[k], lib, o, dt, p, settings.paused)
+    }
+}
+
+test "screen coordinates include negative monitor origins" {
+    assert axis(-1920, -1920, 1920) == -1.0
+    assert axis(-960, -1920, 1920) == 0.0
+    assert axis(500, -1920, 1920) == 1.0
+    assert cell(1920, 1080, 65) == 7
+    assert cell(1080, 1920, 65) == 7
+    assert cell(3840, 2160, 65) == 14
+}

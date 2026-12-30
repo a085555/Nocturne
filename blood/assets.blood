@@ -1,0 +1,108 @@
+namespace nocturne
+
+@repr(C) @derive(Copy)
+priv struct Layout { left: f32, top: f32, width: f32, height: f32 }
+
+priv extern service Assets {
+    fn find(module: u64, id: u64, kind: u64) -> u64 = "FindResourceW"
+    fn load(module: u64, info: u64) -> u64 = "LoadResource"
+    fn size(module: u64, info: u64) -> u32 = "SizeofResource"
+    fn lock(handle: u64) -> u64 = "LockResource"
+    fn copy(@ptr mut dst: [u8], src: u64, n: u64) = "RtlMoveMemory"
+    fn family(@ptr name: [u16], collection: u64, mut result: u64) -> i32 = "GdipCreateFontFamilyFromName"
+    fn font(family: u64, size: f32, style: i32, units: i32, mut result: u64) -> i32 = "GdipCreateFont"
+    fn format(mut result: u64) -> i32 = "GdipStringFormatGetGenericTypographic"
+    fn align(fmt: u64, mode: i32) -> i32 = "GdipSetStringFormatAlign"
+    fn valign(fmt: u64, mode: i32) -> i32 = "GdipSetStringFormatLineAlign"
+    fn hint(dc: u64, mode: i32) -> i32 = "GdipSetTextRenderingHint"
+    fn draw(dc: u64, @ptr s: [u16], n: i32, font: u64, bounds: Layout, fmt: u64, ink: u64) -> i32 = "GdipDrawString"
+    fn release_family(family: u64) -> i32 = "GdipDeleteFontFamily"
+    fn release_font(font: u64) -> i32 = "GdipDeleteFont"
+    fn release_format(fmt: u64) -> i32 = "GdipDeleteStringFormat"
+}
+
+priv fn unpack(id: u64, limit: u64) -> Vec<u8> needs { Assets } {
+    let info = Assets.find(0, id, 10)
+    if info == 0 { return [] }
+    let n = Assets.size(0, info).to_u64()
+    let ptr = Assets.lock(Assets.load(0, info))
+    if ptr == 0 || n == 0 || n > limit { return [] }
+    let packed: Vec<u8> = Vec.filled(n, 0)
+    Assets.copy(mut packed, ptr, n)
+    std.compress.deflate.inflate_raw(packed, limit) ?? []
+}
+
+priv fn normal(n: u8) -> f64 {
+    (if n < 128 { n.to_f64() } else { n.to_f64() - 256.0 }) / 126.0
+}
+
+priv fn sculpt() -> Vec<Bone> needs { Assets } {
+    let bytes = unpack(101, 4194304)
+    let points: Vec<Bone> = []
+    for k in 0..(bytes.len() / 7) {
+        let i = k * 7
+        let a = bytes[i].to_i32()
+        let b = bytes[i + 1].to_i32()
+        let c = bytes[i + 2].to_i32()
+        let y = (b - 122).to_f64() * 0.008
+        let cracks = noise(a.to_f64() * 0.081 + c.to_f64() * 0.04, b.to_f64() * 0.071) * 0.97 + 0.03 * noise(b.to_f64(), c.to_f64())
+        let pigment = 1.0 - 0.42 * bell((cracks - 0.41) / 0.027) * ease((-y + 0.26) * 2.5)
+        let shade = (0.92 + 0.19 * hash(a, b)) * pigment * sat(bytes[i + 6].to_f64() / 255.0 * 1.34)
+        let p = Bone { x: a.to_f64() * 0.008, y, z: (c - 95).to_f64() * 0.008,
+            nx: normal(bytes[i + 3]), ny: normal(bytes[i + 4]), nz: normal(bytes[i + 5]), shade }
+        points.push(p)
+        if a > 0 {
+            p.x = -p.x
+            p.nx = -p.nx
+            points.push(p)
+        }
+    }
+    points
+}
+
+priv fn alphabet() -> Vec<u8> needs { Art, Assets } {
+    let masks: Vec<u8> = Vec.filled(128 * 864, 0)
+    let family: u64 = 0
+    let font: u64 = 0
+    let fmt: u64 = 0
+    let ink: u64 = 0
+    let bmp: u64 = 0
+    let dc: u64 = 0
+    if Assets.family(std.sys.utf8_to_utf16_nul("Consolas"), 0, mut family) != 0 {
+        let _ = Assets.family(std.sys.utf8_to_utf16_nul("Courier New"), 0, mut family)
+    }
+    let _ = Assets.font(family, 39.0, 1, 2, mut font)
+    let _ = Assets.format(mut fmt)
+    let _ = Assets.align(fmt, 1)
+    let _ = Assets.valign(fmt, 1)
+    let _ = Art.fill(0xffffffff, mut ink)
+    let _ = Art.bitmap(24, 36, 0, 0x26200a, 0, mut bmp)
+    let _ = Art.graphics(bmp, mut dc)
+    let _ = Assets.hint(dc, 4)
+    let bounds = Layout { left: 12.0, top: 17.0, width: 0.0, height: 0.0 }
+    let area = Rect { x: 0, y: 0, w: 24, h: 36 }
+    let pixels: Vec<i32> = Vec.filled(864, 0)
+    for k in 32..127 {
+        let _ = Art.clear(dc, 0xff000000)
+        let _ = Assets.draw(dc, [k.to_u16()], 1, font, bounds, fmt, ink)
+        let data = BitmapData { w: 0, h: 0, stride: 0, format: 0, scan: 0, reserved: 0 }
+        if Art.lock(bmp, area, 1, 0x26200a, mut data) == 0 {
+            let _ = Art.copy(mut pixels, data.scan, 3456)
+            let _ = Art.unlock(bmp, mut data)
+            for j in 0..864 { masks[k * 864 + j] = (pixels[j] & 255).to_u8() }
+        }
+    }
+    let _ = Assets.release_format(fmt)
+    let _ = Assets.release_font(font)
+    let _ = Assets.release_family(family)
+    let _ = Art.dispose_dc(dc)
+    let _ = Art.dispose_brush(ink)
+    let _ = Art.dispose_image(bmp)
+    masks
+}
+
+priv fn library() -> Library needs { Art, Assets } {
+    let reel = unpack(102, 12000000)
+    if reel.len() != 498 * 210 * 94 { reel.clear() }
+    Library { points: sculpt(), reel, font: alphabet() }
+}

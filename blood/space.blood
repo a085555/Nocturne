@@ -1,0 +1,179 @@
+namespace nocturne
+
+priv fn stars(mut pixels: [u32], grid: Grid, m: Motion, rate: f64) {
+    for j in 0..grid.rows {
+        for i in 0..grid.cols {
+            let s: f64 = hash(i + 23, j)
+            if s > 0.019 * rate {
+                continue
+            }
+            let h: f64 = hash(i, j)
+            let pulse: f64 = 0.53 + 0.46 * std.f64.sin(17.0 * h + m.time * (0.53 + 1.5 * h))
+            let amp: f64 = (0.2 + 0.75 * pulse) * (0.3 + 0.69 * h)
+            mark(mut pixels, grid, i, j, ".,.:+*".byte((((5.99 * square(h))).to_i32()).to_u64()), rgb(amp * 0.83, amp * 0.86, amp), 2)
+        }
+    }
+}
+
+priv fn horizon(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t: f64 = m.time
+    let tilt: f64 = -0.182 + 0.057 * std.f64.sin(t * 0.31) + m.y * 0.265
+    let cs: f64 = std.f64.cos(tilt)
+    let sn: f64 = std.f64.sin(tilt)
+    let bend: f64 = m.y * 0.127 + 0.027 * std.f64.sin(0.54 * t)
+    let h: f64 = 1.0 + std.f64.cos(t * 0.37) * 0.12 + m.y * 0.36
+    stars(mut pixels, grid, m, 1.0)
+    for j in 0..grid.rows {
+        for i in 0..grid.cols {
+            let u: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.sx - 0.181 * m.x
+            let v: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy - 0.139 * m.y
+            let x: f64 = cs * u + sn * v
+            let y: f64 = cs * v - sn * u
+            y += bend * x * x * 0.63
+            let d: f64 = x * x + y * y
+            if d > 3.25 {
+                continue
+            }
+            let r: f64 = std.f64.sqrt(d)
+            let rand: f64 = hash(i, j)
+            // Beyond these limits even the outer halo and near-side dust have faded.
+            if r > 0.98 && std.f64.abs(y) > 0.32 * h + 0.06 {
+                continue
+            }
+            let a: f64 = std.f64.atan2(y, x)
+            let peak: f64 = bell((r - 0.37) / 0.019) + 0.31 * bell((r - 0.373) / 0.053)
+            let disk_r: f64 = std.f64.sqrt(x * x + square(y / (0.17 * h)))
+            let intensity: f64 = 0.0
+            if y > -0.035 && disk_r < 1.75 {
+                // Project the near plane. Perspective puts a bright, shallow
+                // front edge across the otherwise unlit centre of the ring.
+                let edge: f64 = 0.068 * h + 0.031 * std.f64.cos(x * 4.7) * h
+                let f: f64 = std.num.max(std.f64.abs(x), 0.4) + (y - edge) * 4.6
+                let theta: f64 = std.f64.atan2(y * 5.0, x)
+                let q: f64 = theta - t * (0.73 + 1.53 / (0.6 + disk_r))
+                let bands: f64 = std.f64.sin(f * 98.0 + 1.43 * std.f64.sin(q * 3.0) + std.f64.sin(28.0 * f - t * 2.0))
+                let whorl: f64 = noise(f * 37.0, q * 3.0) * 0.66 + 0.34 * noise(q * 17.0, f * 10.0)
+                let plane: f64 = ease((y - edge * bell(x / 0.52) + 0.033) / 0.053)
+                let dust: f64 = ease((1.73 - disk_r) / 1.24) * plane
+                intensity = dust * (0.18 + 0.41 * whorl + 0.25 * bands + 0.35 * rand + 0.28 * bell((y - 0.125 * h) / 0.043) + 0.34 * bell((y - edge) / 0.024))
+            }
+            if r > 0.305 {
+                // The back of the same disc wraps above and below the shadow.
+                let width: f64 = if y < 0.0 { 0.205 } else { 0.057 }
+                let ring: f64 = (r - 0.376) / width
+                let phase: f64 = a * 4.0 + t * (2.55 - 0.92 * ring)
+                let wind: f64 = noise(ring * 7.0 + 0.73 * std.f64.sin(phase), a * 9.0 + t * 2.3)
+                let streak: f64 = 0.5 + 0.5 * std.f64.sin(ring * 39.0 + wind * 4.0 + std.f64.sin(4.0 * phase))
+                let cloud: f64 = ease((r - 0.329) / 0.055) * bell((ring - 0.264) / 0.705)
+                let halo: f64 = cloud * (0.07 + 0.38 * wind + 0.34 * streak + 0.34 * rand)
+                let plasma: f64 = ease((r - 0.34) / 0.1) * bell((r - 0.5) / 0.26) * 0.32 * wind
+                let flat: f64 = bell(y / (0.054 + 0.041 * std.f64.abs(x))) * ease((1.8 - std.f64.abs(x)) / 1.4) * ease((r - 0.324) / 0.08)
+                intensity = std.num.max(intensity, halo) + plasma + flat * (0.28 + 0.42 * rand)
+            }
+            intensity = (intensity + 0.9 * peak) * (0.96 - 0.226 * x + 0.13 * std.f64.sin(t * 1.4 + 3.0 * a)) * (0.85 + 0.25 * rand)
+            if intensity < 0.047 {
+                if r < 0.362 {
+                    mark(mut pixels, grid, i, j, 77, 0x000001, 2)
+                }
+                continue
+            }
+            let hot: f64 = sat((intensity - 0.34) * 1.25)
+            mark(mut pixels, grid, i, j, tone(intensity, rand), rgb(intensity * 1.61, intensity * (0.38 + 0.6 * hot), intensity * (0.154 + 0.628 * hot * hot)), ((16.0 * sat(intensity))).to_i32())
+        }
+    }
+    // Infalling dots follow tightening elliptical orbits.
+    for k in 0i32..200 {
+        let d: f64 = frac(hash(22, k) - t * (0.045 + hash(42, k) * 0.03))
+        let angle: f64 = hash(17, k) * 6.28 + t * 0.48 + 5.0 * square(1.0 - d)
+        let x: f64 = std.f64.cos(angle) * (0.59 + d * 1.24)
+        let y: f64 = std.f64.sin(angle) * (0.144 + 0.38 * d) - bend * x * x * 0.63
+        if x * x + y * y < 0.2 {
+            continue
+        }
+        let b: f64 = (0.3 + hash(52, k) * 0.7) * std.f64.sin(d * 3.141592653589793)
+        let i: i32 = ((grid.cols.to_f64() * 0.5 + (cs * x - sn * y + 0.181 * m.x) / grid.sx)).to_i32()
+        let j: i32 = ((grid.rows.to_f64() * 0.5 + (cs * y + sn * x + 0.139 * m.y) / grid.sy)).to_i32()
+        mark(mut pixels, grid, i, j, if k % 11 == 0 { 43 } else { 46 }, rgb(b, b * 0.66, b * 0.4), 2)
+    }
+}
+
+priv fn planet(mut pixels: [u32], grid: Grid, m: Motion) {
+    stars(mut pixels, grid, m, 1.3)
+    let t: f64 = m.time
+    let turn: f64 = 0.322 + m.y * 0.31 + 0.053 * std.f64.sin(0.4 * t)
+    let ct: f64 = std.f64.cos(turn)
+    let st: f64 = std.f64.sin(turn)
+    let open: f64 = 0.286 - 0.105 * m.y + 0.046 * std.f64.sin(t * 0.52)
+    let lx: f64 = -0.65 + 0.39 * m.x
+    let ly: f64 = -0.39 + 0.3 * m.y
+    let planet: f64 = 0.491
+    for j in 0..grid.rows {
+        for i in 0..grid.cols {
+            let u: f64 = (i.to_f64() - ((grid.cols - 1)).to_f64() * 0.5) * grid.sx - 0.105 * m.x
+            let v: f64 = (j.to_f64() - ((grid.rows - 1)).to_f64() * 0.5) * grid.sy - 0.075 * m.y
+            let x: f64 = u * ct - v * st
+            let y: f64 = v * ct + u * st
+            let d: f64 = std.f64.sqrt(x * x + y * y)
+            let q: f64 = std.f64.sqrt(x * x + square(y / open))
+            let h: f64 = hash(i, j)
+            let outer: f64 = 1.17
+            if q < outer && q > 0.624 && (d > planet || y > 0.0) {
+                let angle: f64 = std.f64.atan2(y / open, x)
+                let b: f64 = (0.36 + 0.3 * std.f64.cos(q * 137.0) + 0.14 * std.f64.cos(q * 224.0) + 0.26 * h)
+                b *= 0.74 + 0.45 * noise(q * 42.0, angle * 11.0 - t * 3.0) + 0.12 * std.f64.sin(angle * 23.0 - t * 9.0 + q * 65.0)
+                if q > 0.843 && q < 0.89 || q > 1.025 && q < 1.054 {
+                    b *= 0.14
+                }
+                if q > 0.699 && q < 0.84 {
+                    b += 0.21
+                }
+                if y < 0.0 && x > 0.11 && x < 0.64 {
+                    b *= 0.2
+                }
+                b *= 0.8 + 0.1 * std.f64.sin(angle + t) + 0.2 * ease((outer - q) / 0.09)
+                mark(mut pixels, grid, i, j, tone(b, h), rgb(b * 1.26, b * 0.99, b * 0.68), 2)
+            } else {
+                if d < planet {
+                    x /= planet
+                    y /= planet
+                    let z: f64 = std.f64.sqrt(std.num.max(0.0, 1.0 - x * x - y * y))
+                    let lon: f64 = std.f64.atan2(x, z) - t * 0.364
+                    let lat: f64 = y * std.f64.cos(open) + z * std.f64.sin(open)
+                    let storm: f64 = noise(lon * 6.0, lat * 32.0 + t * 0.3)
+                    let band: f64 = 0.53 + 0.2 * std.f64.sin(lat * 22.0 + 0.9 * std.f64.sin(lat * 14.0) + 0.84 * storm) + 0.14 * std.f64.sin(52.0 * lat + storm * 3.0) + 0.15 * h
+                    let light: f64 = 0.13 + 0.94 * sat(lx * x + ly * y + 0.68 * z)
+                    if lat > 0.36 && lat < 0.48 {
+                        light *= 0.51
+                    }
+                    let edge: f64 = std.f64.pow(1.0 - z, 2.0) * (0.51 - 0.235 * x)
+                    let b: f64 = light * band
+                    mark(mut pixels, grid, i, j, tone(b + edge, h), rgb(b * 1.3 + edge, b * (0.72 + 0.31 * storm) + edge * 0.92, b * 0.55 + edge * 0.6), 2)
+                } else {
+                    if d < planet + 0.083 {
+                        let edge: f64 = 0.43 * bell((d - planet) / 0.038) * (0.67 - x * 0.8)
+                        mark(mut pixels, grid, i, j, tone(edge, h), rgb(edge, edge * 0.74, edge * 0.63), 2)
+                    }
+                }
+            }
+        }
+    }
+    for k in 0i32..3 {
+        let angle: f64 = 1.94 * k.to_f64() + 0.21 * t / (1.0 + 0.35 * k.to_f64())
+        let x: f64 = std.f64.cos(angle) * (0.79 + k.to_f64() * 0.22)
+        let y: f64 = std.f64.sin(angle) * (0.52 + 0.095 * k.to_f64()) + 0.092 * m.y
+        let size: f64 = 0.051 + 0.018 * k.to_f64()
+        let rx: i32 = (std.f64.ceil(size / grid.sx)).to_i32()
+        let ry: i32 = (std.f64.ceil(size / grid.sy)).to_i32()
+        for j in -ry..=ry {
+            for i in -rx..=rx {
+                let u: f64 = i.to_f64() * grid.sx / size
+                let v: f64 = j.to_f64() * grid.sy / size
+                if u * u + v * v > 1.0 {
+                    continue
+                }
+                let b: f64 = 0.15 + sat(-0.63 * u - 0.33 * v + 0.52 * std.f64.sqrt(1.0 - u * u - v * v)) * (0.66 + 0.32 * hash(i, j))
+                mark(mut pixels, grid, ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32() + i, ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32() + j, tone(b, 0.4), rgb(b, b * 0.91, b * 0.82), 2)
+            }
+        }
+    }
+}

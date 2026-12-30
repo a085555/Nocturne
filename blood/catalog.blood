@@ -1,0 +1,43 @@
+namespace nocturne
+
+priv fn title(id: i32) -> str {
+    match id {
+        0 => "Crimson Eye",
+        1 => "Event Horizon",
+        2 => "Revenant",
+        3 => "Undertow",
+        4 => "Ember Moth",
+        5 => "Cassini",
+        6 => "Double Helix",
+        7 => "Velvet Bloom",
+        8 => "Night Storm",
+        9 => "Liquid Chrome",
+        10 => "Oni Fracture",
+        11 => "Spirit Blade",
+        12 => "Scarlet Moon",
+        13 => "Chakra Pulse",
+        14 => "Sakura Shrine",
+        _ => "The Almighty"
+    }
+}
+
+priv fn hint(id: i32) -> str {
+    match id {
+        0 => "Move your cursor to guide the gaze.",
+        1 => "Bend the orbit with your cursor.",
+        2 => "Turn the skull toward your cursor.",
+        3 => "Guide the drifting jellyfish.",
+        4 => "Move to stir the wings.",
+        5 => "Tilt the planet and its rings.",
+        6 => "Twist the strands with your cursor.",
+        7 => "Tilt the petals as they open.",
+        8 => "Steer the rain across the peaks.",
+        9 => "Spin the knot in 3D.",
+        10 => "Draw the mask apart with a flick.",
+        11 => "Sweep the sword through the spirit wind.",
+        12 => "Move through the rooftops at dusk.",
+        13 => "Guide the energy in your palm.",
+        14 => "Steer the falling petals.",
+        _ => "Draw the gaze of every eye."
+    }
+}

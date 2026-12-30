@@ -9,3 +9,8 @@
 .vs/
 obj/
 bin/
+*.bgra
+blood-*.csv
+blood-gallery.txt
+smoke.txt
+screen-checks.txt

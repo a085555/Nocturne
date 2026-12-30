@@ -1,0 +1,106 @@
+namespace nocturne
+
+@derive(Copy, Eq)
+priv struct Options {
+    scene: i32, palette: i32, size: i32, speed: i32, track: bool, auto_pause: bool, display: i32
+}
+
+@derive(Copy, Eq)
+priv struct Settings { draft: Options, applied: Options, paused: bool, resume: bool }
+
+priv fn defaults() -> Options {
+    Options { scene: 0, palette: 0, size: 65, speed: 100, track: true, auto_pause: true, display: 0 }
+}
+priv fn initial() -> Settings {
+    Settings { draft: defaults(), applied: defaults(), paused: false, resume: false }
+}
+priv fn flag(v: bool) -> str { if v { "True" } else { "False" } }
+priv fn number(v: str, fallback: i32, lo: i32, hi: i32) -> i32 {
+    let k = std.num.parse_i64(v) ?? fallback.to_i64()
+    std.num.clamp(k, lo.to_i64(), hi.to_i64()).to_i32()
+}
+priv fn option(mut o: Options, key: str, v: str, scenes: i32) {
+    if key == "Scene" {
+        let k = number(v, 0, 0, scenes)
+        o.scene = if k < scenes { k } else { 0 }
+    } else if key == "Palette" { o.palette = number(v, 0, 0, 6) }
+    else if key == "Size" { o.size = number(v, 65, 40, 180) }
+    else if key == "Speed" { o.speed = number(v, 100, 25, 200) }
+    else if key == "Cursor" { o.track = v != "False" }
+    else if key == "FullscreenPause" { o.auto_pause = v != "False" }
+    else if key == "Display" { o.display = number(v, 0, 0, 128) }
+}
+
+priv fn decode(data: str, scenes: i32) -> Settings {
+    let settings = initial()
+    for line in data.lines() {
+        let kv = line.split("=")
+        if kv.len() != 2 { continue }
+        let v = kv[1].trim()
+        if kv[0] == "Paused" { settings.paused = v == "True" }
+        else if kv[0] == "Resume" { settings.resume = v == "True" }
+        else if kv[0].starts_with("Applied.") {
+            option(mut settings.applied, kv[0][8..kv[0].len()], v, scenes)
+        } else { option(mut settings.draft, kv[0], v, scenes) }
+    }
+    settings
+}
+
+priv fn lines(o: Options, p: str) -> str {
+    let text = "${p}Scene=${o.scene}\n${p}Palette=${o.palette}\n${p}Size=${o.size}\n${p}Speed=${o.speed}\n"
+    text.push("${p}Cursor=${flag(o.track)}\n${p}FullscreenPause=${flag(o.auto_pause)}\n${p}Display=${o.display}\n")
+    text
+}
+priv fn encode(s: Settings) -> str {
+    let text = lines(s.draft, "")
+    text.push("Paused=${flag(s.paused)}\nResume=${flag(s.resume)}\n")
+    if s.resume { text.push(lines(s.applied, "Applied.")) }
+    text
+}
+priv fn persist(path: str, s: Settings) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, encode(s))?
+    true
+}
+
+// Per-user Run entry. Only a click on the sign-in toggle writes to this key.
+priv extern service Login {
+    fn get(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut buf: [u16], mut len: u32) -> i32 = "RegGetValueW"
+    fn set(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr value: [u16], len: u32) -> i32 = "RegSetKeyValueW"
+    fn remove(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+}
+
+priv fn login(exe: str, toggle: bool) -> bool needs { Login } {
+    let root: u64 = 0xffffffff80000001
+    let key = std.sys.utf8_to_utf16_nul(r"Software\Microsoft\Windows\CurrentVersion\Run")
+    let name = std.sys.utf8_to_utf16_nul("Nocturne Blood")
+    let cmd = std.sys.utf8_to_utf16_nul("\"$exe\" --sign-in")
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let len: u32 = 65536
+    let present = Login.get(root, key, name, 2, 0, mut buf, mut len) == 0
+    let active = present && len.to_u64() == cmd.len() * 2
+    if active {
+        for i in 0..cmd.len() {
+            if buf[i] != cmd[i] { active = false }
+        }
+    }
+    if !toggle { return active }
+    if active { return Login.remove(root, key, name) != 0 }
+    Login.set(root, key, name, 1, cmd, cmd.len().to_u32() * 2) == 0
+}
+
+test "a preview cannot replace the applied wallpaper on login" {
+    let s = initial()
+    s.draft.scene = 13
+    s.applied.scene = 2
+    s.applied.speed = 175
+    s.resume = true
+    s.paused = true
+    assert decode(encode(s), 15) == s
+}
+
+test "unknown scenes and extreme settings stay in bounds" {
+    let s = decode("Size=-10\nScene=15\nSpeed=5000\n", 15)
+    assert s.draft.size == 40
+    assert s.draft.scene == 0
+    assert s.draft.speed == 200
+}
