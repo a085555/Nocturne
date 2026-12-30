@@ -56,7 +56,7 @@ priv fn eye(mut pixels: [u32], grid: Grid, gaze: Motion) {
                     continue
                 }
                 let c: u8 = if streams > shade { " .:;|!101".byte((std.num.min(8, ((h * 3.0 + lum * 6.0)).to_i32())).to_u64()) } else { tone(lum + 0.035, h) }
-                mark(mut pixels, grid, i, j, c, rgb(lum, lum * (0.24 + h * 0.28), lum * 0.42), 2)
+                ambient_mark(mut pixels, grid, i, j, c, rgb(lum, lum * (0.24 + h * 0.28), lum * 0.42), 2)
                 continue
             }
             let iris_x: f64 = (x - cx) * stretch / iris
@@ -103,6 +103,14 @@ priv fn eye(mut pixels: [u32], grid: Grid, gaze: Motion) {
                 blue = pearl * (0.7 + 0.18 * grain - 0.79 * vein)
                 weight = pearl * (0.77 + 0.36 * grain) - 0.12 * vein
             }
+            // Tint before the corneal highlights are added. The slit stays
+            // black and the surface reflections retain their warm white.
+            if accented(grid, r < 1.006) {
+                let dye = colorize(rgb(red, green, blue).to_u32(), grid.tint)
+                red = (dye >> 16).to_f64() / 255.0
+                green = ((dye >> 8) & 255).to_f64() / 255.0
+                blue = (dye & 255).to_f64() / 255.0
+            }
             // Reflections remain on the corneal surface as the iris looks around.
             let sx: f64 = x - cx * 0.47 + reflection
             let sy: f64 = y - cy * 0.34 + 0.161
@@ -119,7 +127,7 @@ priv fn eye(mut pixels: [u32], grid: Grid, gaze: Motion) {
             if weight < 0.05 && shine < 0.05 {
                 continue
             }
-            mark(mut pixels, grid, i, j, glyph, rgb(red * rim, green * rim, blue * rim), ((2.0 + 17.0 * sat(weight))).to_i32())
+            stamp(mut pixels, grid, i, j, glyph, rgb(red * rim, green * rim, blue * rim), ((2.0 + 17.0 * sat(weight))).to_i32())
         }
     }
 }

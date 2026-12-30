@@ -104,5 +104,5 @@ priv fn alphabet() -> Vec<u8> needs { Art, Assets } {
 priv fn library() -> Library needs { Art, Assets } {
     let reel = unpack(102, 12000000)
     if reel.len() != 498 * 210 * 94 { reel.clear() }
-    Library { points: sculpt(), reel, font: alphabet() }
+    Library { points: sculpt(), reel, font: alphabet(), imports: [] }
 }

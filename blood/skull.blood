@@ -112,7 +112,7 @@ priv fn skull(mut pixels: [u32], grid: Grid, mut layers: Layers, points: [Bone],
             if i + 1 < grid.cols && layers.depth[k.to_u64()] - layers.depth[(k + 1).to_u64()] > 0.17 {
                 glint += 0.22 * power
             }
-            mark(mut pixels, grid, i, j, tone(light + glint, n), rgb(light * 0.84, light * 0.94 + glint * 0.6, light * 1.11 + glint), 5)
+            ambient_mark(mut pixels, grid, i, j, tone(light + glint, n), rgb(light * 0.84, light * 0.94 + glint * 0.6, light * 1.11 + glint), 5)
         }
     }
     for k in 0i32..235 {
@@ -124,6 +124,6 @@ priv fn skull(mut pixels: [u32], grid: Grid, mut layers: Layers, points: [Bone],
             continue
         }
         let g: f64 = std.f64.sin(3.141592653589793 * v) * (0.18 + 0.48 * hash(6, k))
-        mark(mut pixels, grid, i, j, ".:'|+".byte((k % 5).to_u64()), rgb(g * 0.34, g * 0.71, g), 2)
+        ambient_mark(mut pixels, grid, i, j, ".:'|+".byte((k % 5).to_u64()), rgb(g * 0.34, g * 0.71, g), 2)
     }
 }

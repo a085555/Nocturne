@@ -19,7 +19,7 @@ priv extern service Gdi {
         charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, face: std.ffi.CStr) -> u64 = "CreateFontA"
     fn background(dc: u64, mode: i32) -> i32 = "SetBkMode"
     fn foreground(dc: u64, color: u32) -> u32 = "SetTextColor"
-    fn text(dc: u64, x: i32, y: i32, @ptr value: [u8], len: i32) -> i32 = "TextOutA"
+    fn text(dc: u64, x: i32, y: i32, @ptr value: [u16], len: i32) -> i32 = "TextOutW"
     fn align(dc: u64, mode: u32) -> u32 = "SetTextAlign"
     fn rect(dc: u64, x: i32, y: i32, right: i32, bottom: i32, rx: i32, ry: i32) -> i32 = "RoundRect"
     fn ellipse(dc: u64, x: i32, y: i32, right: i32, bottom: i32) -> i32 = "Ellipse"
@@ -79,7 +79,8 @@ priv fn text_at(dc: u64, x: i32, y: i32, size: i32, weight: i32, color: u32, val
     let old = Gdi.select(dc, font)
     let _ = Gdi.foreground(dc, bgr(color))
     let _ = Gdi.align(dc, align)
-    let _ = Gdi.text(dc, x, y, value, value.len().to_i32())
+    let wide = std.sys.utf8_to_utf16_nul(value)
+    let _ = Gdi.text(dc, x, y, wide, wide.len().to_i32() - 1)
     let _ = Gdi.select(dc, old)
     let _ = Gdi.dispose(font)
 }
@@ -114,10 +115,9 @@ priv fn display_name(screens: [Screen], target: i32) -> str {
     "Display $target   /   disconnected"
 }
 
-priv fn card(i: i32, personal: bool) -> Rect {
-    if i < 10 { return Rect { x: 27 + i % 5 * 216, y: 521 + i / 5 * 142, w: 202, h: 128 } }
-    if personal { return Rect { x: 27 + (i - 10) % 3 * 360, y: 521 + (i - 10) / 3 * 142, w: 346, h: 128 } }
-    Rect { x: 27 + (i - 10) * 216, y: 521, w: 202, h: 270 }
+priv fn card(i: i32, _personal: bool) -> Rect {
+    let k = ordinal(i) % 10
+    Rect { x: 27 + k % 5 * 216, y: 521 + k / 5 * 142, w: 202, h: 128 }
 }
 
 priv fn thumbnails(lib: Library) -> Vec<Sheet> needs { Art, Gdi, Win } {
@@ -125,7 +125,7 @@ priv fn thumbnails(lib: Library) -> Vec<Sheet> needs { Art, Gdi, Win } {
     let m = motion()
     for i in 0..count(lib) {
         m.time = if i == 9 { 0.24 } else { 1.74 }
-        let r = card(i, count(lib) == 16)
+        let r = card(i, count(lib) == 26)
         let tile = sheet(r.w - 4, r.h - 35)
         let f = frame(lib, tile.w * 3, tile.h * 3, 5)
         paint(mut f, lib, i, m, 0, 1.0)
@@ -145,14 +145,15 @@ priv fn eye_icon(dc: u64) needs { Gdi } {
 
 priv fn draw_card(dc: u64, images: [Sheet], s: Settings, hover: i32, i: i32) needs { Gdi } {
     let tile = images[i.to_u64()]
-    let r = card(i, images.len() == 16)
+    let r = card(i, images.len() == 26)
     let selected = s.draft.scene == i
     let edge = if selected { CORAL } else if hover == i + 100 { 0x898997 } else { EDGE }
     panel(dc, r.x - 1, r.y - 1, r.w + 2, r.h + 2, 16, edge, edge)
     panel(dc, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 13, PANEL, PANEL)
     let _ = Gdi.blit(dc, r.x + 2, r.y + 2, tile.w, tile.h, tile.dc, 0, 0, 0xcc0020)
     text_at(dc, r.x + 12, r.y + r.h - 26, 14, 600, WHITE, title(i), 0)
-    let num = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+    let n = ordinal(i) + 1
+    let num = if n < 10 { "0$n" } else { "$n" }
     text_at(dc, r.x + r.w - 11, r.y + r.h - 24, 12, 400, MUTED, num, 2)
 }
 
@@ -161,20 +162,41 @@ priv fn draw_apply(dc: u64, hover: i32) needs { Gdi } {
     text_at(dc, 923, 404, 16, 600, 0x10090e, "Apply wallpaper", 6)
 }
 
-priv fn gallery(dc: u64, images: [Sheet], s: Settings, anime_page: bool, hover: i32) needs { Gdi } {
-    text_at(dc, 27, 479, 20, 600, WHITE, "Scenes", 0)
-    let tab = if anime_page { 226i32 } else { 108 }
-    panel(dc, tab, 478, 116, 30, 12, EDGE, EDGE)
-    text_at(dc, 166, 484, 13, 500, WHITE, "Originals   10", 6)
-    text_at(dc, 284, 484, 13, 500, WHITE, "Anime   ${images.len() - 10}", 6)
-    if s.resume {
-        text_at(dc, 945, 483, 14, 400, MUTED, "On desktop   /   ${title(s.applied.scene)}     -     Close to tray", 2)
-        panel(dc, 960, 478, 133, 30, 12, PANEL, EDGE)
-        text_at(dc, 1026, 484, 13, 500, WHITE, "Stop wallpaper", 6)
+priv fn gallery(dc: u64, images: [Sheet], app: Studio) needs { Gdi, Win } {
+    let s = app.state
+    let tab = app.edit.tab
+    let page = app.edit.page
+    let scenes = images.len().to_i32()
+    if tab == 2 { canvas_button(dc, app) }
+    if app.edit.canvas.open { canvas_panel(dc, app)
+        return
     }
-    for i in 0..images.len().to_i32() {
-        if (i >= 10) != anime_page { continue }
-        draw_card(dc, images, s, hover, i)
+    if app.edit.picker {
+        colour_panel(dc, app)
+        return
+    }
+    text_at(dc, 27, 479, 20, 600, WHITE, "Library", 0)
+    let labels = ["Originals   15", "Anime   ${scenes - 15}", "Create", "My Creations"]
+    for i in 0i32..4 {
+        let x = 108 + i * 118
+        if tab == i { panel(dc, x, 478, 116, 30, 12, EDGE, EDGE) }
+        text_at(dc, x + 58, 484, 13, 600, if tab == i { WHITE } else { MUTED }, labels[i.to_u64()], 6)
+    }
+    let pages = page_count(app.edit, scenes)
+    if pages > 1 {
+        button(dc, 588, 478, 30, 30, "<", false)
+        text_at(dc, 652, 484, 13, 500, MUTED, "${page + 1} / $pages", 6)
+        button(dc, 685, 478, 30, 30, ">", false)
+    }
+    if s.resume {
+        text_at(dc, 945, 483, 14, 400, MUTED, "Active   /   ${title(s.applied.scene)}", 2)
+        button(dc, 960, 478, 133, 30, "Stop wallpaper", false)
+    }
+    if tab >= 2 { creation_panel(dc, app)
+    } else {
+        for i in 0..scenes {
+            if collection(i) == tab && ordinal(i) / 10 == page { draw_card(dc, images, s, app.hover, i) }
+        }
     }
 }
 
@@ -193,7 +215,7 @@ priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: 
     eye_icon(dc)
     text_at(dc, 71, 17, 24, 600, WHITE, "Nocturne", 0)
     stroke(dc, 184, 25, 184, 43, 1, EDGE)
-    text_at(dc, 204, 25, 14, 400, MUTED, "ASCII wallpapers   /   Blood", 0)
+    text_at(dc, 204, 25, 14, 400, MUTED, "ASCII wallpapers   /   Blood 0.3.0", 0)
     label(dc, 827, 25, "Start with Windows")
     toggle(dc, 966, 24, on_login)
     stroke(dc, 1039, 34, 1052, 34, 2, WHITE)
@@ -202,7 +224,8 @@ priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: 
     panel(dc, 753, 67, 340, 397, 26, PANEL, EDGE)
     text_at(dc, 774, 82, 18, 600, WHITE, "Customize", 0)
     text_at(dc, 1065, 87, 13, 400, MUTED, "Reset", 2)
-    label(dc, 774, 127, "Palette")
+    button(dc, 774, 120, 78, 31, "Colour +", false)
+    if o.palette == 7 { panel(dc, 780, 147, 66, 3, 2, o.custom.to_u32(), o.custom.to_u32()) }
     for k in 0i32..7 {
         let x = 877 + k * 30
         if o.palette == k {
@@ -228,17 +251,24 @@ priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: 
     draw_apply(dc, hover)
 }
 
-priv fn overlay(dc: u64, s: Settings) needs { Gdi } {
+priv fn overlay(dc: u64, s: Settings, ed: Editor) needs { Gdi } {
+    if s.draft.scene == CREATED { panel(dc, 39, 79, 122, 26, 8, 0x14141a, EDGE) }
     panel(dc, 48, 89, 7, 7, 7, CORAL, CORAL)
-    text_at(dc, 63, 84, 12, 500, WHITE, if s.paused { "PAUSED" } else { "LIVE  PREVIEW" }, 0)
+    text_at(dc, 63, 84, 12, 500, WHITE, if ed.compare { "ORIGINAL" } else if s.paused { "PAUSED" } else { "LIVE  PREVIEW" }, 0)
     panel(dc, 683, 81, 36, 36, 14, PANEL, PANEL)
     stroke(dc, 695, 105, 707, 93, 1, WHITE)
     stroke(dc, 695, 105, 695, 100, 1, WHITE)
     stroke(dc, 695, 105, 700, 105, 1, WHITE)
     stroke(dc, 707, 93, 702, 93, 1, WHITE)
     stroke(dc, 707, 93, 707, 98, 1, WHITE)
-    text_at(dc, 48, 390, 25, 600, WHITE, title(s.draft.scene), 0)
-    text_at(dc, 48, 426, 14, 400, MUTED, hint(s.draft.scene), 0)
+    let at = if s.draft.scene == CREATED { find_art(ed, s.draft.media) } else { -1 }
+    let heading = if at < 0 { title(s.draft.scene) } else { clipped(basename(ed.items[at.to_u64()].path), 32) }
+    let message = if ed.sampling { "Click the colour you want to change. Press Esc to cancel." }
+        else if ed.compare { "Original image. Choose Back to ASCII to continue editing." }
+        else if at >= 0 && ed.tab == 2 { "Your changes are saved automatically in My Creations." }
+        else { hint(s.draft.scene) }
+    text_at(dc, 48, 390, 25, 600, WHITE, heading, 0)
+    text_at(dc, 48, 426, 14, 400, MUTED, message, 0)
     panel(dc, 676, 407, 40, 40, 14, PANEL, PANEL)
     if s.paused {
         stroke(dc, 692, 421, 701, 427, 2, WHITE)

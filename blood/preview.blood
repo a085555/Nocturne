@@ -53,9 +53,25 @@ priv fn downsample(mut dst: [u32], width: u64, rows: [u64], cols: [u64], src: [u
     }
 }
 
-priv fn preview(mut view: Viewport, f: Frame, s: Settings) needs { Gdi, Win, std.tasks.Tasks } {
+// The source may be white. Darken only the gallery overlay area, never
+// the wallpaper or the exported frame.
+@overflow(wrap)
+priv fn preview_shade(mut pixels: [u32], width: i32, height: i32) {
+    let n = height * 29 / 100
+    for y in 0..n {
+        let a = 256 - (204.0 * ease((n - y).to_f64() / n.to_f64())).to_u32()
+        let first = (height - y - 1) * width
+        for x in 0..width {
+            let k = (first + x).to_u64()
+            let c = pixels[k]
+            pixels[k] = ((((c & 0xff00ff) * a) >> 8) & 0xff00ff) | ((((c & 0xff00) * a) >> 8) & 0xff00)
+        }
+    }
+}
+priv fn preview(mut view: Viewport, f: Frame, s: Settings, ed: Editor) needs { Gdi, Win, std.tasks.Tasks } {
     downsample(mut view.samples, view.tile.w.to_u64(), view.rows, view.cols, f.pixels)
     let t = view.tile
+    if s.draft.scene == CREATED { preview_shade(mut view.samples, t.w, t.h) }
     let header = Header { size: 40, width: t.w, height: -t.h, planes: 1, bits: 32, compression: 0,
         length: 0, xp: 0, yp: 0, used: 0, important: 0 }
     let _ = Win.copy_rows(t.dc, 0, 0, t.w.to_u32(), t.h.to_u32(), 0, 0, 0, t.h.to_u32(), view.samples, header, 0)
@@ -63,7 +79,7 @@ priv fn preview(mut view: Viewport, f: Frame, s: Settings) needs { Gdi, Win, std
     let _ = Gdi.extent(t.dc, 704, 395, 0)
     let _ = Gdi.viewport(t.dc, t.w, t.h, 0)
     let _ = Gdi.origin(t.dc, 28, 68, 0)
-    overlay(t.dc, s)
+    overlay(t.dc, s, ed)
     let _ = Gdi.origin(t.dc, 0, 0, 0)
     let _ = Gdi.mapping(t.dc, 1)
 }

@@ -3,23 +3,26 @@ namespace nocturne
 // Slot 0 belongs to the preview, followed by a stable slot for each surface.
 // A job has no window handles. Only the UI thread touches Explorer or a DC.
 priv struct Job {
-    frame: Frame, gaze: Motion, scene: i32, palette: i32, render: bool, present: bool
+    frame: Frame, gaze: Motion, choice: Options, cached: i32, render: bool, present: bool
 }
 
 priv fn job(lib: Library, w: i32, h: i32, size: i32) -> Job {
-    Job { frame: fitted(lib, w, h, size), gaze: motion(), scene: 0, palette: 0, render: false, present: false }
+    Job { frame: fitted(lib, w, h, size), gaze: motion(), choice: defaults(), cached: -1, render: false, present: false }
 }
 
 priv fn queue(mut slot: Job, o: Options, gaze: Motion, render: bool) {
     slot.gaze = gaze
-    slot.scene = o.scene
-    slot.palette = o.palette
+    if slot.choice != o { slot.cached = -1 }
+    slot.choice = o
     slot.render = render
     slot.present = true
 }
 
 priv fn render_job(mut slot: Job, lib: Library) needs { Art } {
-    if slot.render { paint(mut slot.frame, lib, slot.scene, slot.gaze, slot.palette, 1.0) }
+    if !slot.render { return }
+    let o = slot.choice
+    slot.cached = if o.scene == CREATED { frame_at(lib, o, slot.gaze.time) } else { -1 }
+    artwork(mut slot.frame, lib, o, slot.gaze, 1.0, slot.cached)
 }
 
 priv fn render_jobs(mut jobs: [Job], lib: Library) needs { Art, std.tasks.Tasks } {
@@ -43,6 +46,16 @@ priv fn render_jobs(mut jobs: [Job], lib: Library) needs { Art, std.tasks.Tasks 
     }
 }
 
+// A held GIF frame or a still is already present in the slot. No rerender,
+// resampling or full-desktop copy is needed until its frame or settings change.
+priv fn reuse_media(mut slot: Job, lib: Library, redraw: bool) {
+    let o = slot.choice
+    if o.scene == CREATED && o.effect < 2 && slot.cached == frame_at(lib, o, slot.gaze.time) {
+        slot.render = false
+        slot.present = redraw
+    }
+}
+
 priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cursor: Point, dt: f64) -> bool needs { Win } {
     let n = app.walls.surfaces.len()
     if jobs.len() > n + 1 { jobs.truncate(n + 1) }
@@ -51,15 +64,23 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
         jobs[i].present = false
     }
     if shown { prepare_preview(mut app, lib, mut jobs[0], dt, cursor) }
+    if shown && jobs[0].render {
+        reuse_media(mut jobs[0], lib, app.dirty || app.sliders_dirty || app.hover != app.painted_hover)
+    }
     let active = jobs[0].present
     let o = app.state.applied
     for k in 0..n {
         let fresh = app.walls.surfaces[k].fresh
         let b = app.walls.surfaces[k].screen
+        let fixed = o.scene == CREATED && o.crop.width > 0 && o.crop.height > 0
+        let width0 = if fixed { o.crop.width.to_i32() } else { b.w }
+        let height0 = if fixed { o.crop.height.to_i32() } else { b.h }
+        let (width, height) = live_scale(width0, height0, app.pace.level)
+        let size = live_detail(o.size, app.pace.level)
         if jobs.len() <= k + 1 {
-            jobs.push(job(lib, b.w, b.h, o.size))
-        } else if fresh {
-            fit_job(mut jobs[k + 1], lib, b.w, b.h, o.size)
+            jobs.push(job(lib, width, height, size))
+        } else if !app.state.paused || fresh {
+            fit_job(mut jobs[k + 1], lib, width, height, size)
         }
         if !fresh && app.state.paused && !app.repaint { continue }
         if !fresh && o.auto_pause && covered(app.walls.host, b) { continue }
@@ -69,7 +90,8 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
             advance(mut app.walls.surfaces[k].gaze, dt, o.speed, x, y)
         }
         queue(mut jobs[k + 1], o, app.walls.surfaces[k].gaze, fresh || !app.state.paused)
-        active = true
+        reuse_media(mut jobs[k + 1], lib, fresh || app.repaint)
+        active = active || jobs[k + 1].present
     }
     active
 }

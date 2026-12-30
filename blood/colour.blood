@@ -1,0 +1,231 @@
+namespace nocturne
+
+@derive(Copy, Eq)
+priv struct Swatches { a: i32, b: i32, c: i32, d: i32, e: i32, f: i32 }
+priv fn swatches() -> Swatches { Swatches { a: -1, b: -1, c: -1, d: -1, e: -1, f: -1 } }
+priv fn swatch_line(s: Swatches) -> str { "${s.a},${s.b},${s.c},${s.d},${s.e},${s.f}" }
+priv fn read_swatches(text: str) -> Swatches {
+    let cells = text.split(",")
+    if cells.len() != 6 { return swatches() }
+    Swatches { a: number(cells[0], -1, -1, 16777215), b: number(cells[1], -1, -1, 16777215),
+        c: number(cells[2], -1, -1, 16777215), d: number(cells[3], -1, -1, 16777215),
+        e: number(cells[4], -1, -1, 16777215), f: number(cells[5], -1, -1, 16777215) }
+}
+priv fn favourite(s: Swatches, k: i32) -> i32 {
+    match k { 0 => s.a, 1 => s.b, 2 => s.c, 3 => s.d, 4 => s.e, _ => s.f }
+}
+priv fn save_colour(mut s: Settings, c: i32) {
+    let f = s.saved
+    for i in 0i32..6 { if favourite(f, i) == c { return } }
+    s.saved = Swatches { a: c, b: f.a, c: f.b, d: f.c, e: f.d, f: f.e }
+}
+
+priv fn hex_code(c: i32) -> str {
+    let digits = "0123456789ABCDEF"
+    let value = ""
+    for i in 0i32..6 {
+        let pos = ((c >> (20 - 4 * i)) & 15).to_u64()
+        value.push(digits[pos..(pos + 1)])
+    }
+    value
+}
+priv fn hex_value(text: str) -> i32 {
+    let offset: u64 = if text.starts_with("#") { 1 } else { 0 }
+    if text.len() != 6 + offset { return -1 }
+    let c: i32 = 0
+    for k in offset..text.len() {
+        let ch = text.byte(k).to_i32()
+        if ch >= 48 && ch <= 57 { c = c * 16 + ch - 48 }
+        else if ch >= 65 && ch <= 70 { c = c * 16 + ch - 55 }
+        else if ch >= 97 && ch <= 102 { c = c * 16 + ch - 87 }
+        else { return -1 }
+    }
+    c
+}
+priv fn hue_rgb(h: i32, s: i32, v: i32) -> i32 {
+    let bottom = (v * (255 - s) + 127) / 255
+    let ramp = ((v - bottom) * (h % 60) + 30) / 60
+    let up = bottom + ramp
+    let down = v - ramp
+    let (r, g, b) = match h / 60 {
+        0 => (v, up, bottom), 1 => (down, v, bottom), 2 => (bottom, v, up),
+        3 => (bottom, down, v), 4 => (up, bottom, v), _ => (v, bottom, down)
+    }
+    (r << 16) | (g << 8) | b
+}
+priv struct Wheel { h: i32, s: i32, v: i32, rgb: i32, focus: i32, typing: str }
+priv fn wheel(c: i32) -> Wheel {
+    let r = c >> 16
+    let g = (c >> 8) & 255
+    let b = c & 255
+    let v = std.num.max(r, std.num.max(g, b))
+    let d = v - std.num.min(r, std.num.min(g, b))
+    let h = if d == 0 { 0 } else if v == r { (360 + 60 * (g - b) / d) % 360 }
+        else if v == g { 120 + 60 * (b - r) / d } else { 240 + 60 * (r - g) / d }
+    Wheel { h, s: if v == 0 { 0 } else { (d * 255 + v / 2) / v }, v, rgb: c, focus: -1, typing: "" }
+}
+priv fn choose_colour(mut app: Studio, c: i32) {
+    app.state.draft.custom = c
+    app.state.draft.palette = 7
+    app.edit.wheel = wheel(c)
+    app.dirty = true
+}
+priv fn pick_drag(mut app: Studio, x: i32, y: i32) {
+    let j = std.num.clamp(y - 546, 0, 215)
+    let old_h = app.edit.wheel.h
+    let old_s = app.edit.wheel.s
+    let old_v = app.edit.wheel.v
+    if app.held == 41 { app.edit.wheel.h = j * 359 / 215 }
+    else {
+        app.edit.wheel.s = std.num.clamp(x - 48, 0, 291) * 255 / 291
+        app.edit.wheel.v = 255 - j * 255 / 215
+    }
+    if old_h == app.edit.wheel.h && old_s == app.edit.wheel.s && old_v == app.edit.wheel.v && app.state.draft.palette == 7 { return }
+    let c = hue_rgb(app.edit.wheel.h, app.edit.wheel.s, app.edit.wheel.v)
+    app.edit.wheel.rgb = c
+    app.state.draft.custom = c
+    app.state.draft.palette = 7
+    app.edit.wheel.focus = -1
+    app.edit.wheel.typing = ""
+    app.dirty = true
+}
+priv fn type_colour(mut app: Studio, code: u64) needs { Win } {
+    let k = app.edit.wheel.focus
+    if code == 27 || code == 13 {
+        app.edit.picker = false
+        app.dirty = true
+        return
+    }
+    if code == 9 {
+        app.edit.wheel.focus = (k + 1) % 4
+        app.edit.wheel.typing = ""
+        app.dirty = true
+        return
+    }
+    if code == 86 && Win.pressed(17) < 0 {
+        let pasted = clipboard_rgb(app.hwnd)
+        if pasted >= 0 { choose_colour(mut app, pasted) }
+        return
+    }
+    if k < 0 { return }
+    let digit = if code >= 96 && code <= 105 { code - 48 } else { code }
+    let previous = app.edit.wheel.typing.clone()
+    let value = ""
+    let max: u64 = if k == 0 { 6 } else { 3 }
+    if code == 8 {
+        if previous.len() > 0 { value.push(previous[0..(previous.len() - 1)]) }
+    } else if (digit >= 48 && digit <= 57) || (k == 0 && digit >= 65 && digit <= 70) {
+        if previous.len() < max { value.push(previous) }
+        let bank = "0123456789ABCDEF"
+        let n = if digit < 65 { digit - 48 } else { digit - 55 }
+        value.push(bank[n..(n + 1)])
+    } else { return }
+    let c = app.edit.wheel.rgb
+    if k == 0 && value.len() == 6 { c = hex_value(value) }
+    if k > 0 && value.len() > 0 {
+        let n = number(value, 0, 0, 255)
+        if value.len() == 3 { value = "$n" }
+        let shift = (3 - k) * 8
+        c = (c & (0xffffff ^ (255 << shift))) | (n << shift)
+    }
+    if k > 0 || value.len() == 6 { choose_colour(mut app, c) }
+    app.edit.wheel.focus = k
+    app.edit.wheel.typing = move value
+    app.dirty = true
+}
+priv fn clipboard_rgb(hwnd: u64) -> i32 needs { Win } {
+    if Win.clipboard(hwnd) == 0 { return -1 }
+    defer { let _ = Win.close_clipboard() }
+    let data = Win.clip_data(13)
+    if data == 0 { return -1 }
+    let n = std.num.min(16, Win.block_size(data) / 2)
+    if n < 6 { return -1 }
+    let p = Win.block_lock(data)
+    if p == 0 { return -1 }
+    let chars: Vec<u16> = Vec.filled(n, 0)
+    Win.read_text(mut chars, p, n * 2)
+    let _ = Win.block_unlock(data)
+    let len: u64 = 0
+    while len < n && chars[len] != 0 { len += 1 }
+    hex_value((std.sys.utf16_slice_to_utf8(chars[0..len]) ?? "").trim())
+}
+
+priv fn button(dc: u64, x: i32, y: i32, w: i32, h: i32, value: str, on: bool) needs { Gdi } {
+    panel(dc, x, y, w, h, 12, if on { 0x422732 } else { 0x272730 }, if on { CORAL } else { EDGE })
+    text_at(dc, x + w / 2, y + (h - 18) / 2, 13, 600, if on { 0xff9eab } else { WHITE }, value, 6)
+}
+priv fn region_name(o: Options, k: i32) -> str {
+    if k == 1 { return "All" }
+    if k == 2 { return "Rest" }
+    if o.scene == 0 { return "Iris" }
+    if o.scene == CREATED { return if o.sample < 0 { "Auto" } else { "Sample" } }
+    "Accent"
+}
+// Saturation and brightness change only the position of the marker.
+priv fn colour_plane(mut ed: Editor) {
+    if ed.plane_hue == ed.wheel.h { return }
+    let plane: Vec<u32> = Vec.filled(328 * 216, PANEL)
+    for y in 0i32..216 {
+        let v = 255 - y * 255 / 215
+        let band = hue_rgb(y * 359 / 215, 255, 255).to_u32()
+        for x in 0i32..292 { plane[(y * 328 + x).to_u64()] = hue_rgb(ed.wheel.h, x * 255 / 291, v).to_u32() }
+        for x in 306i32..328 { plane[(y * 328 + x).to_u64()] = band }
+    }
+    ed.plane_hue = ed.wheel.h
+    ed.plane = move plane
+}
+
+priv fn colour_panel(dc: u64, app: Studio) needs { Gdi, Win } {
+    let o = app.state.draft
+    let cc = app.edit.wheel.rgb
+    text_at(dc, 27, 479, 20, 600, WHITE, "Colour studio", 0)
+    text_at(dc, 185, 484, 14, 400, MUTED, "Drag to preview or paste a hex code with Ctrl+V.", 0)
+    button(dc, 995, 477, 98, 32, "Done", true)
+    panel(dc, 27, 521, 1066, 270, 20, PANEL, EDGE)
+    let info = Header { size: 40, width: 328, height: -216, planes: 1, bits: 32, compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let _ = Win.copy_rows(dc, 48, 546, 328, 216, 0, 0, 0, 216, app.edit.plane, info, 0)
+    let px = 48 + app.edit.wheel.s * 291 / 255
+    let py = 546 + (255 - app.edit.wheel.v) * 215 / 255
+    panel(dc, px - 7, py - 7, 15, 15, 15, 0x15151c, WHITE)
+    panel(dc, px - 4, py - 4, 9, 9, 9, cc.to_u32(), WHITE)
+    let hy = 546 + app.edit.wheel.h * 215 / 359
+    panel(dc, 351, hy - 3, 28, 7, 4, 0x111118, WHITE)
+    let captions = ["HEX", "R", "G", "B"]
+    let values = [hex_code(cc), "${cc >> 16}", "${(cc >> 8) & 255}", "${cc & 255}"]
+    for i in 0i32..4 {
+        let x = if i == 0 { 409 } else { 537 + (i - 1) * 64 }
+        let w = if i == 0 { 116 } else { 55 }
+        let active = i == app.edit.wheel.focus
+        label(dc, x, 551, captions[i.to_u64()])
+        panel(dc, x, 577, w, 42, 10, 0x121217, if active { CORAL } else { EDGE })
+        let value = if active { "${app.edit.wheel.typing}|" } else { values[i.to_u64()].clone() }
+        text_at(dc, x + w / 2, 588, 16, 600, WHITE, if i == 0 { "#$value" } else { value }, 6)
+    }
+    label(dc, 409, 645, "Favourites")
+    for k in 0i32..6 {
+        let fav = favourite(app.state.saved, k)
+        let x = 409 + 53 * k
+        panel(dc, x, 676, 43, 39, 10, if fav < 0 { 0x272731 } else { fav.to_u32() }, EDGE)
+        if fav < 0 { text_at(dc, x + 21, 684, 15, 500, MUTED, "+", 6) }
+    }
+    button(dc, 409, 730, 307, 32, "Save to favourites", false)
+    stroke(dc, 747, 546, 747, 763, 1, EDGE)
+    label(dc, 777, 551, "Apply colour to")
+    for k in 0i32..3 { button(dc, 777 + k * 100, 578, 94, 40, region_name(o, k), o.target_area == k) }
+    panel(dc, 777, 645, 294, 70, 15, cc.to_u32(), EDGE)
+    button(dc, 777, 730, 294, 32, "Restore original colours", false)
+}
+
+test "hex, RGB, favourites and scope survive a restart" {
+    assert hex_code(0x000aff) == "000AFF"
+    assert hex_value("#E2cA00") == 0xe2ca00
+    assert hex_value("1234zz") == -1
+    assert hue_rgb(120, 255, 255) == 0x00ff00
+    let s = initial()
+    s.draft.custom = 0x323456
+    s.draft.palette = 7
+    s.draft.target_area = 2
+    save_colour(mut s, 0x654321)
+    save_colour(mut s, 0)
+    assert decode(encode(s), 25) == s
+}

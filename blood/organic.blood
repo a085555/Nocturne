@@ -10,7 +10,7 @@ priv fn spores(mut pixels: [u32], grid: Grid, t: f64, hue: f64) {
         let y: f64 = p * 2.1 - 1.05
         let x: f64 = (hash(23, n) - 0.5) * 3.0 + 0.1 * std.f64.sin(n.to_f64() + 4.0 * p + t * 0.64)
         let k: f64 = (1.0 - std.f64.abs(y)) * (0.23 + 0.67 * hash(2, n)) * (0.64 + 0.31 * std.f64.sin(n.to_f64() + 3.0 * t))
-        dot(mut pixels, grid, x, y, ".,'.:+".byte((n % 6).to_u64()), rgb(k * hue, k * (1.0 - hue * 0.47), k * (1.0 - 0.45 * hue)), 4)
+        ambient_dot(mut pixels, grid, x, y, ".,'.:+".byte((n % 6).to_u64()), rgb(k * hue, k * (1.0 - hue * 0.47), k * (1.0 - 0.45 * hue)), 4)
     }
 }
 
@@ -226,9 +226,13 @@ priv fn rose(mut pixels: [u32], grid: Grid, m: Motion) {
             for u in -3i32..=3 {
                 let b: f64 = (1.0 - square(u.to_f64() / 3.51) - square((v.to_f64() + 0.45 * u.to_f64() * std.f64.sin(21.0 * q)) / 2.51)) * std.f64.sin(3.141592653589793 * q)
                 if b > 0.0 {
-                    dot(mut pixels, grid, x + u.to_f64() * grid.sx, 2.1 * q - 1.05 + v.to_f64() * grid.sy, tone(b, 0.14), rgb(b, 0.12 * b, 0.4 * b), 4)
+                    ambient_dot(mut pixels, grid, x + u.to_f64() * grid.sx, 2.1 * q - 1.05 + v.to_f64() * grid.sy, tone(b, 0.14), rgb(b, 0.12 * b, 0.4 * b), 4)
                 }
             }
         }
     }
+}
+
+priv fn ambient_dot(mut pixels: [u32], grid: Grid, x: f64, y: f64, glyph: u8, color: i32, glow: i32) {
+    ambient_mark(mut pixels, grid, ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32(), ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32(), glyph, color, glow)
 }

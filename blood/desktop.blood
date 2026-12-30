@@ -99,6 +99,7 @@ priv fn fit_job(mut slot: Job, lib: Library, w: i32, h: i32, size: i32) {
     let (width, height) = dimensions(w, h)
     let ch = cell(width, height, size)
     if slot.frame.grid.width != width || slot.frame.grid.height != height || slot.frame.grid.ch != ch {
+        slot.cached = -1
         slot.frame = frame(lib, width, height, ch)
     }
 }
@@ -114,7 +115,8 @@ priv fn apply(mut d: Desktop, screens: [Screen], o: Options) -> bool needs { Win
             return false
         }
         let gaze = motion()
-        if o.scene == 15 { gaze.time = 0.08 }
+        if o.scene == CREATED { gaze.time = 0.0 }
+        if o.scene == PERSONAL { gaze.time = 0.08 }
         next.surfaces.push(Surface { hwnd, screen: s, gaze, fresh: true })
     }
     if next.surfaces.len() == 0 { return false }
@@ -131,7 +133,23 @@ priv fn show_wall(mut s: Surface, f: Frame) needs { Win } {
     if Win.window(s.hwnd) == 0 { return }
     let dc = Win.dc(s.hwnd)
     if dc != 0 {
-        show_frame(dc, f, 0, 0, s.screen.w, s.screen.h)
+        let w = s.screen.w
+        let h = s.screen.h
+        let ratio = std.num.min(w.to_f64() / f.grid.width.to_f64(), h.to_f64() / f.grid.height.to_f64())
+        let rw = std.num.max(1, std.f64.round(f.grid.width.to_f64() * ratio).to_i32())
+        let rh = std.num.max(1, std.f64.round(f.grid.height.to_f64() * ratio).to_i32())
+        let x = (w - rw) / 2
+        let y = (h - rh) / 2
+        // Clear only letterbox bars outside a custom aspect ratio.
+        if w > rw {
+            let _ = Win.black(dc, 0, 0, x, h, 0x42)
+            let _ = Win.black(dc, x + rw, 0, w - rw - x, h, 0x42)
+        }
+        if h > rh {
+            let _ = Win.black(dc, 0, 0, w, y, 0x42)
+            let _ = Win.black(dc, 0, y + rh, w, h - rh - y, 0x42)
+        }
+        show_frame(dc, f, x, y, rw, rh)
         let _ = Win.free(s.hwnd, dc)
         s.fresh = false
     }

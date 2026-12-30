@@ -1,0 +1,295 @@
+namespace nocturne
+
+// Save lightweight thumbnails and edit recipes beside the EXE. Selecting a
+// card decodes the original locally. Merely opening the library does no I/O.
+priv struct Creation { path: str, thumb: Vec<u32>, frames: i32, opts: Options }
+priv struct Editor {
+    canvas: CanvasEditor, builtin: Options, tab: i32, page: i32, picker: bool, wheel: Wheel, plane_hue: i32, plane: Vec<u32>, items: Vec<Creation>
+    pending: i32, loading: bool, notice: str, serial: i32, changed: bool, sampling: bool, exporting: bool, departed: bool, advanced: bool, compare: bool, start_crop: Crop
+}
+
+priv fn basename(path: str) -> str {
+    let parts = path.replace("\\", "/").split("/")
+    parts[parts.len() - 1].clone()
+}
+priv fn clipped(text: str, limit: u64) -> str {
+    if text.len() <= limit { return text.clone() }
+    let n = text.floor_char_boundary(limit)
+    "${text[0..n]}..."
+}
+
+priv fn small_art(image: Media) -> Vec<u32> {
+    let thumb: Vec<u32> = Vec.filled(48 * 28, 0)
+    let step = std.num.max(image.width.to_f64() / 48.0, image.height.to_f64() / 28.0)
+    for y in 0i32..28 {
+        let v = (image.height.to_f64() * 0.5 + (y.to_f64() - 13.5) * step)
+        if v < 0.0 || v >= image.height.to_f64() { continue }
+        for x in 0i32..48 {
+            let u = image.width.to_f64() * 0.5 + (x.to_f64() - 23.5) * step
+            if u < 0.0 || u >= image.width.to_f64() { continue }
+            let c = on_black(image.pixels[(v.to_i32() * image.width + u.to_i32()).to_u64()]).to_u32()
+            thumb[(y * 48 + x).to_u64()] = (c & 0xf0f0f0) | ((c >> 4) & 0x0f0f0f)
+        }
+    }
+    thumb
+}
+priv fn pack_thumb(thumb: [u32]) -> str {
+    let digits = "0123456789ABCDEF"
+    let text = std.bytes.Bytes.with_capacity(thumb.len() * 3)
+    for c in thumb {
+        text.push_byte(digits.byte((c >> 20).to_u64()))
+        text.push_byte(digits.byte(((c >> 12) & 15).to_u64()))
+        text.push_byte(digits.byte(((c >> 4) & 15).to_u64()))
+    }
+    text.to_str() ?? ""
+}
+priv fn thumbnail_data(text: str) -> Vec<u32> {
+    let thumb: Vec<u32> = Vec.filled(48 * 28, 0)
+    if text.len() != 48 * 28 * 3 { return thumb }
+    for k in 0..thumb.len() {
+        let c: u32 = 0
+        for j in 0u64..3 {
+            let a = text.byte(3 * k + j).to_u32()
+            let b: u32 = if a >= 65 && a <= 70 { a - 55 } else if a >= 48 && a <= 57 { a - 48 } else { 0 }
+            c = (c << 8) | b * 17
+        }
+        thumb[k] = c
+    }
+    thumb
+}
+priv fn creation_line(item: Creation) -> str {
+    let o = item.opts
+    "Art\t${o.media}\t${item.frames}\t${o.palette}\t${o.custom}\t${o.target_area}\t${o.contrast}\t${o.brightness}\t${o.sample}\t${o.effect}\t${o.size}\t${o.speed}\t${flag(o.track)}\t${item.path}\t${pack_thumb(item.thumb)}\t${crop_line(o.crop)}\t${o.still}\n"
+}
+priv fn editor(data: str) -> Editor {
+    let items: Vec<Creation> = []
+    let serial: i32 = 0
+    for line in data.lines() {
+        if !line.starts_with("Art\t") { continue }
+        let cells = line.split("\t")
+        if cells.len() < 15 || cells[13].is_empty() { continue }
+        let o = defaults()
+        o.scene = CREATED
+        let keys = ["Media", "", "Palette", "RGB", "Region", "Contrast", "Brightness", "Sample", "Effect", "Size", "Speed", "Cursor"]
+        for k in 0..keys.len() { option(mut o, keys[k], cells[k + 1], 25) }
+        if cells.len() >= 16 { o.crop = read_crop(cells[15]) }
+        if cells.len() >= 17 { o.still = number(cells[16], 0, 0, 2047).to_i16() }
+        if o.media <= serial { continue }
+        serial = o.media
+        items.push(Creation { path: cells[13].clone(), thumb: thumbnail_data(cells[14]), frames: number(cells[2], 1, 1, 2048), opts: o })
+    }
+    Editor { canvas: canvas_editor(), builtin: defaults(), tab: 0, page: 0, picker: false, wheel: wheel(0), plane_hue: -1, plane: [], items, pending: -1, loading: false,
+        notice: "", serial, changed: false, sampling: false, exporting: false, departed: false, advanced: false, compare: false, start_crop: crop_default() }
+}
+priv fn page_count(ed: Editor, scenes: i32) -> i32 {
+    if ed.tab == 3 { std.num.max(1, (ed.items.len().to_i32() + 5) / 6) }
+    else if ed.tab == 2 { 1 } else { (total_in(ed.tab, scenes) + 9) / 10 }
+}
+priv fn find_art(ed: Editor, id: i32) -> i32 {
+    for k in 0..ed.items.len() { if ed.items[k].opts.media == id { return k.to_i32() } }
+    -1
+}
+priv fn update_recipe(mut app: Studio) {
+    let o = app.state.draft
+    if o.scene != CREATED { return }
+    let k = find_art(app.edit, o.media)
+    if k >= 0 { app.edit.items[k.to_u64()].opts = o }
+}
+priv fn preview_item(mut app: Studio, k: u64) {
+    let o = app.edit.items[k].opts
+    o.display = app.state.draft.display
+    o.auto_pause = app.state.draft.auto_pause
+    select_scene(mut app, CREATED)
+    app.edit.compare = false
+    app.state.draft = o
+    app.edit.notice = ""
+    app.edit.sampling = false
+}
+
+priv fn request_item(mut app: Studio, lib: Library, k: i32) {
+    if app.edit.loading { return }
+    if k >= 0 && k < app.edit.items.len().to_i32() {
+        let id = app.edit.items[k.to_u64()].opts.media
+        if has_media(lib, id) {
+            preview_item(mut app, k.to_u64())
+            return
+        }
+        app.edit.pending = id
+    } else { app.edit.pending = 0 }
+    app.edit.departed = false
+    app.edit.loading = true
+    app.edit.notice = ""
+    app.dirty = true
+}
+priv fn received(mut app: Studio, mut lib: Library, move result: Loaded) {
+    let id = app.edit.pending
+    app.edit.pending = -1
+    app.edit.loading = false
+    app.dirty = true
+    if !result.image.error.is_empty() {
+        if app.edit.departed { return }
+        app.edit.notice = result.image.error.clone()
+        app.edit.tab = 2
+        app.edit.page = 0
+        return
+    }
+    if result.path.is_empty() || result.image.width <= 0 { return }
+    if id == 0 {
+        app.edit.serial += 1
+        id = app.edit.serial
+        let opts = defaults()
+        opts.scene = CREATED
+        opts.media = id
+        opts.target_area = 1
+        opts.crop.width = app.state.draft.crop.width
+        opts.crop.height = app.state.draft.crop.height
+        let thumb = small_art(result.image)
+        let frames = result.image.ends.len().to_i32()
+        app.edit.items.push(Creation { path: result.path.clone(), thumb, frames, opts })
+        app.edit.changed = true
+    }
+    let k = find_art(app.edit, id)
+    if k < 0 { return }
+    if app.edit.departed { return }
+    let image = move result.image
+    retain_media(mut lib, id, move image, app.state.applied.media)
+    preview_item(mut app, k.to_u64())
+}
+priv fn restore_image(mut lib: Library, ed: Editor, o: Options, protect: i32) -> bool needs { Art, MediaIO } {
+    if o.scene != CREATED || has_media(lib, o.media) { return true }
+    let k = find_art(ed, o.media)
+    if k < 0 { return false }
+    let image = load_media(ed.items[k.to_u64()].path)
+    if image.width <= 0 { return false }
+    retain_media(mut lib, o.media, move image, protect)
+    true
+}
+priv fn remove_item(mut app: Studio, k: i32) needs { Win } {
+    if app.edit.loading || k < 0 || k >= app.edit.items.len().to_i32() { return }
+    let id = app.edit.items[k.to_u64()].opts.media
+    if app.state.resume && app.state.applied.scene == CREATED && app.state.applied.media == id {
+        let _ = Win.popup(app.hwnd, c"Stop this wallpaper before removing it.", c"Nocturne", 64)
+        return
+    }
+    if Win.popup(app.hwnd, c"Remove this creation from the library? The original file will be kept.", c"Nocturne", 0x124) != 6 { return }
+    if app.state.draft.scene == CREATED && app.state.draft.media == id { select_scene(mut app, 0) }
+    let items: Vec<Creation> = []
+    for i in 0..app.edit.items.len() {
+        if i.to_i32() == k { continue }
+        let a = app.edit.items[i]
+        items.push(Creation { path: a.path.clone(), thumb: a.thumb.view_of().to_vec(), frames: a.frames, opts: a.opts })
+    }
+    app.edit.items = move items
+    app.edit.tab = 3
+    app.edit.page = std.num.min(app.edit.page, page_count(app.edit, 25) - 1)
+    app.edit.changed = true
+    app.dirty = true
+}
+
+priv fn media_name(effect: i32, animated: bool) -> str {
+    match effect { 0 => if animated { "Play GIF" } else { "Original" }, 1 => "Still", 2 => "Pan", 3 => "Zoom", _ => "Ripple" }
+}
+priv fn art_rect(k: i32) -> Rect { Rect { x: 27 + 360 * (k % 3), y: 521 + 142 * (k / 3), w: 346, h: 128 } }
+priv fn library_tiles(dc: u64, app: Studio) needs { Win, Gdi } {
+    let info = Header { size: 40, width: 48, height: -28, planes: 1, bits: 32, compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    for k in 0i32..6 {
+        let index = app.edit.items.len().to_i32() - 1 - app.edit.page * 6 - k
+        if index < 0 { break }
+        let a = app.edit.items[index.to_u64()]
+        let r = art_rect(k)
+        let selected = app.state.draft.scene == CREATED && app.state.draft.media == a.opts.media
+        panel(dc, r.x, r.y, r.w, r.h, 16, PANEL, if selected { CORAL } else { EDGE })
+        let _ = Win.stretch(dc, r.x + 12, r.y + 23, 134, 80, 0, 0, 48, 28, a.thumb, info, 0, 0xcc0020)
+        text_at(dc, r.x + 161, r.y + 23, 15, 600, WHITE, clipped(basename(a.path), 17), 0)
+        let tag = if a.frames > 1 { "GIF   /   #${a.opts.media}" } else { "Image   /   #${a.opts.media}" }
+        text_at(dc, r.x + 161, r.y + 50, 13, 400, MUTED, tag, 0)
+        let caption = if app.edit.loading && app.edit.pending == a.opts.media { "Opening..." } else { "Open in Create" }
+        text_at(dc, r.x + 161, r.y + 82, 14, 600, CORAL, caption, 0)
+        text_at(dc, r.x + 325, r.y + 8, 16, 500, MUTED, "x", 6)
+    }
+}
+
+priv fn image_slider(dc: u64, y: i32, name: str, value: i32) needs { Gdi } {
+    label(dc, 404, y - 27, name)
+    text_at(dc, 707, y - 27, 13, 500, MUTED, "$value%", 2)
+    let n = (value - 25) * 303 / 175
+    panel(dc, 404, y, 303, 4, 4, EDGE, EDGE)
+    panel(dc, 404, y, n, 4, 4, CORAL, CORAL)
+    panel(dc, 397 + n, y - 5, 14, 14, 14, WHITE, WHITE)
+}
+priv fn creation_panel(dc: u64, app: Studio) needs { Gdi, Win } {
+    let o = app.state.draft
+    let selected = if o.scene == CREATED { find_art(app.edit, o.media) } else { -1 }
+    if app.edit.tab == 3 && !app.edit.items.is_empty() { library_tiles(dc, app)
+        return
+    }
+    if selected < 0 || app.edit.tab == 3 {
+        panel(dc, 27, 521, 1066, 270, 20, PANEL, EDGE)
+        text_at(dc, 560, 567, 24, 600, WHITE, if app.edit.tab == 3 { "Your creations will appear here" } else { "Turn an image or GIF into ASCII" }, 6)
+        text_at(dc, 560, 609, 15, 400, MUTED, "Choose a local file, adjust the detail and add motion. Your work is saved in My Creations.", 6)
+        button(dc, 436, 656, 248, 44, if app.edit.loading { "Opening..." } else { "+   Choose image or GIF" }, true)
+        text_at(dc, 560, 726, 14, 400, if app.edit.notice.is_empty() { MUTED } else { CORAL },
+            if app.edit.notice.is_empty() { "PNG, JPG or GIF up to 64 MiB. Keep the original file in place." } else { app.edit.notice.clone() }, 6)
+        return
+    }
+    let a = app.edit.items[selected.to_u64()]
+    let animated = a.frames > 1
+    panel(dc, 27, 521, 336, 270, 20, PANEL, EDGE)
+    panel(dc, 380, 521, 350, 270, 20, PANEL, EDGE)
+    panel(dc, 747, 521, 346, 270, 20, PANEL, EDGE)
+    text_at(dc, 49, 545, 18, 600, WHITE, "Source", 0)
+    button(dc, 179, 538, 162, 35, if app.edit.advanced { "<   Image & motion" } else { "Framing & type   >" }, app.edit.advanced)
+    text_at(dc, 49, 592, 16, 600, WHITE, clipped(basename(a.path), 26), 0)
+    text_at(dc, 49, 621, 14, 400, if app.edit.notice.is_empty() { MUTED } else { CORAL },
+        if !app.edit.notice.is_empty() { clipped(app.edit.notice, 36) } else if animated { "GIF   /   ${a.frames} frames   /   #${o.media}" } else { "Still image   /   #${o.media}" }, 0)
+    button(dc, 49, 662, 292, 42, if app.edit.loading { "Opening..." } else { "+   Choose another file" }, true)
+    button(dc, 49, 719, 140, 40, "Save a copy", false)
+    button(dc, 201, 719, 140, 40, if app.edit.compare { "Back to ASCII" } else { "Compare" }, app.edit.compare)
+    text_at(dc, 195, 764, 13, 500, MUTED, "Export current frame as PNG", 6)
+    if app.edit.advanced {
+        draw_framing(dc, app)
+        return
+    }
+    text_at(dc, 404, 545, 18, 600, WHITE, "Image", 0)
+    image_slider(dc, 620, "Brightness", o.brightness)
+    image_slider(dc, 680, "Contrast", o.contrast)
+    button(dc, 404, 719, 146, 40, if app.edit.sampling { "Click preview" } else { "Sample colour" }, app.edit.sampling || o.sample >= 0)
+    button(dc, 561, 719, 146, 40, "Auto accent", o.sample < 0 && o.target_area == 0)
+    text_at(dc, 770, 545, 18, 600, WHITE, "Animation", 0)
+    for k in 0i32..5 {
+        if !animated && k == 0 { continue }
+        let x = if k < 2 { 770 + k * 155 } else { 770 + (k - 2) * 103 }
+        let selected_effect = if !animated && o.effect == 0 { 1 } else { o.effect }
+        button(dc, if !animated && k == 1 { 770 } else { x }, if k < 2 { 591 } else { 648 },
+            if k > 1 { 94 } else if animated { 145 } else { 300 }, 43, media_name(k, animated), selected_effect == k)
+    }
+    if animated {
+        let n = std.num.clamp(o.still.to_i32(), 0, a.frames - 1)
+        let pos = n * 298 / (a.frames - 1)
+        label(dc, 770, 709, "Pick a still frame")
+        text_at(dc, 1068, 709, 13, 400, MUTED, "${n + 1} / ${a.frames}", 2)
+        panel(dc, 770, 744, 298, 4, 4, EDGE, EDGE)
+        if pos > 0 { panel(dc, 770, 744, pos, 4, 4, CORAL, CORAL) }
+        panel(dc, 763 + pos, 739, 14, 14, 14, WHITE, WHITE)
+    } else {
+        text_at(dc, 770, 719, 13, 400, MUTED, "Use Motion speed to adjust playback.", 0)
+        text_at(dc, 770, 741, 13, 400, MUTED, "Pan can follow your cursor.", 0)
+    }
+}
+
+test "a local creation retains its independent recipe and Unicode path" {
+    let o = defaults()
+    o.media = 54
+    o.scene = CREATED
+    o.brightness = 81
+    o.custom = 0x99ff77
+    o.sample = 0xff5534
+    o.effect = 4
+    let art = Creation { path: "D:/Test/sea=海.gif", opts: o, thumb: Vec.filled(48 * 28, 0x55aabb), frames: 11 }
+    let ed = editor(creation_line(art))
+    assert ed.items.len() == 1
+    assert ed.items[0].path == art.path
+    assert ed.items[0].opts == o
+    assert ed.items[0].thumb == art.thumb
+    assert ed.items[0].frames == 11
+}

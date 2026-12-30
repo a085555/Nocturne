@@ -1,7 +1,7 @@
 namespace nocturne
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, Art, Assets, Clock, Win, Gdi, Login, Shell } {
+    provide { std.sys.Host, Art, Assets, Clock, Win, Gdi, Login, Shell, MediaIO, PickerIO, ExportIO } {
         let _ = Win.dpi(-4)
         let token: u64 = 0
         let cfg = GdiInput { version: 1, debug_fn: 0, no_thread: 0, no_codecs: 0 }
@@ -12,7 +12,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let smoke = mode == "--smoke" || mode == "--shell-test"
         let bench = mode == "--capture" || mode == "--4k" || mode == "--benchmark"
         let signal: u64 = 0
-        if !bench && !smoke && mode != "--gallery-test" && mode != "--verify" {
+        if !bench && !smoke && mode != "--gallery-test" && mode != "--verify" && mode != "--outputs" {
             signal = Win.event(0, 0, 0, c"Local\\Nocturne-Blood")
             if signal != 0 && Win.error() == 183 {
                 let _ = Win.signal(signal)
@@ -25,12 +25,16 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         if mode == "--verify" {
             provide { std.tasks.PoolTasks } { return verify(lib)? }
         }
+        if mode == "--outputs" {
+            provide { std.tasks.PoolTasks } { workload(lib)? }
+            return 0
+        }
         if bench {
             measure(lib, mode == "--capture", mode == "--4k")?
             return 0
         }
         let result = provide { std.tasks.PoolTasks } {
-            run(lib, mode == "--sign-in", smoke, mode == "--shell-test", mode == "--gallery-test", signal)?
+            run(move lib, mode == "--sign-in", smoke, mode == "--shell-test", mode == "--gallery-test", signal, if (smoke || mode == "--gallery-test") && args.len() > 1 { args[1].clone() } else { "" })?
         }
         if signal != 0 { let _ = Win.close(signal) }
         result

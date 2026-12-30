@@ -1,12 +1,23 @@
 namespace nocturne
 
-priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, cursor: Point) {
+priv fn preview_options(app: Studio) -> Options {
     let o = app.state.draft
+    if o.scene == CREATED && o.crop.width == 0 {
+        let (w, h) = canvas_size(o, app.screens)
+        o.crop.width = std.num.min(32767, w).to_i16()
+        o.crop.height = std.num.min(32767, h).to_i16()
+    }
+    o
+}
+priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, cursor: Point) {
+    if app.edit.picker { colour_plane(mut app.edit) }
+    let o = preview_options(app)
+    if app.edit.compare && o.scene == CREATED { o.crop.style = -1 }
     let big = app.full != 0
     let r = app.bounds
     let px = (cursor.x - r.x) * 1120 / r.w
     let py = (cursor.y - r.y) * 818 / r.h
-    app.hover = if big { 0 } else { hover_target(hit(px, py, app.anime_page, count(lib)), o.scene) }
+    app.hover = if big { 0 } else { hover_target(hit(px, py, app.edit, o, count(lib)), o.scene) }
     if app.state.paused && !app.dirty && !app.sliders_dirty {
         if app.hover != app.painted_hover { slot.present = true }
         return
@@ -14,7 +25,8 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
     let b = app.big
     let w: i32 = if big { b.w } else { 1600 }
     let h: i32 = if big { b.h } else { 900 }
-    fit_job(mut slot, lib, w, h, o.size)
+    let (rw, rh) = if big { live_scale(w, h, app.pace.level) } else { (w, h) }
+    fit_job(mut slot, lib, rw, rh, live_detail(o.size, app.pace.level))
     if !app.state.paused {
         let (x, y) = if big {
             (axis(cursor.x, b.x, b.w), axis(cursor.y, b.y, b.h))
@@ -30,7 +42,7 @@ priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images
     if app.full != 0 { return }
     if app.dirty {
         controls(studio.dc, app.screens, app.state.draft, app.on_login, app.hover)
-        gallery(studio.dc, images, app.state, app.anime_page, app.hover)
+        gallery(studio.dc, images, app)
         panel(studio.dc, 27, 67, 706, 397, 0, 0, EDGE)
     } else {
         if app.sliders_dirty { draw_sliders(studio.dc, app.state.draft) }
@@ -40,7 +52,7 @@ priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images
         }
         if app.state.paused && !app.sliders_dirty { return }
     }
-    preview(mut view, f, app.state)
+    preview(mut view, f, app.state, app.edit)
 }
 
 priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet, personal: bool) needs { Win, Gdi } {
@@ -88,31 +100,41 @@ priv fn refresh(mut app: Studio) needs { Win, Shell } {
     }
 }
 
-priv fn capture_sheet(s: Sheet) needs { Gdi, std.sys.Fs } fails { std.sys.IoError } {
+priv fn capture_sheet(s: Sheet, name: str) needs { Gdi, std.sys.Fs } fails { std.sys.IoError } {
     let buf: Vec<u32> = Vec.filled((s.w * s.h).to_u64(), 0)
     let fmt = Header { size: 40, width: s.w, height: -s.h, planes: 1, bits: 32,
         compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
     let _ = Gdi.select(s.dc, s.old)
     let _ = Gdi.bits(s.dc, s.bitmap, 0, s.h.to_u32(), mut buf, mut fmt, 0)
     let _ = Gdi.select(s.dc, s.bitmap)
-    dump_pixels("studio.bgra", buf)?
+    dump_pixels(name, buf)?
 }
 
-priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64) -> u8 needs { Win, Art, Clock, Login, Shell, Gdi, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64, fixture: str) -> u8 needs { Win, Art, MediaIO, PickerIO, ExportIO, Clock, Login, Shell, Gdi, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let exe = executable()
     if exe.len() < 5 { return 2 }
     let path = "${exe[0..(exe.len() - 4)]}.ini"
     let data = if smoke || gallery_test { "" } else { std.sys.Fs.read_text(path) ?? "" }
     let state = decode(data, count(lib))
+    let edit = editor(data)
+    if state.resume && !restore_image(mut lib, edit, state.applied, 0) {
+        state.resume = false
+        edit.notice = "Cannot find the applied source file."
+    }
+    if !restore_image(mut lib, edit, state.draft, state.applied.media) {
+        state.draft = defaults()
+        edit.notice = "Cannot find the source. Choose it again."
+    }
     let screens = displays()
     let primary = screens[0]
     let r = bounds(primary)
     let hwnd = window(r, false)
     if hwnd == 0 { return 3 }
-    let app = Studio { hwnd, bounds: r, full: 0, big: primary, screens, state, walls: desktop(), gaze: motion(),
-        anime_page: false, on_login: login(exe, false), hidden: false, done: false, dirty: true, sliders_dirty: false, repaint: true,
+    let app = Studio { hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
+        pace: pace(), edit, on_login: !smoke && !gallery_test && login(exe, false), hidden: false, done: false, dirty: true, sliders_dirty: false, repaint: true,
         hover: 0, painted_hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
     select_scene(mut app, state.draft.scene)
+    if !app.edit.notice.is_empty() { app.edit.tab = 2 }
     let studio = sheet(1120, 818)
     let view = viewport(r.w, r.h)
     let images = thumbnails(lib)
@@ -123,7 +145,7 @@ priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery
         render_jobs(mut jobs, lib)
         compose(app, jobs[0].frame, mut view, studio, images)
         let _ = Gdi.stretch(studio.dc, 28, 68, 704, 395, view.tile.dc, 0, 0, view.tile.w, view.tile.h, 0xcc0020)
-        capture_sheet(studio)?
+        capture_sheet(studio, "studio.bgra")?
         let log = "scenes=${count(lib)}\nscreens=${app.screens.len()}\n"
         for s in app.screens { log.push("${display_name(app.screens, s.id)}  (${s.x},${s.y})\n") }
         // Exercise the actual message queue without changing user preferences.
@@ -153,7 +175,12 @@ priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery
             let removed = tray(hwnd, 2)
             log.push("wallpaper=$ok tray=$added cleanup=$removed\n")
         }
+        let good = editor_check(mut app, mut lib, mut log)
+        if good && !fixture.is_empty() {
+            good = probe_media(fixture, mut app, mut lib, mut view, studio, images, mut jobs, mut log)?
+        }
         std.sys.Fs.write_atomic("smoke.txt", log)?
+        if !good || !controls_ok { return 5 }
         app.done = true
     } else {
         if state.resume {
@@ -172,60 +199,140 @@ priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery
     let timer = frame_timer()
     let deadline: u64 = 0
     let report = true
-    while !app.done && Win.window(hwnd) != 0 {
-        if signal != 0 && Win.wait(signal, 0) == 0 { open_studio(mut app) }
-        events(mut app, lib)
-        if app.done { break }
-        let start = ticks()
-        let dt = (start - last).to_f64() / hz
-        last = start
-        if (start - check).to_f64() > hz * 2.0 {
-            let old_w = app.bounds.w
-            let old_h = app.bounds.h
-            refresh(mut app)
-            if app.bounds.w != old_w || app.bounds.h != old_h {
-                dispose(view.tile)
-                view = viewport(app.bounds.w, app.bounds.h)
+    let requests = std.sync.Channel.new<FileOp>(1)
+    let results = std.sync.Channel.new<Loaded>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move results)
+    scope {
+        let worker = fork { loader(requests, results) }
+        defer std.tasks.Task.join_ok(move worker)
+        defer std.sync.Channel.close(requests)
+        defer std.sync.Channel.close(results)
+        let sent = false
+        if gallery_test && !fixture.is_empty() {
+            request_item(mut app, lib, -1)
+            sent = request_load(requests, fixture)
+            if !sent { return 5 }
+        }
+        while !app.done && Win.window(hwnd) != 0 {
+            if signal != 0 && Win.wait(signal, 0) == 0 { open_studio(mut app) }
+            events(mut app, lib)
+            if app.done && sent && app.edit.pending <= 0 {
+                app.done = false
+                let _ = Win.popup(hwnd, c"Finish or cancel the open image dialog before exiting.", c"Nocturne", 64)
             }
-            check = start
-        }
-        let cursor = Point { x: 0, y: 0 }
-        let _ = Win.cursor(mut cursor)
-        if app.held != 0 { drag(mut app, cursor) }
-        let shown = !app.hidden && Win.minimized(hwnd) == 0
-        let active = plan(mut app, mut jobs, lib, shown, cursor, dt)
-        if active {
-            deadline = next_deadline(deadline, start, std.f64.round(hz / target_rate(app)).to_u64())
-            render_jobs(mut jobs, lib)
-            if jobs[0].present { compose(app, jobs[0].frame, mut view, studio, images) }
-            if !app.state.paused { wait_frame(timer, deadline, hz) }
-            present(mut app, jobs, view, studio, count(lib) == 16)
-        } else {
-            deadline = 0
-            // Wake a paused gallery on input, even between maintenance polls.
-            let _ = Win.wait_input(0, 0, 0, 50, 0x04ff)
-        }
-        if gallery_test {
-            frames += 1
-            if (start - begin).to_f64() >= 6.0 * hz {
-                std.sys.Fs.write_atomic("blood-gallery.txt", "$frames")?
-                break
+            if app.done { break }
+            if app.edit.loading && !sent {
+                if app.edit.pending == 0 { refresh(mut app) }
+                let k = find_art(app.edit, app.edit.pending)
+                let file = if k < 0 { "" } else { app.edit.items[k.to_u64()].path.clone() }
+                sent = request_load(requests, file)
             }
-        }
-        if !gallery_test && app.state != saved {
-            changed = start
-            saved = app.state
-        }
-        if changed != 0 && (start - changed).to_f64() > hz * 0.4 {
-            if !(persist(path, saved) ?? false) && report {
-                let _ = Win.popup(hwnd, c"Settings could not be saved. Run Nocturne from a writable folder.", c"Nocturne", 48)
-                report = false
+            if sent {
+                if receive_load(results) is .Some(done) {
+                    sent = false
+                    if app.edit.pending == -2 {
+                        app.edit.notice = done.path.clone()
+                        app.edit.loading = false
+                        app.edit.pending = -1
+                        app.dirty = true
+                    } else { received(mut app, mut lib, move done) }
+                }
             }
-            changed = 0
+            let start = ticks()
+            let dt = (start - last).to_f64() / hz
+            last = start
+            if (start - check).to_f64() > hz * 2.0 {
+                let old_w = app.bounds.w
+                let old_h = app.bounds.h
+                refresh(mut app)
+                if app.bounds.w != old_w || app.bounds.h != old_h {
+                    dispose(view.tile)
+                    view = viewport(app.bounds.w, app.bounds.h)
+                }
+                check = start
+            }
+            let cursor = Point { x: 0, y: 0 }
+            let _ = Win.cursor(mut cursor)
+            if app.held != 0 { drag(mut app, cursor) }
+            let shown = !app.hidden && Win.minimized(hwnd) == 0
+            let key_id = load_key(app, shown)
+            if key_id != app.pace.key {
+                app.pace = pace()
+                app.pace.key = key_id
+                deadline = 0
+            }
+            let active = plan(mut app, mut jobs, lib, shown, cursor, dt)
+            if active {
+                let step = std.f64.round(hz / target_rate(app)).to_u64() * (if app.pace.level == 3 { 2 } else { 1 })
+                // A GIF can wake from idle exactly at its next boundary.
+                deadline = if deadline == 0 && ((shown && app.state.draft.scene == CREATED) ||
+                    (app.state.resume && app.state.applied.scene == CREATED)) { start } else { next_deadline(deadline, start, step) }
+                render_jobs(mut jobs, lib)
+                if jobs[0].present { compose(app, jobs[0].frame, mut view, studio, images) }
+                let render_end = ticks()
+                if !app.state.paused { wait_frame(timer, deadline, hz) }
+                let copy_start = ticks()
+                present(mut app, jobs, view, studio, count(lib) == 26)
+                if !app.state.paused && app.held == 0 && !app.edit.loading {
+                    tune(mut app.pace, (render_end - start + (ticks() - copy_start)).to_f64(), step.to_f64())
+                }
+            } else {
+                deadline = 0
+                // Wake a paused gallery on input, even between maintenance polls.
+                let delay: u32 = 50
+                if !app.state.paused {
+                    for k in 0..jobs.len() {
+                        if shown || k != 0 { delay = std.num.min(delay, idle_ms(jobs[k], lib)) }
+                    }
+                }
+                let _ = Win.wait_input(0, 0, 0, delay, 0x04ff)
+            }
+            if app.edit.exporting {
+                app.edit.exporting = false
+                if shown && !sent && app.state.draft.scene == CREATED && jobs[0].choice.crop.style >= 0 {
+                    let (w, h) = canvas_size(app.state.draft, app.screens)
+                    sent = request_export(requests, app.state.draft, jobs[0].gaze, lib, w, h)
+                    if !sent {
+                        app.edit.notice = "Choose a smaller canvas for export."
+                        app.dirty = true
+                    }
+                    if sent {
+                        app.edit.loading = true
+                        app.edit.pending = -2
+                        app.edit.notice = "Saving snapshot..."
+                        app.dirty = true
+                    }
+                }
+            }
+            if gallery_test {
+                frames += 1
+                if (start - begin).to_f64() >= 6.0 * hz {
+                    if !fixture.is_empty() && app.state.draft.scene != CREATED { return 5 }
+                    std.sys.Fs.write_atomic("blood-gallery.txt", "$frames")?
+                    break
+                }
+            }
+            if !gallery_test && (app.state != saved || app.edit.changed) {
+                update_recipe(mut app)
+                app.edit.changed = false
+                changed = start
+                saved = snapshot(app.state)
+            }
+            if changed != 0 && (start - changed).to_f64() > hz * 0.4 {
+                if !(persist(path, saved, app.edit.items) ?? false) && report {
+                    let _ = Win.popup(hwnd, c"Settings could not be saved. Run Nocturne from a writable folder.", c"Nocturne", 48)
+                    report = false
+                }
+                changed = 0
+            }
         }
     }
     if timer != 0 { let _ = Win.close(timer) }
-    if !smoke && !gallery_test && (changed != 0 || saved != app.state) { let _ = persist(path, app.state) ?? false }
+    if !smoke && !gallery_test && (changed != 0 || saved != app.state || app.edit.changed) {
+        update_recipe(mut app)
+        let _ = persist(path, app.state, app.edit.items) ?? false
+    }
     close_desktop(mut app.walls)
     if app.state.resume { let _ = tray(hwnd, 2) }
     if app.full != 0 { let _ = Win.destroy(app.full) }

@@ -170,7 +170,7 @@ priv fn storm(mut pixels: [u32], grid: Grid, m: Motion) {
                 let shine = 0.78 * bell((x - mx + 0.06 * swell) / near) + 1.29 * flash * bell((x - bolt) / (near * 1.3))
                 let light = (0.094 + 0.12 * chop + shine * (0.21 + 0.75 * chop)) * (0.59 + 0.37 * swell) * ease(1.3 - depth)
                 let foam = light * (0.53 + 0.94 * rnd)
-                dot(mut pixels, grid, x, y, if foam > 0.3 { 61 } else { 45 }, rgb(foam * 0.62, foam * 0.81, foam * 1.47), 5)
+                ambient_dot(mut pixels, grid, x, y, if foam > 0.3 { 61 } else { 45 }, rgb(foam * 0.62, foam * 0.81, foam * 1.47), 5)
                 continue
             }
             let light: f64 = 0.0
@@ -198,7 +198,7 @@ priv fn storm(mut pixels: [u32], grid: Grid, m: Motion) {
                     light *= ease((0.833 - y) * 2.0)
                 }
             }
-            mark(mut pixels, grid, i, j, tone(light, rnd), rgb(light * 0.77, light * 0.79, light * 1.31), 2)
+            ambient_mark(mut pixels, grid, i, j, tone(light, rnd), rgb(light * 0.77, light * 0.79, light * 1.31), 2)
         }
     }
     // Distant pines anchor the waterline in front of the mountain layers.
@@ -210,7 +210,7 @@ priv fn storm(mut pixels: [u32], grid: Grid, m: Motion) {
             let reach = (y.to_f64() * grid.sy / grid.sx * 0.225 * (0.7 + 0.45 * hash(tree, y))).to_i32()
             for limb in -reach..=reach {
                 let edge = if limb == -reach { 0.13 + 0.28 * flash } else { 0.04 }
-                dot(mut pixels, grid, x + limb.to_f64() * grid.sx, 0.52 - (rows - y).to_f64() * grid.sy, 88, rgb(edge * 0.36, edge * 0.51, edge), 2)
+                ambient_dot(mut pixels, grid, x + limb.to_f64() * grid.sx, 0.52 - (rows - y).to_f64() * grid.sy, 88, rgb(edge * 0.36, edge * 0.51, edge), 2)
             }
         }
     }
@@ -238,6 +238,6 @@ priv fn storm(mut pixels: [u32], grid: Grid, m: Motion) {
         let x: f64 = (hash(k, 99) - 0.5) * 5.0 + (0.34 * m.x - 0.25) * (v - 0.5)
         let y: f64 = (v - 0.5) * 2.0
         let b: f64 = hash(2, k) * 0.35
-        dot(mut pixels, grid, x, y, if m.x > 0.79 { 124 } else { 47 }, rgb(b * 0.66, b * 0.71, b * 1.21), 4)
+        ambient_dot(mut pixels, grid, x, y, if m.x > 0.79 { 124 } else { 47 }, rgb(b * 0.66, b * 0.71, b * 1.21), 4)
     }
 }

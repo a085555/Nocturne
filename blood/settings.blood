@@ -2,17 +2,22 @@ namespace nocturne
 
 @derive(Copy, Eq)
 priv struct Options {
-    scene: i32, palette: i32, size: i32, speed: i32, track: bool, auto_pause: bool, display: i32
+    scene: i32, palette: i32, size: i32, speed: i32, track: bool, auto_pause: bool, still: i16, display: i32
+    custom: i32, target_area: i32, media: i32, contrast: i32, brightness: i32, sample: i32, effect: i32, crop: Crop
 }
 
-@derive(Copy, Eq)
-priv struct Settings { draft: Options, applied: Options, paused: bool, resume: bool }
+@derive(Eq)
+priv struct Settings { draft: Options, applied: Options, paused: bool, resume: bool, saved: Swatches }
 
+priv fn snapshot(s: Settings) -> Settings {
+    Settings { draft: s.draft, applied: s.applied, paused: s.paused, resume: s.resume, saved: s.saved }
+}
 priv fn defaults() -> Options {
-    Options { scene: 0, palette: 0, size: 65, speed: 100, track: true, auto_pause: true, display: 0 }
+    Options { scene: 0, palette: 0, size: 65, speed: 100, track: true, auto_pause: true, display: 0,
+        custom: 0xff304c, target_area: 0, media: 0, contrast: 100, brightness: 100, sample: -1, effect: 0, still: 0, crop: crop_default() }
 }
 priv fn initial() -> Settings {
-    Settings { draft: defaults(), applied: defaults(), paused: false, resume: false }
+    Settings { draft: defaults(), applied: defaults(), paused: false, resume: false, saved: swatches() }
 }
 priv fn flag(v: bool) -> str { if v { "True" } else { "False" } }
 priv fn number(v: str, fallback: i32, lo: i32, hi: i32) -> i32 {
@@ -22,8 +27,17 @@ priv fn number(v: str, fallback: i32, lo: i32, hi: i32) -> i32 {
 priv fn option(mut o: Options, key: str, v: str, scenes: i32) {
     if key == "Scene" {
         let k = number(v, 0, 0, scenes)
-        o.scene = if k < scenes { k } else { 0 }
-    } else if key == "Palette" { o.palette = number(v, 0, 0, 6) }
+        o.scene = if v == "26" { CREATED } else if k < scenes { k } else { 0 }
+    } else if key == "Palette" { o.palette = number(v, 0, 0, 7) }
+    else if key == "RGB" { o.custom = number(v, 0xff304c, 0, 16777215) }
+    else if key == "Region" { o.target_area = number(v, 0, 0, 2) }
+    else if key == "Media" { o.media = number(v, 0, 0, 1000000000) }
+    else if key == "Contrast" { o.contrast = number(v, 100, 25, 200) }
+    else if key == "Brightness" { o.brightness = number(v, 100, 25, 200) }
+    else if key == "Sample" { o.sample = number(v, -1, -1, 16777215) }
+    else if key == "Effect" { o.effect = number(v, 0, 0, 4) }
+    else if key == "Still" { o.still = number(v, 0, 0, 2047).to_i16() }
+    else if key == "Crop" { o.crop = read_crop(v) }
     else if key == "Size" { o.size = number(v, 65, 40, 180) }
     else if key == "Speed" { o.speed = number(v, 100, 25, 200) }
     else if key == "Cursor" { o.track = v != "False" }
@@ -33,32 +47,46 @@ priv fn option(mut o: Options, key: str, v: str, scenes: i32) {
 
 priv fn decode(data: str, scenes: i32) -> Settings {
     let settings = initial()
+    let legacy = !data.starts_with("Format=3")
     for line in data.lines() {
         let kv = line.split("=")
         if kv.len() != 2 { continue }
         let v = kv[1].trim()
         if kv[0] == "Paused" { settings.paused = v == "True" }
+        else if kv[0] == "Swatches" { settings.saved = read_swatches(v) }
         else if kv[0] == "Resume" { settings.resume = v == "True" }
         else if kv[0].starts_with("Applied.") {
             option(mut settings.applied, kv[0][8..kv[0].len()], v, scenes)
         } else { option(mut settings.draft, kv[0], v, scenes) }
+    }
+    if legacy {
+        if settings.draft.scene == 15 { settings.draft.scene = if scenes > PERSONAL { PERSONAL } else { 0 } }
+        if settings.applied.scene == 15 { settings.applied.scene = if scenes > PERSONAL { PERSONAL } else { 0 } }
+        if settings.draft.palette > 0 { settings.draft.target_area = 1 }
+        if settings.applied.palette > 0 { settings.applied.target_area = 1 }
     }
     settings
 }
 
 priv fn lines(o: Options, p: str) -> str {
     let text = "${p}Scene=${o.scene}\n${p}Palette=${o.palette}\n${p}Size=${o.size}\n${p}Speed=${o.speed}\n"
+    text.push("${p}RGB=${o.custom}\n${p}Region=${o.target_area}\n${p}Media=${o.media}\n${p}Effect=${o.effect}\n")
+    text.push("${p}Still=${o.still}\n${p}Crop=${crop_line(o.crop)}\n")
+    text.push("${p}Contrast=${o.contrast}\n${p}Brightness=${o.brightness}\n${p}Sample=${o.sample}\n")
     text.push("${p}Cursor=${flag(o.track)}\n${p}FullscreenPause=${flag(o.auto_pause)}\n${p}Display=${o.display}\n")
     text
 }
 priv fn encode(s: Settings) -> str {
-    let text = lines(s.draft, "")
+    let text = "Format=3\nSwatches=${swatch_line(s.saved)}\n"
+    text.push(lines(s.draft, ""))
     text.push("Paused=${flag(s.paused)}\nResume=${flag(s.resume)}\n")
     if s.resume { text.push(lines(s.applied, "Applied.")) }
     text
 }
-priv fn persist(path: str, s: Settings) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.write_atomic(path, encode(s))?
+priv fn persist(path: str, s: Settings, items: [Creation]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = encode(s)
+    for item in items { data.push(creation_line(item)) }
+    std.sys.Fs.write_atomic(path, data)?
     true
 }
 

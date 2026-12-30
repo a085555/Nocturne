@@ -1,0 +1,98 @@
+namespace nocturne
+
+@derive(Copy, Eq)
+priv struct Crop { zoom: i16, x: i16, y: i16, style: i8, fill: bool, width: i16, height: i16 }
+priv fn crop_default() -> Crop { Crop { zoom: 100, x: 0, y: 0, style: 0, fill: false, width: 0, height: 0 } }
+priv fn crop_line(c: Crop) -> str {
+    "${c.zoom},${c.x},${c.y},${c.style},${flag(c.fill)},${c.width},${c.height}"
+}
+priv fn read_crop(text: str) -> Crop {
+    let a = text.split(",")
+    if a.len() != 5 && a.len() != 7 { return crop_default() }
+    let w = if a.len() == 7 { number(a[5], 0, 0, 8192) } else { 0 }
+    let h = if a.len() == 7 { number(a[6], 0, 0, 8192) } else { 0 }
+    let valid = valid_canvas(w, h)
+    Crop { zoom: number(a[0], 100, 100, 300).to_i16(), x: number(a[1], 0, -100, 100).to_i16(),
+        y: number(a[2], 0, -100, 100).to_i16(), style: number(a[3], 0, 0, 4).to_i8(), fill: a[4] == "True", width: if valid { w.to_i16() } else { 0 }, height: if valid { h.to_i16() } else { 0 } }
+}
+priv fn glyph_style(k: i32) -> str {
+    match k { 0 => "Contour", 1 => "Bold", 2 => "Stipple", 3 => "Binary", _ => "Linework" }
+}
+priv fn custom_glyph(k: i8, p: i32, q: i32, r: i32, s: i32, ink: f64, grain: f64) -> u8 {
+    if k == 0 { return stroke_glyph(p, q, r, s, ink, grain) }
+    let ramp = match k { 1 => " .-=+xzZW#%@@", 2 => "  .:;*oO", 3 => " 10110010", _ => " .-+|/X#" }
+    if k == 4 {
+        let edge = stroke_glyph(p, q, r, s, ink, grain)
+        if edge == 124 || edge == 47 || edge == 92 || edge == 61 { return edge }
+    }
+    ramp.byte((sat(ink * 0.94 + grain * 0.1) * (ramp.len() - 1).to_f64()).to_u64())
+}
+
+// Comparison is preview-only. The negative style never enters an applied
+// job or a saved recipe. Use exactly the same crop and frame as the ASCII view.
+priv fn show_source(mut pixels: [u32], grid: Grid, image: Media, offset: i32, cam: Camera) {
+    for y in 0..grid.height {
+        if std.f64.abs(y.to_f64() - grid.height.to_f64() * 0.5) >= cam.half_h { continue }
+        let v = (y.to_f64() - grid.height.to_f64() * 0.5) * cam.scale + cam.dy
+        if v < 0.0 || v >= image.height.to_f64() { continue }
+        let base = offset + v.to_i32() * image.width
+        let start = cam.dx - grid.width.to_f64() * 0.5 * cam.scale + sidestep(cam, y.to_f64(), grid.height)
+        for x in 0..grid.width {
+            if std.f64.abs(x.to_f64() - grid.width.to_f64() * 0.5) >= cam.half_w { continue }
+            let u = start + x.to_f64() * cam.scale
+            if u < 0.0 || u >= image.width.to_f64() { continue }
+            pixels[(y * grid.width + x).to_u64()] = on_black(image.pixels[(base + u.to_i32()).to_u64()]).to_u32()
+        }
+    }
+}
+priv fn draw_framing(dc: u64, app: Studio) needs { Gdi } {
+    let crop = app.state.draft.crop
+    text_at(dc, 404, 545, 18, 600, WHITE, "Framing", 0)
+    for k in 0i32..3 {
+        button(dc, 404 + k * 103, 589, 97, 39, if k == 0 { "Fit" } else if k == 1 { "Fill" } else { "Centre" },
+            (k == 0 && !crop.fill) || (k == 1 && crop.fill))
+    }
+    label(dc, 404, 657, "Zoom")
+    text_at(dc, 707, 657, 13, 500, MUTED, "${crop.zoom}%", 2)
+    let n = (crop.zoom.to_i32() - 100) * 303 / 200
+    panel(dc, 404, 686, 303, 4, 4, EDGE, EDGE)
+    if n > 0 { panel(dc, 404, 686, n, 4, 4, CORAL, CORAL) }
+    panel(dc, 397 + n, 681, 14, 14, 14, WHITE, WHITE)
+    text_at(dc, 404, 723, 14, 400, MUTED, "Drag the preview to reposition the image.", 0)
+    text_at(dc, 770, 545, 18, 600, WHITE, "Character style", 0)
+    for k in 0i32..5 {
+        button(dc, 770 + 153 * (k % 2), 589 + 54 * (k / 2), if k == 4 { 298 } else { 145 }, 42,
+            glyph_style(k), crop.style.to_i32() == k)
+    }
+}
+priv fn frame_hit(x: i32, y: i32) -> i32 {
+    if x >= 397 && x <= 713 {
+        if y >= 588 && y < 630 { return 200 + std.num.clamp((x - 404) / 103, 0, 2) }
+        if y >= 671 && y < 704 { return 203 }
+    }
+    if x >= 770 && x <= 1068 && y >= 589 && y < 739 && (y - 589) % 54 < 42 {
+        return 210 + std.num.min(4, (y - 589) / 54 * 2 + (x - 770) / 153)
+    }
+    0
+}
+priv fn duplicate_art(mut app: Studio, lib: Library) {
+    if app.edit.loading { return }
+    let k = find_art(app.edit, app.state.draft.media)
+    if k < 0 { return }
+    app.edit.serial += 1
+    let a = app.edit.items[k.to_u64()]
+    let o = app.state.draft
+    o.media = app.edit.serial
+    let copy = Creation { path: a.path.clone(), thumb: a.thumb.view_of().to_vec(), frames: a.frames, opts: o }
+    app.edit.items.push(move copy)
+    app.edit.changed = true
+    let pos = app.edit.items.len().to_i32() - 1
+    request_item(mut app, lib, pos)
+}
+
+test "framing and glyph styles survive saving and are clamped on input" {
+    let crop = Crop { zoom: 245, x: -37, y: 31, style: 4, fill: true, width: 1080, height: 1920 }
+    assert read_crop(crop_line(crop)) == crop
+    assert read_crop("400,-300,210,-1,False").zoom == 300
+    assert read_crop("400,-300,210,-1,False").style == 0
+}

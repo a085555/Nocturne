@@ -57,3 +57,61 @@ test "minor wake-up jitter does not move the next frame" {
     assert next_deadline(600, 603, 100) == 700
     assert next_deadline(700, 1700, 100) == 1700
 }
+
+// A single slow frame (loading a menu, switching scenes) must not change
+// quality. Only step down after sustained misses. Restore full detail on
+// the next scene, size or output change, never oscillate during a shot.
+@derive(Copy)
+priv struct Pace { key: i64, level: i32, late: i32, samples: i32 }
+priv fn pace() -> Pace { Pace { key: -1, level: 0, late: 0, samples: 0 } }
+priv fn tune(mut p: Pace, cost: f64, budget: f64) {
+    if p.level >= 3 { return }
+    if cost > budget * 0.94 { p.late += 1 }
+    p.samples += 1
+    if p.samples >= 18 {
+        if p.late >= 5 { p.level += 1 }
+        p.late = 0
+        p.samples = 0
+    }
+}
+priv fn load_key(app: Studio, shown: bool) -> i64 {
+    let a = app.state.draft
+    let b = app.state.applied
+    let primary = if shown { 1 + a.scene * 200 + a.size } else { 0 }
+    let wall = if app.state.resume { 1 + b.scene * 200 + b.size } else { 0 }
+    primary.to_i64() + (wall.to_i64() << 16) + (app.walls.surfaces.len().to_i64() << 32) +
+        (if app.full != 0 { 1i64 << 48 } else { 0 })
+}
+
+priv fn live_scale(w: i32, h: i32, level: i32) -> (i32, i32) {
+    if level == 0 { return (w, h) }
+    let limit = if level == 1 { 3686400.0 } else { 2073600.0 }
+    let scale = std.num.min(1.0, std.f64.sqrt(limit / w.to_f64() / h.to_f64()))
+    (std.num.max(1, std.f64.round(w.to_f64() * scale).to_i32()), std.num.max(1, std.f64.round(h.to_f64() * scale).to_i32()))
+}
+priv fn live_detail(size: i32, level: i32) -> i32 {
+    if level == 0 { size } else { std.num.max(size, if level == 1 { 69 } else { 80 }) }
+}
+priv fn idle_ms(slot: Job, lib: Library) -> u32 {
+    let o = slot.choice
+    if o.scene != CREATED || o.effect != 0 { return 50 }
+    for item in lib.imports {
+        if item.id != o.media || item.image.duration <= 0 { continue }
+        let index = timeline(item.image.ends, item.image.duration, slot.gaze.time)
+        let now = ((slot.gaze.time * 1000.0).to_i64() % item.image.duration.to_i64()).to_i32()
+        let remaining = item.image.ends[index.to_u64()] - now
+        return std.num.clamp(remaining * 100 / o.speed, 1, 50).to_u32()
+    }
+    50
+}
+
+test "isolated stalls preserve detail and sustained overload steps down once" {
+    let p = pace()
+    tune(mut p, 51.0, 16.66)
+    for k in 0..17 { tune(mut p, 9.0, 16.66) }
+    assert p.level == 0
+    for k in 0..18 { tune(mut p, 18.0, 16.66) }
+    assert p.level == 1
+    assert live_scale(3840, 2160, 1) == (2560, 1440)
+    assert live_scale(1920, 1080, 2) == (1920, 1080)
+}

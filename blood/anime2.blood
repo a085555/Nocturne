@@ -1,0 +1,844 @@
+namespace nocturne
+
+// Colour keys belong to the moving subject. Shadows, paper, brass, the sea
+// and the sky keep their own hues when the user changes the accent.
+priv fn anime_extra_focus(index: i32, red: f64, green: f64, blue: f64) -> bool {
+    match index {
+        0 => green > 1.19 * red && green > 1.03 * blue,
+        1 => red > 2.5 * green && blue > 0.56 * green && blue < 0.72 * red,
+        2 => red > 1.25 * green && blue > 1.26 * green && red > 0.66 * blue,
+        3 => green > 1.27 * red && blue > 1.19 * red && green > 0.68 * blue,
+        _ => blue > 1.16 * red && green > 1.08 * red
+    }
+}
+
+test "Anime accents keep the environment and gold detailing" {
+    assert anime_extra_focus(0, 0.14, 0.91, 0.69)
+    assert !anime_extra_focus(0, 1.0, 0.79, 0.43)
+    assert anime_extra_focus(1, 0.92, 0.15, 0.23)
+    assert !anime_extra_focus(1, 1.0, 0.50, 0.16)
+    assert anime_extra_focus(2, 0.91, 0.36, 0.67)
+    assert !anime_extra_focus(2, 0.09, 0.37, 0.76)
+    assert anime_extra_focus(3, 0.30, 0.92, 1.0)
+    assert !anime_extra_focus(3, 0.88, 0.93, 1.0)
+    assert anime_extra_focus(4, 0.10, 0.45, 0.85)
+    assert !anime_extra_focus(4, 1.0, 0.77, 0.36)
+}
+
+// Smoothing is redundant for nested translucent background washes sampled
+// at 2x. Restore it before drawing the moving contours and fine hatching.
+priv fn anime_extra_art(g: Brushwork, m: Motion, index: i32) needs { Art } {
+    match index {
+        0 => jade_shinobi(g, m),
+        1 => corsair_dawn(g, m),
+        2 => kraken_gold(g, m),
+        3 => aether_wing(g, m),
+        _ => sky_dragon(g, m)
+    }
+}
+
+// A single polygon with a narrow waist keeps the tips visible even when
+// a sparkle falls between two character cells.
+priv fn ink_star(g: Brushwork, x: f64, y: f64, r: f64, col: i32) needs { Art } {
+    let a = r * 0.19
+    shape(g, col, [x, y - r, x + a, y - a, x + r * 0.79, y, x + a, y + a,
+                   x, y + r, x - a, y + a, x - r * 0.79, y, x - a, y - a])
+}
+
+priv fn ink_flock(g: Brushwork, t: f64, x: f64, y: f64, col: i32) needs { Art } {
+    for k in 0i32..7 {
+        let u = k.to_f64()
+        let h = hash(k, 433)
+        let px = x + u * 54.0 + 48.0 * std.f64.sin(t * 0.73 + u * 0.31)
+        let py = y - 41.0 * std.f64.sin(t * 0.88 - u * 0.67) + h * 83.0
+        let r = 14.0 + h * 21.0
+        let beat = (0.21 + 0.56 * std.f64.cos(t * 3.91 + u * 1.62)) * r
+        shape(g, col, [px, py + 7.0, px - r, py - beat, px - 0.52 * r, py - 0.61 * beat - 6.0, px, py - 3.0,
+                       px + 0.46 * r, py - 0.61 * beat - 7.0, px + r, py - beat])
+    }
+}
+
+// Gliding arcs of broken satin. The wave travels from the knot to the loose
+// end, carrying a reflection along the upper folded edge.
+priv fn jade_silk(g: Brushwork, t: f64, gust: f64, layer: f64) needs { Art } {
+    let top: Vec<f64> = []
+    let edge: Vec<f64> = []
+    let end = 580.0 + layer * 92.0 + 26.0 * std.f64.sin(t * 1.7)
+    let phase = t * 2.98 + layer * 0.64
+    for k in 0i32..54 {
+        let f = (if k < 27 { k } else { 53 - k }).to_f64() / 26.0
+        let x = -50.0 - end * f
+        let bend = std.f64.sin(phase - 8.51 * f) + 0.29 * std.f64.sin(phase * 1.85 - 14.7 * f)
+        let y = 138.0 - (35.0 + layer * 85.0) * f + (69.0 * bend + gust) * f
+        let w = (62.0 - 14.0 * layer) * (1.0 - f * f) * (0.72 + 0.23 * bend)
+        top.push(x)
+        top.push(if k < 27 { y - w } else { y + w })
+        edge.push(x)
+        edge.push(if k < 27 { y - w } else { y - w * (0.53 + 0.22 * bend) + 1.0 })
+    }
+    shape(g, if layer == 0.0 { 0x0a7d5e } else { 0x00bd87 }, top)
+    shape(g, 0x73ffcf, edge)
+}
+
+priv fn jade_shinobi(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    let breath = std.f64.sin(t * 1.92)
+    let wind = 42.0 * (m.target_x - m.x) + 16.0 * m.x
+    let moon_x = 157.0 - m.x * 58.0
+    let moon_y = -97.0 - m.y * 42.0
+    let _ = Art.smooth(g.dc, 3)
+    glow(g, 0xb44d28, moon_x, moon_y, 538.0, 497.0, 26)
+    let _ = Art.smooth(g.dc, 4)
+    oval(g, 0xe28543, moon_x, moon_y, 305.0, 305.0, 255)
+    oval(g, 0xffcf83, moon_x, moon_y, 296.0, 296.0, 255)
+    // Long bands of mist crossing the backlit bamboo.
+    for j in 0i32..11 {
+        let v = j.to_f64()
+        let x = 387.0 * (hash(j, 27) - 0.29) + 89.0 * std.f64.sin(t * 0.38 + v * 0.8)
+        let y = -295.0 + 50.0 * v
+        oval(g, 0x4c2532, x, y, 204.0 + 258.0 * hash(j, 67), 5.0 + 8.0 * hash(j, 1), 112)
+    }
+    ink_flock(g, t, 190.0 - m.x * 26.0, -316.0, 0x30152b)
+    for k in 0i32..4 {
+        let x = 421.0 + k.to_f64() * 53.0 - 20.0 * m.x
+        let slant = -139.0 + k.to_f64() * 49.0 + 16.0 * std.f64.sin(t * 1.71 + k.to_f64())
+        for j in 0i32..4 {
+            let y = 421.0 - 184.0 * j.to_f64() - hash(k, 727) * 72.0
+            let a = x + slant * j.to_f64() * 0.25
+            line(g, 0x141020, 17.0, a, y, a + slant * 0.25, y - 181.0, 255)
+            line(g, 0x3b3033, 7.0, a - 11.0, y, a + 11.0, y + 1.0, 245)
+            if j == 0 { continue }
+            let dx = 93.0 * (if (j + k) % 2 == 0 { 1.0 } else { -1.0 })
+            let dy = -49.0 + 12.0 * std.f64.sin(t * 2.21 + a)
+            shape(g, 0x142335, [a, y, a + dx * 0.4, y + dy - 4.0, a + dx, y + dy, a + dx * 0.46, y + dy + 17.0])
+        }
+    }
+    let body = save(g)
+    translate(g, 35.0 * m.x - 18.0, 5.0 * breath + 16.0 * m.y)
+    // Wrapped hilt, cross guard and three armoured shoulder lames.
+    let hilt = save(g)
+    translate(g, 240.0, 165.0)
+    rotate(g, 41.0 + 2.0 * breath)
+    line(g, 0x00191d, 54.0, 0.0, 0.0, 0.0, -361.0, 255)
+    line(g, 0xc69667, 32.0, 0.0, -91.0, 0.0, -358.0, 255)
+    for i in 0i32..10 {
+        let y = -340.0 + i.to_f64() * 23.0
+        shape(g, 0x372537, [-23.0, y - 10.0, 23.0, y + 5.0, 23.0, y + 16.0, -23.0, y])
+    }
+    line(g, 0xffde98, 16.0, -28.0, -360.0, 28.0, -360.0, 255)
+    line(g, 0xe69c55, 19.0, -70.0, -105.0, 70.0, -105.0, 255)
+    restore(g, hilt)
+    jade_silk(g, t, wind, 0.0)
+    jade_silk(g, t, wind, 1.0)
+    shape(g, 0x0a1624, [-178.0, 103.0, 151.0, 86.0, 356.0, 206.0, 462.0, 369.0, 169.0, 446.0, -131.0, 445.0, -462.0, 343.0, -337.0, 202.0])
+    for side in 0i32..2 {
+        let part = save(g)
+        scale(g, if side == 0 { -1.0 } else { 1.0 }, 1.0)
+        for i in 0i32..3 {
+            let x = 163.0 + 35.0 * i.to_f64()
+            let y = 234.0 + 59.0 * i.to_f64()
+            shape(g, 0x395c78, [x, y, x + 141.0, y - 47.0, x + 198.0, y + 12.0, x + 34.0, y + 63.0])
+            shape(g, 0x111424, [x + 9.0, y + 6.0, x + 141.0, y - 32.0, x + 181.0, y + 6.0, x + 35.0, y + 49.0])
+            line(g, 0x8ffbff, 9.0, x, y, x + 141.0, y - 47.0, 205)
+            oval(g, 0xffc483, x + 51.0, y + 10.0, 9.0, 9.0, 255)
+            oval(g, 0xd69558, x + 131.0, y - 14.0, 9.0, 9.0, 255)
+        }
+        restore(g, part)
+    }
+    shape(g, 0x00665a, [-190.0, 133.0, 193.0, 121.0, 154.0, 239.0, -163.0, 399.0, -124.0, 260.0])
+    shape(g, 0x27d69d, [-192.0, 125.0, 153.0, 220.0, 132.0, 315.0, -168.0, 191.0, -79.0, 219.0])
+    shape(g, 0x98ffcf, [-166.0, 165.0, 111.0, 261.0, 137.0, 288.0, -80.0, 210.0])
+    let head = save(g)
+    translate(g, m.x * 45.0, m.y * 23.0)
+    rotate(g, -5.0 + 4.2 * m.x + 1.0 * breath)
+    // Hair is tucked *behind* the scarf. The eyes remain visible in shadow.
+    shape(g, 0x080b17, [-236.0, -180.0, 194.0, -174.0, 227.0, -19.0, 180.0, 103.0, 82.0, 196.0, -38.0, 203.0, -181.0, 112.0, -261.0, 146.0, -215.0, -36.0])
+    shape(g, 0xcf8267, [-162.0, -111.0, 193.0, -108.0, 169.0, 56.0, 21.0, 91.0, -147.0, 29.0])
+    shape(g, 0x713436, [-164.0, -82.0, 190.0, -78.0, 179.0, -24.0, 76.0, -10.0, 20.0, 44.0, 4.0, 3.0, -162.0, -34.0])
+    let rise = 1.0 - 0.96 * blink(t + 0.63) - 0.12 * m.activity
+    for side in 0i32..2 {
+        let piece = save(g)
+        let s = if side == 0 { -1.0 } else { 1.0 }
+        translate(g, 16.0, 0.0)
+        scale(g, s, 1.0)
+        line(g, 0x170f1b, 15.0, 17.0, -18.0, 145.0, -67.0, 255)
+        scale(g, 1.0, std.num.max(0.04, rise))
+        shape(g, 0x070c15, [21.0, 8.0, 140.0, -41.0, 117.0, 17.0, 70.0, 25.0])
+        shape(g, 0xf5eac5, [35.0, 9.0, 125.0, -23.0, 107.0, 12.0, 68.0, 17.0])
+        let x = 83.0 + s * 16.0 * m.x
+        let y = 5.0 * m.y - 1.0
+        oval(g, 0x003132, x, y, 22.0, 22.0, 255)
+        oval(g, 0x35ffb3, x, y, 19.0, 19.0, 255)
+        oval(g, 0x050c17, x, y, 7.0, 13.0, 255)
+        oval(g, 0xffffff, x - 8.0 * s, y - 7.0, 6.0, 6.0, 255)
+        restore(g, piece)
+    }
+    shape(g, 0x0c2531, [-168.0, 2.0, -85.0, 34.0, 14.0, 18.0, 118.0, 42.0, 199.0, 9.0, 149.0, 142.0, 36.0, 193.0, -43.0, 188.0, -136.0, 125.0])
+    shape(g, 0x1b6e61, [-149.0, 41.0, 6.0, 26.0, 76.0, 62.0, 30.0, 179.0, -62.0, 138.0, -119.0, 92.0, 16.0, 132.0, -24.0, 73.0])
+    line(g, 0x71ffc2, 7.0, -83.0, 37.0, 12.0, 21.0, 222)
+    line(g, 0x47dbad, 6.0, 12.0, 21.0, 104.0, 45.0, 222)
+    for i in 0i32..5 {
+        let x = -213.0 + 20.0 * i.to_f64()
+        let y = 162.0 - 29.0 * i.to_f64() + 18.0 * std.f64.sin(t * 2.9 + i.to_f64())
+        let dx = -48.0 + 29.0 * breath + wind
+        shape(g, 0x080f1f, [x - 30.0, -130.0, x + 31.0, -147.0, x + 11.0, y * 0.2, x + dx, y])
+        line(g, 0x318785, 5.0, x, -24.0, x + dx, y, 213)
+    }
+    // Woven conical hat with a curved, foreshortened brim.
+    translate(g, 0.0, -81.0 + 13.0 * m.y)
+    rotate(g, -4.0 + 3.0 * m.y)
+    shape(g, 0x080f1c, [-502.0, 77.0, -64.0, -305.0, 36.0, -317.0, 490.0, 51.0, 275.0, 22.0, -122.0, 45.0])
+    shape(g, 0x077c68, [-494.0, 59.0, -48.0, -311.0, 34.0, -312.0, 482.0, 46.0, 157.0, 6.0, -197.0, 10.0])
+    shape(g, 0x135054, [-490.0, 58.0, -21.0, -306.0, -103.0, 3.0])
+    shape(g, 0x003638, [-453.0, 40.0, -28.0, -291.0, -244.0, 31.0])
+    shape(g, 0x31d593, [82.0, -265.0, 459.0, 42.0, 271.0, 4.0])
+    for i in 0i32..43 {
+        let u = (i.to_f64() - 21.0) / 21.0
+        let y = 59.0 * u * u - 6.0
+        line(g, if i % 3 == 0 { 0xb4eab7 } else { 0x061522 }, if i % 3 == 0 { 5.0 } else { 8.0 }, -17.0 + u * 49.0, -299.0, 482.0 * u, y, 173)
+    }
+    for i in 0i32..7 {
+        let u = 0.17 + 0.13 * i.to_f64()
+        let w = 36.0 + u * 433.0
+        let y = -295.0 + 347.0 * u
+        curve(g, 0x08282b, 8.0, -w, y, -w * 0.31, y - 84.0 * u, w * 0.3, y - 80.0 * u, w, y, 180)
+    }
+    curve(g, 0xaeffcf, 14.0, -495.0, 57.0, -144.0, -23.0, 135.0, -25.0, 485.0, 47.0, 255)
+    line(g, 0xcafed0, 9.0, 31.0, -313.0, 481.0, 45.0, 252)
+    oval(g, 0xeaa550, -13.0, -305.0, 52.0, 14.0, 255)
+    restore(g, head)
+    restore(g, body)
+    for i in 0i32..102 {
+        let f = frac(hash(i, 11) + t * (0.54 + 0.29 * hash(i, 81)))
+        let x = (hash(i, 88) - 0.5) * 1540.0 - (216.0 + 56.0 * m.x) * (f - 0.5)
+        let y = f * 1150.0 - 633.0
+        let r = 16.0 + 63.0 * hash(i, 76)
+        let a = 142.0 * std.f64.sin(3.14159 * f) * sat((std.f64.abs(x) + std.f64.abs(y) - 102.0) * 0.003)
+        line(g, 0xa0d0fc, 3.8, x, y, x - 0.228 * r, y + r, a.to_i32())
+    }
+}
+
+// Each canvas is pinned at the yard. Depth, reflected light and the
+// lower scallop travel together as a gust moves down the stack.
+priv fn corsair_canvas(g: Brushwork, t: f64, gust: f64, w: f64, h: f64, emblem: bool) needs { Art } {
+    let belay = 27.0 + gust + 9.0 * std.f64.cos(t * 2.86)
+    let drop = 0.2 * h + 8.0 * std.f64.sin(3.6 * t)
+    let sail: Vec<f64> = []
+    let lip: Vec<f64> = []
+    for i in 0i32..26 {
+        let u = (if i < 13 { i } else { 25 - i }).to_f64() / 12.0
+        let f = 4.0 * u * (1.0 - u)
+        let y = u * h
+        let x = (if i < 13 { -1.0 } else { 1.0 }) * w * (1.0 + 0.04 * u) + f * belay + u * 13.0
+        sail.push(x)
+        sail.push(y)
+        let a = (2.0 * u - 1.0) * w * 1.035
+        let b = h - drop * f
+        lip.push(a + 13.0)
+        lip.push(if i < 13 { b } else { h + 4.0 })
+    }
+    shape(g, 0xeb263c, sail)
+    shape(g, 0x8f1838, lip)
+    line(g, 0x261526, 11.0, -w - 20.0, -2.0, w + 17.0, -2.0, 255)
+    line(g, 0xffbd68, 5.0, -w - 20.0, -7.0, w + 17.0, -7.0, 255)
+    curve(g, 0xffde98, 7.0, w - 4.0, 1.0, w + 1.17 * belay, 0.28 * h, w + 1.35 * belay, 0.76 * h, w + 11.0, h, 237)
+    for i in 0i32..4 {
+        let a = -w + i.to_f64() * 0.52 * w
+        curve(g, if i == 0 { 0x7a1937 } else { 0xff9255 }, if i == 0 { 18.0 } else { 6.5 }, a, 4.0, a + belay * 1.11, h * 0.3, a + belay * 1.31, h * 0.69, a + 13.0, h - 4.0, 189)
+    }
+    curve(g, 0xff9363, 7.0, -w + 11.0, h - 1.0, -0.27 * w, h - 1.31 * drop, w * 0.4, h - 1.31 * drop, w + 14.0, h - 1.0, 252)
+    if emblem {
+        let x = belay + 1.0
+        let y = 0.47 * h
+        oval(g, 0x371127, x, y, 56.0, 49.0, 255)
+        oval(g, 0xffce82, x, y, 41.0, 39.0, 255)
+        oval(g, 0x631737, x, y, 32.0, 31.0, 255)
+        ink_star(g, x, y, 52.0, 0xfff2be)
+    }
+}
+
+priv fn corsair_dawn(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    let sun = 66.0 - 83.0 * m.x
+    let sy = 18.0 - 54.0 * m.y
+    let _ = Art.smooth(g.dc, 3)
+    glow(g, 0xf8863c, sun, sy, 649.0, 534.0, 24)
+    let _ = Art.smooth(g.dc, 4)
+    oval(g, 0xffb861, sun, sy, 344.0, 344.0, 255)
+    oval(g, 0xffdfa0, sun, sy - 21.0, 323.0, 323.0, 255)
+    for i in 0i32..17 {
+        let u = i.to_f64()
+        let x = 794.0 * (hash(i, 17) - 0.5) + 68.0 * std.f64.sin(t * 0.36 + u)
+        let y = -223.0 + u * 26.0
+        oval(g, 0xab5140, x, y, 101.0 + hash(i, 45) * 177.0, 6.0 + 11.0 * hash(i, 3), 152)
+    }
+    ink_flock(g, t * 0.83, 225.0 - 50.0 * m.x, -293.0, 0xf5da9f)
+    for i in 0i32..8 {
+        let x = (if i % 2 == 0 { -1.0 } else { 1.0 }) * (282.0 + i.to_f64() * 42.0) - 45.0 * m.x
+        let y = 27.0 + 122.0 * hash(i, 88)
+        shape(g, 0x39243f, [x - 92.0, 280.0, x - 72.0, y + 86.0, x - 19.0, y + 58.0, x, y, x + 53.0, y + 89.0, x + 121.0, 280.0])
+        shape(g, 0x995249, [x - 63.0, y + 85.0, x - 19.0, y + 58.0, x, y, x - 8.0, y + 75.0])
+    }
+    shape(g, 0x07243a, [-813.0, 209.0, 801.0, 209.0, 665.0, 323.0, -651.0, 318.0])
+    line(g, 0xffd792, 10.0, -692.0, 211.0, 723.0, 211.0, 236)
+    let ship = save(g)
+    translate(g, -22.0 + m.x * 72.0, 9.0 * std.f64.sin(1.58 * t) + m.y * 16.0)
+    rotate(g, 3.1 * std.f64.cos(t * 1.58 + 0.22) - m.x * 4.1)
+    let gust = 8.0 * m.activity + 5.0 * std.f64.sin(t * 1.26)
+    // Shrouds, main stay, bowsprit, belaying pins and a streaming pennant.
+    line(g, 0x211525, 14.0, 159.0, 185.0, 524.0, 41.0, 255)
+    line(g, 0xffc075, 5.0, 236.0, 149.0, 522.0, 38.0, 255)
+    line(g, 0x3a1b2d, 6.0, -376.0, 93.0, -198.0, -248.0, 255)
+    line(g, 0x502038, 5.0, -198.0, -248.0, -8.0, -359.0, 255)
+    line(g, 0x502038, 6.0, -8.0, -366.0, 514.0, 45.0, 255)
+    line(g, 0x4c1c2e, 5.0, 184.0, -245.0, 426.0, 74.0, 255)
+    shape(g, 0xffeaba, [286.0, -111.0, 486.0, 43.0, 335.0, 22.0, 323.0 + gust, -51.0])
+    shape(g, 0xff842e, [342.0, -61.0, 470.0, 39.0, 414.0, 21.0])
+    let flag = 23.0 * std.f64.sin(3.48 * t) + 9.0 * m.x
+    let wave = 19.0 * std.f64.cos(3.48 * t)
+    shape(g, 0x25142a, [-10.0, -407.0, -89.0, -410.0 + wave, -188.0, -397.0 + flag, -155.0, -370.0 + flag, -196.0, -342.0 + flag, -78.0, -343.0 + wave, -9.0, -347.0])
+    line(g, 0xff3946, 9.0, -87.0, -410.0 + wave, -188.0, -397.0 + flag, 255)
+    line(g, 0xffac67, 6.0, -10.0, -407.0, -87.0, -410.0 + wave, 255)
+    line(g, 0xe75844, 8.0, -196.0, -342.0 + flag, -78.0, -343.0 + wave, 255)
+    ink_star(g, -77.0, -375.0 + 0.86 * wave, 27.0, 0xffe4b7)
+    for i in 0i32..3 {
+        let mast = save(g)
+        let center = i == 2
+        let x = if center { -9.0 } else if i == 0 { -216.0 } else { 188.0 }
+        let y = if center { -408.0 } else if i == 0 { -253.0 } else { -276.0 }
+        translate(g, x, y)
+        line(g, 0x2c1726, 15.0, 0.0, 0.0, 0.0, 192.0 - y, 255)
+        line(g, 0xfebb63, 6.0, 7.0, 0.0, 7.0, 148.0 - y, 237)
+        line(g, 0x251626, 6.0, -5.0, 26.0, -107.0, 193.0 - y, 255)
+        line(g, 0x251626, 6.0, 5.0, 26.0, 112.0, 193.0 - y, 255)
+        shape(g, 0x391c32, [-26.0, 15.0, 26.0, 15.0, 17.0, 41.0, -14.0, 41.0])
+        oval(g, 0xffce80, 0.0, 3.0, 10.0, 10.0, 255)
+        translate(g, 0.0, if center { 91.0 } else { 64.0 })
+        let rows: i32 = if center { 3 } else { 2 }
+        for j in 0..rows {
+            let h = (if center { 90.0 } else { 121.0 }) + j.to_f64() * 19.0
+            let w = (if center { 75.0 } else { 74.0 }) + j.to_f64() * 21.0
+            corsair_canvas(g, t - (i * 2 + j).to_f64() * 0.24, gust, w, h, center && j == 2)
+            translate(g, 0.0, h + 23.0)
+        }
+        restore(g, mast)
+    }
+    // Raised quarterdeck and gunports sit above three curling bow waves.
+    shape(g, 0x251325, [-378.0, 61.0, -237.0, 77.0, -174.0, 138.0, 139.0, 145.0, 394.0, 106.0, 263.0, 266.0, 99.0, 307.0, -224.0, 307.0, -327.0, 217.0])
+    shape(g, 0x903539, [-348.0, 132.0, -248.0, 149.0, -185.0, 180.0, 143.0, 187.0, 351.0, 142.0, 291.0, 205.0, 138.0, 246.0, -222.0, 226.0])
+    for k in 0i32..3 {
+        let y = k.to_f64() * 49.0
+        curve(g, 0xf7af62, 8.0, -352.0 + 19.0 * k.to_f64(), y + 87.0, -184.0, 170.0 + y, 174.0, 191.0 + y, 380.0 - y, y + 112.0, 243)
+    }
+    for i in 0i32..12 {
+        let x = -273.0 + 48.0 * i.to_f64()
+        let y = 205.0 - square((x - 21.0) / 44.0)
+        oval(g, 0x220e24, x, y, 17.0, 16.0, 255)
+        oval(g, 0xffca7c, x, y, 10.0, 10.0, 231)
+    }
+    for i in 0i32..4 {
+        let x = -353.0 + 30.0 * i.to_f64()
+        line(g, 0xffde90, 15.0, x, 79.0, x + 8.0, 123.0, 255)
+    }
+    restore(g, ship)
+    for i in 0i32..6 {
+        let u = i.to_f64()
+        let a = 23.0 * std.f64.sin(2.55 * t + 1.24 * u)
+        let x = -721.0 + 52.0 * u + 39.0 * std.f64.cos(2.16 * t + u)
+        let y = 248.0 + 33.0 * u
+        let c = if i % 2 == 0 { 0x238595 } else { 0x0e405b }
+        curve(g, 0x01101d, 57.0, x, y + a, -211.0, y + 86.0 - a, 301.0, y - 73.0 + a, -x, y, 252)
+        curve(g, c, 31.0, x, y + a, -211.0, y + 86.0 - a, 301.0, y - 73.0 + a, -x, y, 245)
+        curve(g, 0x9dfff0, 7.0, x, y + a - 12.0, -211.0, y + 74.0 - a, 301.0, y - 85.0 + a, -x, y - 13.0, 227 - i * 29)
+    }
+    for j in 0i32..62 {
+        let u = frac(t * (0.73 + 0.51 * hash(j, 88)) + hash(j, 46))
+        let x = 252.0 + 286.0 * u * hash(j, 16) + 65.0 * m.x
+        let y = 277.0 - 570.0 * u * (1.0 - u) * hash(j, 6)
+        oval(g, 0xbeffff, x, y, 3.0 + 4.0 * u, 7.0, (235.0 * std.f64.sin(3.14159 * u)).to_i32())
+    }
+}
+
+// Sweep both edges along one centreline, tapering the suction cups along
+// the same normals. The tip follows the base with a delayed bending wave.
+priv fn kraken_arm(g: Brushwork, phase: f64, lean: f64, kind: i32) needs { Art } {
+    let x: f64 = 132.0
+    let y: f64 = if kind == 0 { 84.0 } else if kind == 1 { 28.0 } else { 139.0 }
+    let step = if kind == 0 { 10.0 } else if kind == 1 { 8.05 } else { 7.05 }
+    let n: i32 = 94
+    let arm: Vec<f64> = Vec.filled((4 * n).to_u64(), 0.0)
+    let light: Vec<f64> = Vec.filled((4 * n).to_u64(), 0.0)
+    let inside: Vec<f64> = Vec.filled((4 * n).to_u64(), 0.0)
+    for i in 0..n {
+        let u = i.to_f64() / 93.0
+        let wave = (0.18 + u * 0.22) * std.f64.sin(phase - 8.4 * u)
+        let bend = if kind == 0 {
+            0.59 - 2.04 * ease(u / 0.54) - 5.56 * square(sat((u - 0.49) / 0.51))
+        } else if kind == 1 {
+            0.59 - 1.13 * std.f64.sin(7.69 * u - 1.53) - 2.4 * u
+        } else {
+            1.04 + 1.19 * std.f64.sin(7.4 * u - 0.87) - 2.0 * u
+        }
+        let a = bend + wave - lean * 0.19
+        let ca = std.f64.cos(a)
+        let sa = std.f64.sin(a)
+        let r = (if kind == 2 { 82.0 } else { 67.0 }) * (1.0 - u * 0.88) * (1.0 + 0.08 * std.f64.sin(phase * 1.46 - 16.0 * u))
+        let px = sa * r
+        let py = -ca * r
+        let k = (i * 2).to_u64()
+        let j = (4 * n - 2 - 2 * i).to_u64()
+        arm[k] = x + px
+        arm[k + 1] = y + py
+        arm[j] = x - px
+        arm[j + 1] = y - py
+        light[k] = x + px * 0.97
+        light[k + 1] = y + py * 0.97
+        light[j] = x + px * 0.52
+        light[j + 1] = y + py * 0.52
+        inside[k] = x - px * 0.14
+        inside[k + 1] = y - py * 0.14
+        inside[j] = x - px
+        inside[j + 1] = y - py
+        x += step * ca
+        y += step * sa
+    }
+    shape(g, if kind == 1 { 0x572466 } else { 0xa83682 }, arm)
+    shape(g, if kind == 1 { 0x881677 } else { 0xf766a6 }, light)
+    shape(g, if kind == 1 { 0x270e45 } else { 0x661059 }, inside)
+    // Fast, two-layer geometry for each ring. Eight edges already give
+    // subcell precision at this scale, so batch the disks by colour.
+    let outer: Vec<f32> = []
+    let inner: Vec<f32> = []
+    let kinds: Vec<u8> = []
+    for i in 0i32..14 {
+        let k = (i * 14 + 2).to_u64()
+        let x1 = inside[k]
+        let y1 = inside[k + 1]
+        let x2 = inside[374 - k]
+        let y2 = inside[375 - k]
+        let rx = (x1 + x2) * 0.5
+        let ry = (y1 + y2) * 0.5
+        let radius = 19.0 - i.to_f64() * 0.96
+        let dx = radius
+        let dy = 0.0
+        for j in 0i32..8 {
+            outer.push((rx + dx).to_f32())
+            outer.push((ry + dy).to_f32())
+            inner.push((rx + dx * 0.53).to_f32())
+            inner.push((ry + dy * 0.53).to_f32())
+            kinds.push(if j == 0 { 0 } else if j == 7 { 0x81 } else { 1 })
+            let nx = (dx - dy) * 0.70710678
+            dy = (dx + dy) * 0.70710678
+            dx = nx
+        }
+    }
+    for part in 0i32..2 {
+        let path: u64 = 0
+        let color = if part == 1 { 0x5e1445 } else if kind == 1 { 0xbb54cc } else { 0xffb296 }
+        let status = if part == 0 {
+            Art.path(outer, kinds, kinds.len().to_i32(), 1, mut path)
+        } else {
+            Art.path(inner, kinds, kinds.len().to_i32(), 1, mut path)
+        }
+        if status == 0 {
+            let _ = Art.set_fill(g.brush, argb(color, 242))
+            let _ = Art.fill_path(g.dc, g.brush, path)
+            let _ = Art.dispose_path(path)
+        }
+    }
+}
+
+priv fn kraken_gold(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    let bob = 19.0 * std.f64.sin(1.36 * t)
+    let head_x = 54.0 * m.x
+    let head_y = 21.0 * m.y + bob - 88.0
+    let eye = std.num.max(0.06, 1.0 - 0.94 * blink(t + 1.14) - 0.12 * m.activity)
+    let _ = Art.smooth(g.dc, 3)
+    glow(g, 0x0054a3, -62.0 * m.x, -102.0, 742.0, 574.0, 36)
+    for i in 0i32..12 {
+        let u = i.to_f64()
+        let x = (u - 5.5) * 91.0 + 16.0 * std.f64.sin(t * 0.77 + u)
+        let dx = 116.0 + 83.0 * std.f64.cos(t * 0.68 + u) - 38.0 * m.x
+        line(g, 0x73e5ff, 14.0 + 51.0 * hash(i, 829), x, -512.0, x + dx, 312.0, 11)
+    }
+    let _ = Art.smooth(g.dc, 4)
+    let kraken = save(g)
+    translate(g, head_x, head_y)
+    for i in 0i32..2 {
+        let side = save(g)
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        scale(g, s, 1.0)
+        let back_arm = save(g)
+        scale(g, 1.0, 0.84)
+        kraken_arm(g, t * 1.11 + 1.47 * s, s * m.x, 1)
+        restore(g, back_arm)
+        kraken_arm(g, t * 1.37 + 1.31 * s, s * m.x, 0)
+        restore(g, side)
+    }
+    // Plush mantle, iridescent freckles and two independent pupils.
+    let head = save(g)
+    rotate(g, m.x * 8.0 + 2.5 * std.f64.sin(t * 1.7))
+    scale(g, 1.0 - bob * 0.001, 1.0 + bob * 0.001)
+    oval(g, 0xee69b9, 0.0, -93.0, 231.0, 238.0, 255)
+    oval(g, 0xad2679, 0.0, -59.0, 224.0, 231.0, 255)
+    oval(g, 0x6e145f, 0.0, 18.0, 228.0, 181.0, 255)
+    oval(g, 0x421041, 0.0, 102.0, 209.0, 111.0, 252)
+    oval(g, 0xff9ac6, -61.0, -253.0, 65.0, 18.0, 154)
+    oval(g, 0xffebe4, -141.0, -219.0, 18.0, 11.0, 220)
+    for i in 0i32..2 {
+        let side = save(g)
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        scale(g, s, 1.0)
+        for j in 0i32..11 {
+            let u = j.to_f64()
+            let a = 0.26 + 0.118 * u
+            let x = (168.0 + 35.0 * hash(j, 21)) * std.f64.sin(a)
+            let y = -121.0 - 112.0 * std.f64.cos(a) + 73.0 * hash(j, 138)
+            let r = 5.0 + 11.0 * hash(j, 12)
+            oval(g, 0xffc3e2, x, y, r, r * 0.86, (146.0 + 96.0 * std.f64.sin(3.0 * t - u * 0.46)).to_i32())
+        }
+        translate(g, 106.0, -9.0)
+        rotate(g, -15.0)
+        oval(g, 0x1b1534, 0.0, 0.0, 100.0, 81.0, 255)
+        curve(g, 0xff548e, 19.0, -96.0, -1.0, -54.0, -114.0, 39.0, -101.0, 99.0, -65.0, 250)
+        scale(g, 1.0, eye)
+        oval(g, 0xe37b3d, 0.0, 0.0, 84.0, 63.0, 255)
+        oval(g, 0xffdb74, 0.0, 11.0, 80.0, 51.0, 255)
+        let tx = 36.0 * s * m.x
+        let ty = 15.0 * m.y
+        oval(g, 0x210e27, tx, ty, 26.0 - 8.0 * m.activity, 49.0, 255)
+        oval(g, 0xffffdf, tx - s * 16.0, ty - 17.0, 15.0, 14.0, 255)
+        oval(g, 0xfffdbb, tx + s * 27.0, ty + 25.0, 9.0, 9.0, 252)
+        restore(g, side)
+    }
+    shape(g, 0x1c0d23, [-31.0, 83.0, 0.0, 54.0, 35.0, 83.0, 0.0, 149.0])
+    shape(g, 0xee915a, [-24.0, 84.0, 1.0, 63.0, 28.0, 86.0, 0.0, 117.0])
+    restore(g, head)
+    for i in 0i32..2 {
+        let side = save(g)
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        scale(g, s, 1.0)
+        kraken_arm(g, t * 1.47 + s, s * m.x, 2)
+        restore(g, side)
+    }
+    restore(g, kraken)
+    // Treasure stays on the seabed as the guardian rises and falls.
+    let chest = save(g)
+    translate(g, -29.0 * m.x, 290.0 - 9.0 * m.y)
+    let light = 0.52 + 0.44 * std.f64.sin(2.86 * t) + 0.45 * m.activity
+    glow(g, 0xff941b, 0.0, -43.0, 385.0, 228.0, (26.0 + 16.0 * light).to_i32())
+    let lid = 8.0 * std.f64.sin(t * 1.74)
+    shape(g, 0xefa44f, [-211.0, -6.0, -245.0, -135.0 + lid, -195.0, -166.0 + lid, 196.0, -174.0 + lid, 245.0, -135.0 + lid, 211.0, -6.0])
+    shape(g, 0x4a1f29, [-192.0, -11.0, -226.0, -125.0 + lid, -188.0, -158.0 + lid, 188.0, -158.0 + lid, 226.0, -125.0 + lid, 192.0, -11.0])
+    glow(g, 0xffb739, 0.0, -63.0, 274.0, 107.0, 74)
+    for k in 0i32..32 {
+        let x = 376.0 * (hash(k, 57) - 0.5)
+        let y = -16.0 - (87.0 - 0.22 * std.f64.abs(x)) * hash(k, 61)
+        oval(g, if k % 3 == 0 { 0xff9817 } else { 0xffed87 }, x, y, 24.0, 13.0, 255)
+        oval(g, 0xffc842, x, y, 17.0, 8.0, 226)
+    }
+    shape(g, 0x833538, [-224.0, -29.0, 224.0, -29.0, 198.0, 142.0, -198.0, 142.0])
+    for i in 0i32..4 {
+        let y = -22.0 + 53.0 * i.to_f64()
+        line(g, if i % 3 == 0 { 0xffca58 } else { 0x4b2130 }, 11.0, -219.0 + 6.0 * i.to_f64(), y, 219.0 - 6.0 * i.to_f64(), y, 255)
+        let x = if i < 2 { 201.0 - 61.0 * i.to_f64() } else { -201.0 + 61.0 * (i - 2).to_f64() }
+        line(g, 0xffb83f, 23.0, x, -25.0, x * 0.87, 133.0, 255)
+    }
+    shape(g, 0xffe577, [-51.0, -29.0, 51.0, -29.0, 43.0, 54.0, 0.0, 94.0, -43.0, 54.0])
+    oval(g, 0x26101e, 0.0, 13.0, 17.0, 18.0, 255)
+    line(g, 0x26101e, 15.0, 0.0, 13.0, 0.0, 53.0, 255)
+    for k in 0i32..12 {
+        let v = frac(t * 0.48 + hash(k, 63))
+        ink_star(g, (hash(k, 17) - 0.5) * 412.0, -34.0 - v * 163.0, (10.0 + 19.0 * hash(k, 733)) * std.f64.sin(3.1415 * v), 0xffffbd)
+    }
+    restore(g, chest)
+    for j in 0i32..28 {
+        let f = frac(hash(j, 821) - t * (0.068 + 0.048 * hash(j, 36)))
+        let x = (if j % 2 == 0 { 1.0 } else { -1.0 }) * (276.0 + 353.0 * hash(j, 12)) + 26.0 * std.f64.sin(2.28 * t + j.to_f64())
+        let y = f * 1000.0 - 500.0
+        let rad = 6.0 + 19.0 * hash(j, 30)
+        let a = std.f64.sin(3.14159 * f)
+        oval(g, 0x86ddff, x, y, rad, rad, (151.0 * a).to_i32())
+        oval(g, 0x0c3255, x + 1.0, y + 2.0, rad * 0.76, rad * 0.75, (239.0 * a).to_i32())
+        oval(g, 0xc7ffff, x - rad * 0.42, y - rad * 0.44, 4.0, 4.0, (248.0 * a).to_i32())
+    }
+}
+
+// Telescoping flight vanes. A side banks toward the cursor and its
+// individual panels follow the leading plate with a small delay.
+priv fn aether_vanes(g: Brushwork, m: Motion, side: f64) needs { Art } {
+    let t = m.time
+    for k in 0i32..5 {
+        let blade = save(g)
+        let u = k.to_f64()
+        let beat = std.f64.sin(t * 1.83 + u * 0.43)
+        let span = 0.87 + 0.042 * u + 0.038 * beat + 0.077 * m.activity
+        translate(g, 152.0 + 10.0 * u, 144.0 - 25.0 * u)
+        rotate(g, 24.0 - 16.3 * u + 7.0 * beat + 6.0 * side * m.x - 2.3 * u * m.activity)
+        scale(g, span, 1.0)
+        shape(g, 0x131939, [-56.0, -59.0, 169.0, -111.0, 452.0, -57.0, 398.0, -23.0, 212.0, 57.0, 33.0, 79.0])
+        shape(g, 0x364177, [20.0, 21.0, 149.0, -86.0, 453.0, -56.0, 321.0, -11.0, 179.0, 21.0])
+        shape(g, 0xf4f6ff, [25.0, -25.0, 168.0, -106.0, 457.0, -58.0, 228.0, -62.0, 89.0, -15.0])
+        shape(g, 0x93aec6, [89.0, -15.0, 228.0, -62.0, 454.0, -58.0, 274.0, -34.0, 146.0, -7.0])
+        shape(g, 0x0adcea, [232.0, -4.0, 413.0, -47.0, 329.0, -9.0, 137.0, 34.0])
+        let burn = 0.55 + 0.21 * beat + 0.44 * m.activity
+        let length = (72.0 + u * 8.0) * burn
+        line(g, 0xcfffff, 8.0, 266.0, -4.0, 410.0, -47.0, (255.0 * burn).to_i32())
+        shape(g, 0x068bbc, [388.0, -39.0, 412.0, -47.0, 354.0 + length, 52.0 + length, 365.0, 21.0])
+        shape(g, 0x9afcff, [383.0, -23.0, 397.0, -21.0, 363.0 + length * 0.76, 37.0 + length])
+        line(g, 0x5b698e, 7.0, 304.0, -81.0, 284.0, -37.0, 221)
+        restore(g, blade)
+    }
+}
+
+priv fn aether_wing(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    let heave = 18.0 * std.f64.sin(t * 1.83)
+    let flux = 0.6 + 0.22 * std.f64.sin(t * 3.66) + 0.44 * m.activity
+    let _ = Art.smooth(g.dc, 3)
+    glow(g, 0x7032d9, -68.0 * m.x, 18.0, 625.0, 516.0, 28)
+    let _ = Art.smooth(g.dc, 4)
+    // Radial dust drifts outwards from a vanishing point behind the pilot.
+    for i in 0i32..93 {
+        let v = frac(0.36 * t + hash(i, 16))
+        let a = hash(i, 32) * 6.2831853
+        let x = std.f64.cos(a) * 872.0
+        let y = std.f64.sin(a) * 578.0
+        let r = 0.24 + v * v
+        let h = r + 0.015 + v * (0.075 + 0.12 * m.activity)
+        line(g, 0xdfafff, 2.7 + 3.0 * hash(i, 61), r * x - 84.0 * m.x, r * y - 66.0 * m.y, h * x - 84.0 * m.x, h * y - 66.0 * m.y, (188.0 * std.f64.sin(3.14159 * v)).to_i32())
+    }
+    let mech = save(g)
+    translate(g, m.x * 56.0, m.y * 42.0 + heave)
+    scale(g, 0.94, 0.94)
+    rotate(g, 6.0 * m.x + 1.8 * std.f64.cos(1.24 * t))
+    for k in 0i32..2 {
+        let side = save(g)
+        let s = if k == 0 { 1.0 } else { -1.0 }
+        scale(g, s, 1.0)
+        aether_vanes(g, m, s)
+        restore(g, side)
+    }
+    // Chest bracing, collared shoulder joints and paired intake grilles.
+    for k in 0i32..2 {
+        let side = save(g)
+        scale(g, if k == 0 { 1.0 } else { -1.0 }, 1.0)
+        shape(g, 0x0c0d26, [-3.0, -102.0, 214.0, -73.0, 345.0, 22.0, 285.0, 179.0, 226.0, 314.0, 105.0, 412.0, -2.0, 420.0])
+        shape(g, 0x212d56, [-4.0, 86.0, 97.0, 136.0, 277.0, 63.0, 215.0, 286.0, 99.0, 391.0, -2.0, 395.0])
+        shape(g, 0xafbfd7, [72.0, 186.0, 134.0, 124.0, 272.0, 60.0, 240.0, 183.0, 118.0, 278.0])
+        shape(g, 0xf7fbff, [81.0, 180.0, 131.0, 121.0, 247.0, 80.0, 172.0, 123.0, 112.0, 177.0])
+        shape(g, 0x16182d, [114.0, 184.0, 162.0, 140.0, 226.0, 119.0, 213.0, 172.0, 143.0, 231.0])
+        for i in 0i32..3 {
+            let x = i.to_f64() * 24.0
+            line(g, 0x54dafa, 9.0, 136.0 + x, 172.0 - x * 0.65, 150.0 + x, 202.0 - x * 0.74, (217.0 * flux).to_i32())
+        }
+        shape(g, 0x405790, [230.0, 121.0, 310.0, 99.0, 337.0, 217.0, 259.0, 328.0, 227.0, 294.0])
+        shape(g, 0xf2f3ff, [286.0, 140.0, 311.0, 135.0, 330.0, 213.0, 258.0, 318.0, 302.0, 214.0])
+        shape(g, 0xeff4ff, [146.0, -25.0, 289.0, -66.0, 389.0, -1.0, 341.0, 133.0, 296.0, 93.0, 241.0, 52.0, 178.0, 84.0])
+        shape(g, 0x6a83a6, [177.0, 30.0, 286.0, -14.0, 386.0, -1.0, 342.0, 132.0, 228.0, 60.0, 180.0, 84.0])
+        shape(g, 0x1b2754, [250.0, 20.0, 364.0, 11.0, 327.0, 94.0, 294.0, 64.0])
+        line(g, 0xfabe57, 14.0, 282.0, 32.0, 341.0, 27.0, 255)
+        shape(g, 0x5970a0, [31.0, 329.0, 183.0, 247.0, 124.0, 347.0, 70.0, 383.0])
+        line(g, 0x55e2ff, 12.0, 146.0, 304.0, 108.0, 357.0, 238)
+        restore(g, side)
+    }
+    // Gyroscopic reactor rings counter-rotate inside the breastplate.
+    let core = save(g)
+    translate(g, 0.0, 225.0)
+    oval(g, 0x070f2b, 0.0, 0.0, 109.0, 103.0, 255)
+    glow(g, 0x26cfff, 0.0, 0.0, 134.0, 127.0, (53.0 * flux).to_i32())
+    rotate(g, 31.0 * t)
+    for i in 0i32..8 {
+        shape(g, 0x9af6ff, [-38.0, -97.0, 33.0, -97.0, 20.0, -78.0, -31.0, -78.0])
+        rotate(g, 45.0)
+    }
+    rotate(g, -83.0 * t)
+    let r = 53.0 + 13.0 * flux
+    shape(g, 0x2ddfff, [0.0, -r, r, 0.0, 0.0, r, -r, 0.0])
+    ink_star(g, 0.0, 0.0, 54.0, 0xf0ffff)
+    restore(g, core)
+    // The brow and optics swivel independently of the torso.
+    let face = save(g)
+    translate(g, 43.0 * m.x, 23.0 * m.y - 69.0 - 0.33 * heave)
+    rotate(g, -11.0 * m.x)
+    shape(g, 0x101127, [-214.0, -99.0, -124.0, -212.0, 0.0, -261.0, 126.0, -212.0, 213.0, -99.0, 166.0, 109.0, 47.0, 195.0, -47.0, 195.0, -165.0, 110.0])
+    for side in 0i32..2 {
+        let side_view = save(g)
+        let s = if side == 0 { -1.0 } else { 1.0 }
+        scale(g, s * (1.0 - 0.128 * s * m.x), 1.0)
+        shape(g, 0x9eaccb, [0.0, -254.0, 122.0, -212.0, 198.0, -121.0, 167.0, -60.0, 26.0, -12.0, -3.0, -95.0])
+        shape(g, 0xe6ebff, [12.0, -247.0, 114.0, -205.0, 194.0, -119.0, 101.0, -169.0, 30.0, -134.0])
+        shape(g, 0x163264, [136.0, -116.0, 192.0, -136.0, 256.0, -252.0, 231.0, -13.0, 177.0, 53.0, 157.0, -43.0])
+        shape(g, 0x10c6fb, [202.0, -111.0, 243.0, -224.0, 220.0, -29.0, 201.0, -17.0])
+        shape(g, 0x758bae, [134.0, -4.0, 190.0, -60.0, 202.0, 101.0, 70.0, 173.0, 106.0, 83.0])
+        shape(g, 0xf4f4ff, [134.0, 16.0, 163.0, -19.0, 152.0, 86.0, 67.0, 170.0, 101.0, 71.0])
+        shape(g, 0x344674, [36.0, 74.0, 112.0, 29.0, 77.0, 128.0, 14.0, 173.0])
+        shape(g, 0x00cef5, [13.0, 11.0, 146.0, -47.0, 105.0, 30.0, 52.0, 58.0])
+        shape(g, 0xe2ffff, [32.0, 14.0, 129.0, -26.0, 109.0, -2.0, 52.0, 33.0])
+        glow(g, 0x00dbff, 89.0, 0.0, 125.0, 63.0, (24.0 * flux).to_i32())
+        shape(g, 0xfbb454, [12.0, -49.0, 34.0, -118.0, 134.0, -151.0, 281.0, -307.0, 203.0, -145.0, 112.0, -56.0, 42.0, -36.0])
+        shape(g, 0xfff4bb, [25.0, -89.0, 122.0, -124.0, 271.0, -294.0, 154.0, -124.0, 109.0, -89.0])
+        restore(g, side_view)
+    }
+    shape(g, 0x28284c, [-60.0, -135.0, 0.0, -299.0, 60.0, -136.0, 0.0, -6.0])
+    shape(g, 0x06c6de, [0.0, -216.0, 34.0, -128.0, 0.0, -59.0, -36.0, -129.0])
+    ink_star(g, 0.0, -133.0, 31.0 + flux * 11.0, 0xc1ffff)
+    shape(g, 0xd26931, [-49.0, 84.0, 0.0, 25.0, 49.0, 84.0, 0.0, 191.0])
+    shape(g, 0xffcd61, [-49.0, 84.0, 0.0, 25.0, 0.0, 184.0])
+    restore(g, face)
+    restore(g, mech)
+}
+
+// Fur and the rows of ventral scutes are attached to a travelling spine.
+// The normals rotate with the neck, keeping the fins tangent through turns.
+priv fn cloud_spine(g: Brushwork, m: Motion, x0: f64, y0: f64) needs { Art } {
+    let t = m.time
+    let body: Vec<f64> = Vec.filled(388, 0.0)
+    let belly: Vec<f64> = Vec.filled(388, 0.0)
+    let crest: Vec<f64> = Vec.filled(388, 0.0)
+    let last_x = 0.0
+    let last_y = 0.0
+    for j in 0i32..98 {
+        let u = 1.0 - j.to_f64() / 96.0
+        let a = 4.37 * u
+        let wave = 1.67 * t - 11.7 * u
+        let x = 67.0 - 442.0 * std.f64.sin(a) + 40.0 * std.f64.sin(wave) + x0 * (1.0 - u)
+        let y = 32.0 - 219.0 * std.f64.cos(u * 3.95) + (33.0 + 56.0 * u * u) * std.f64.cos(wave) + y0 * (1.0 - u)
+        if j > 0 {
+            let dx = last_x - x
+            let dy = last_y - y
+            let r = 104.0 - 80.0 * u * u + 9.0 * std.f64.cos(wave + 2.6)
+            let inv = r / std.num.max(0.1, std.f64.sqrt(dx * dx + dy * dy))
+            let nx = -dy * inv
+            let ny = dx * inv
+            let k = (194 - 2 * j).to_u64()
+            let b = 386 - k
+            body[k] = x + nx
+            body[k + 1] = y + ny
+            body[b] = x - nx
+            body[b + 1] = y - ny
+            belly[k] = x - 0.45 * nx
+            belly[k + 1] = y - 0.45 * ny
+            belly[b] = x - nx * 0.99
+            belly[b + 1] = y - ny * 0.99
+            crest[k] = x + nx * 0.97
+            crest[k + 1] = y + ny * 0.97
+            crest[b] = x + nx * 0.58
+            crest[b + 1] = y + ny * 0.58
+            if j % 3 == 0 {
+                let f = 1.66 + 0.32 * std.f64.sin(t * 3.24 - 18.0 * u)
+                shape(g, 0x22bcea, [x + 0.52 * nx + ny * 0.43, y + 0.52 * ny - nx * 0.43, x + nx * f + 0.97 * ny, y + ny * f - 0.97 * nx, x + nx * 1.09, y + ny * 1.09, x + nx * 0.59 - ny * 0.4, y + ny * 0.59 + nx * 0.4])
+                line(g, 0xb2ffff, 6.0, x + nx * 0.9, y + ny * 0.9, x + nx * f + 0.97 * ny, y + ny * f - 0.97 * nx, 219)
+            }
+        }
+        last_x = x
+        last_y = y
+    }
+    shape(g, 0x123978, body)
+    shape(g, 0x257ec5, crest)
+    shape(g, 0xffc575, belly)
+    for j in 0i32..32 {
+        let k = (j * 6).to_u64()
+        let b = 386 - k
+        line(g, 0xaf5747, 7.0, belly[k], belly[k + 1], belly[b], belly[b + 1], 239)
+        let ax = (belly[k] + crest[b]) * 0.5
+        let ay = (belly[k + 1] + crest[b + 1]) * 0.5
+        let tx = crest[b] - belly[k]
+        let ty = crest[b + 1] - belly[k + 1]
+        let pulse = 0.5 + 0.5 * std.f64.sin(3.7 * t - j.to_f64() * 0.67)
+        shape(g, if j % 2 == 0 { 0x137ccc } else { 0x1a569b }, [crest[b], crest[b + 1], ax + ty * 0.43, ay - tx * 0.43, belly[k], belly[k + 1], ax - ty * 0.31, ay + tx * 0.31])
+        line(g, 0x8efffb, 7.0, crest[b], crest[b + 1], ax + ty * 0.43, ay - tx * 0.43, (128.0 + 125.0 * pulse).to_i32())
+        oval(g, 0xb2ffff, ax, ay, 8.0, 8.0, (241.0 * pulse).to_i32())
+    }
+}
+
+priv fn sky_dragon(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    let x0 = 58.0 * m.x + 12.0 * std.f64.cos(t * 1.56)
+    let y0 = 39.0 * m.y + 17.0 * std.f64.sin(1.67 * t)
+    let _ = Art.smooth(g.dc, 3)
+    glow(g, 0xd72942, -67.0 * m.x, 4.0, 616.0, 517.0, 27)
+    let _ = Art.smooth(g.dc, 4)
+    oval(g, 0xcb3039, -62.0 * m.x, -16.0 * m.y, 315.0, 315.0, 247)
+    oval(g, 0xf76839, -62.0 * m.x, -16.0 * m.y, 303.0, 303.0, 223)
+    for k in 0i32..16 {
+        let u = k.to_f64()
+        let x = (hash(k, 8) - 0.5) * 947.0 + 104.0 * std.f64.sin(t * 0.42 + u)
+        let y = -324.0 + 43.0 * u
+        let w = 96.0 + 153.0 * hash(k, 781)
+        oval(g, 0x78133d, x, y, w, 19.0, 153)
+        oval(g, 0xf5a068, x - 24.0, y - 14.0, w * 0.81, 6.0, 168)
+    }
+    for i in 0i32..49 {
+        let f = frac(hash(i, 93) - t * (0.038 + 0.082 * hash(i, 16)))
+        let x = (f - 0.5) * 1540.0
+        let y = (hash(i, 163) - 0.5) * 841.0 + 13.0 * std.f64.sin(5.38 * f + t)
+        let k = 0.5 + 0.45 * std.f64.sin(t * 2.28 + i.to_f64())
+        let a = std.f64.sin(f * 3.14159)
+        line(g, 0xffb365, 4.2, x, y, x + 92.0 * k, y - 12.0 * k, (172.0 * a).to_i32())
+        ink_star(g, x, y, (10.0 + 14.0 * k) * a, 0xffeaba)
+    }
+    cloud_spine(g, m, x0, y0)
+    let face = save(g)
+    translate(g, 103.0 + x0, -101.0 + y0)
+    rotate(g, 6.0 + 8.0 * m.y + 3.4 * std.f64.cos(t * 1.63))
+    // Swept antlers and a double row of streamers around the ears.
+    let flow = std.f64.sin(t * 2.36)
+    for i in 0i32..2 {
+        let horn = save(g)
+        translate(g, 71.0 * i.to_f64(), -18.0 * i.to_f64())
+        rotate(g, i.to_f64() * 12.0)
+        scale(g, 0.92, 0.72)
+        shape(g, 0xf8b356, [-24.0, -86.0, -165.0, -192.0, -257.0, -211.0, -367.0, -282.0, -297.0, -218.0, -403.0, -237.0, -330.0, -196.0, -221.0, -171.0, -264.0, -129.0, -191.0, -151.0, -92.0, -56.0])
+        line(g, 0xffefb4, 11.0, -257.0, -210.0, -162.0, -186.0, 255)
+        line(g, 0xffec96, 8.0, -161.0, -187.0, -44.0, -97.0, 255)
+        restore(g, horn)
+    }
+    for i in 0i32..10 {
+        let f = i.to_f64() / 9.0
+        let y = -96.0 + 237.0 * f
+        let tip = 41.0 * std.f64.sin(t * 2.51 - f * 6.4) + 184.0 * f
+        let x = -341.0 + 142.0 * f
+        shape(g, if i % 2 == 0 { 0x147ab8 } else { 0x0abceb }, [9.0, y - 58.0, x * 0.55, y - 61.0, x, tip - 129.0, x + 64.0, y - 18.0, x - 32.0, tip - 22.0, x * 0.44, y + 36.0, 5.0, y + 57.0])
+        curve(g, 0xd4ffff, 8.0, -37.0, y - 46.0, -193.0, y - 47.0, x + 69.0, tip - 52.0, x, tip - 129.0, 239)
+    }
+    let jaw = 24.0 + 13.0 * std.f64.sin(t * 2.24) + 31.0 * m.activity
+    shape(g, 0x230c27, [-77.0, 22.0, 215.0, 21.0, 283.0, 84.0, 241.0, 106.0 + jaw, 194.0, 146.0 + jaw, 41.0, 119.0 + jaw])
+    shape(g, 0x992536, [34.0, 83.0, 215.0, 108.0 + jaw, 62.0, 116.0 + jaw])
+    for i in 0i32..6 {
+        let x = 70.0 + 28.0 * i.to_f64()
+        let h = if i == 5 { 48.0 } else { 19.0 }
+        shape(g, 0xffedb5, [x, 57.0, x + 22.0, 61.0, x + 7.0, 67.0 + h])
+        shape(g, 0xfff6bc, [x, 128.0 + jaw, x + 24.0, 132.0 + jaw, x + 19.0, 116.0 + jaw - h])
+    }
+    shape(g, 0x0aa9e0, [-64.0, 63.0, 47.0, 119.0 + jaw, 204.0, 117.0 + jaw, 261.0, 88.0 + jaw, 246.0, 148.0 + jaw, 124.0, 175.0 + jaw, 9.0, 155.0 + jaw])
+    shape(g, 0xb7fff2, [4.0, 127.0 + jaw, 197.0, 124.0 + jaw, 241.0, 108.0 + jaw, 213.0, 143.0 + jaw, 93.0, 158.0 + jaw])
+    shape(g, 0x145f9d, [-149.0, -93.0, -35.0, -135.0, 74.0, -97.0, 120.0, -25.0, 205.0, 7.0, 239.0, -13.0, 300.0, 21.0, 266.0, 83.0, 105.0, 62.0, 36.0, 83.0, -51.0, 105.0, -148.0, 53.0])
+    shape(g, 0x13caed, [-114.0, -98.0, 44.0, -119.0, 109.0, -31.0, 192.0, 10.0, 241.0, -12.0, 282.0, 16.0, 234.0, 55.0, 130.0, 27.0, 71.0, -12.0, -66.0, 1.0])
+    shape(g, 0x061228, [43.0, -41.0, 100.0, -6.0, 75.0, 37.0, -7.0, 22.0, -68.0, -39.0])
+    let eye = save(g)
+    translate(g, 39.0, 1.0)
+    scale(g, 1.0, 1.0 - 0.98 * blink(t + 1.87))
+    shape(g, 0xffdf65, [-78.0, -26.0, 12.0, -29.0, 47.0, -5.0, 29.0, 24.0, -29.0, 14.0])
+    oval(g, 0x271628, 13.0 + m.x * 12.0, m.y * 8.0, 12.0, 24.0, 255)
+    oval(g, 0xfffede, 24.0 + m.x * 12.0, m.y * 8.0 - 8.0, 7.0, 7.0, 255)
+    restore(g, eye)
+    shape(g, 0xe2fffc, [-167.0, -119.0, -59.0, -72.0, -109.0, -127.0, 48.0, -66.0, 105.0, -6.0, 30.0, -33.0, -61.0, -33.0])
+    shape(g, 0x14233b, [230.0, 6.0, 275.0, 15.0, 248.0, 34.0, 219.0, 34.0])
+    line(g, 0xd6ffff, 11.0, 139.0, 62.0, 248.0, 82.0, 255)
+    for i in 0i32..2 {
+        let u = i.to_f64()
+        let a = 259.0 + 113.0 * u + 69.0 * flow
+        let y = 164.0 - 437.0 * u + 46.0 * std.f64.cos(t * 1.74 + u)
+        curve(g, 0xffdb91, 9.0, 237.0, 49.0, 331.0, 89.0, a, y + 42.0, 73.0, y, 244)
+        curve(g, 0xffdb91, 5.0, 73.0, y, -93.0, y - 16.0, -201.0, y + 116.0 * flow, -488.0, y + 91.0, 236)
+    }
+    restore(g, face)
+    let px = 533.0 + m.x * 94.0 + 23.0 * std.f64.cos(1.33 * t)
+    let py = -16.0 + m.y * 156.0 + 42.0 * std.f64.sin(t * 1.64)
+    glow(g, 0xffbc35, px, py, 162.0, 162.0, 61)
+    oval(g, 0xffdc74, px, py, 51.0, 51.0, 255)
+    oval(g, 0xfff9df, px - 8.0, py - 8.0, 38.0, 38.0, 255)
+    ink_star(g, px - 19.0, py - 21.0, 67.0 + 18.0 * flow, 0xffffff)
+}

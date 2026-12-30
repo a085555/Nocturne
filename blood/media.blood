@@ -1,0 +1,204 @@
+namespace nocturne
+
+// Only the preview and the applied source may be resident. A single
+// immutable decoded timeline can be shared by every monitor and preview.
+priv struct Resident { id: i32, image: Media }
+priv fn has_media(lib: Library, id: i32) -> bool {
+    for entry in lib.imports { if entry.id == id { return true } }
+    false
+}
+priv fn retain_media(mut lib: Library, id: i32, move image: Media, protect: i32) {
+    let item = Resident { id, image }
+    if lib.imports.len() < 2 { lib.imports.push(move item) }
+    else {
+        let at: u64 = if lib.imports[0].id == protect { 1 } else { 0 }
+        lib.imports[at] = move item
+    }
+}
+
+priv fn timeline(ends: [i32], duration: i32, seconds: f64) -> i32 {
+    if duration <= 0 || ends.len() < 2 { return 0 }
+    let ms = ((seconds * 1000.0).to_i64() % duration.to_i64()).to_i32()
+    let left: u64 = 0
+    let right = ends.len() - 1
+    while left < right {
+        let mid = (left + right) / 2
+        if ms < ends[mid] { right = mid } else { left = mid + 1 }
+    }
+    left.to_i32()
+}
+priv fn frame_at(lib: Library, o: Options, time: f64) -> i32 {
+    for entry in lib.imports {
+        if entry.id != o.media { continue }
+        if o.effect == 1 { return std.num.clamp(o.still.to_i32(), 0, entry.image.ends.len().to_i32() - 1) }
+        return timeline(entry.image.ends, entry.image.duration, time)
+    }
+    0
+}
+
+@derive(Copy)
+priv struct Camera { scale: f64, dx: f64, dy: f64, wave: f64, phase: f64, half_w: f64, half_h: f64 }
+priv fn camera(o: Options, m: Motion, w: i32, h: i32, image: Media) -> Camera {
+    let cw = o.crop.width.to_f64()
+    let ch = o.crop.height.to_f64()
+    let fixed = cw > 0.0 && ch > 0.0
+    let ratio = if fixed { std.num.min(w.to_f64() / cw, h.to_f64() / ch) } else { 1.0 }
+    let width = if fixed { ratio * cw } else { w.to_f64() }
+    let height = if fixed { ratio * ch } else { h.to_f64() }
+    let rx = image.width.to_f64() / width
+    let ry = image.height.to_f64() / height
+    let fit = (if o.crop.fill { std.num.min(rx, ry) } else { std.num.max(rx, ry) }) * 100.0 / o.crop.zoom.to_f64()
+    let t = m.time
+    let zoom = if o.effect == 2 { 1.12 } else if o.effect == 3 { 1.08 - 0.08 * std.f64.cos(t * 0.55) } else if o.effect == 4 { 1.03 } else { 1.0 }
+    let steer = if o.track { 0.027 } else { 0.0 }
+    let pan = if o.effect == 2 { 0.024 * std.f64.sin(t * 0.49) + steer * m.x } else { 0.0 }
+    let tilt = if o.effect == 2 { 0.019 * std.f64.sin(t * 0.34) + steer * m.y } else { 0.0 }
+    let scale = fit / zoom
+    Camera { scale, half_w: width * 0.5, half_h: height * 0.5, dx: image.width.to_f64() * (0.5 + pan) - o.crop.x.to_f64() * 0.005 * scale * width,
+        dy: image.height.to_f64() * (0.5 + tilt) - o.crop.y.to_f64() * 0.005 * scale * height,
+        wave: if o.effect == 4 { 0.009 * image.width.to_f64() } else { 0.0 }, phase: t * 2.35 }
+}
+priv fn sidestep(cam: Camera, y: f64, h: i32) -> f64 {
+    if cam.wave == 0.0 { return 0.0 }
+    let d = (y - h.to_f64() * 0.5) / (2.0 * cam.half_h) + 0.5
+    cam.wave * (std.f64.sin(34.0 * d - cam.phase) + 0.4 * std.f64.sin(51.0 * d + cam.phase * 0.71))
+}
+
+// Composite onto the black wallpaper before computing edge strength.
+@overflow(wrap)
+priv fn on_black(argb: u32) -> i32 {
+    let a = argb >> 24
+    if a == 255 { return (argb & 0xffffff).to_i32() }
+    if a == 0 { return 0 }
+    ((((argb & 0xff00ff) * (a + 1) >> 8) & 0xff00ff) | (((argb & 0xff00) * (a + 1) >> 8) & 0xff00)).to_i32()
+}
+
+// Interpolate in premultiplied colour on moving camera shots. Quantising
+// offsets to a source pixel made small lettering jump on slow zooms.
+@overflow(wrap)
+priv fn mix_ink(a: u32, b: u32, t: u32) -> u32 {
+    let rb = (a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t
+    let g = (a & 0xff00) * (256 - t) + (b & 0xff00) * t
+    ((rb >> 8) & 0xff00ff) | ((g >> 8) & 0xff00)
+}
+priv fn smooth_sample(data: [u32], offset: i32, w: i32, h: i32, x: f64, y: f64) -> i32 {
+    let u = std.num.clamp(x - 0.5, 0.0, (w - 1).to_f64())
+    let v = std.num.clamp(y - 0.5, 0.0, (h - 1).to_f64())
+    let left = u.to_i32()
+    let top = v.to_i32()
+    let a = offset + top * w + left
+    let b = if left + 1 < w { a + 1 } else { a }
+    let next = if top + 1 < h { w } else { 0 }
+    let tx = ((u - left.to_f64()) * 256.0).to_u32()
+    let ty = ((v - top.to_f64()) * 256.0).to_u32()
+    let p = mix_ink(on_black(data[a.to_u64()]).to_u32(), on_black(data[b.to_u64()]).to_u32(), tx)
+    let q = mix_ink(on_black(data[(a + next).to_u64()]).to_u32(), on_black(data[(b + next).to_u64()]).to_u32(), tx)
+    mix_ink(p, q, ty).to_i32()
+}
+priv fn contrasts(c: i32, key: i32) -> bool {
+    let r = (c >> 16) - (key >> 16)
+    let g = ((c >> 8) & 255) - ((key >> 8) & 255)
+    let b = (c & 255) - (key & 255)
+    // Compare both chroma and brightness so shadows stay with the subject.
+    r * r + g * g + b * b + (r - g) * (r - g) + (g - b) * (g - b) > 10100
+}
+priv fn border_ink(image: Media) -> i32 {
+    let w = image.width - 1
+    let h = image.height - 1
+    let r: i32 = 0
+    let g: i32 = 0
+    let b: i32 = 0
+    for n in 0i32..32 {
+        let x = if n < 16 { n % 8 * w / 7 } else if n < 24 { 0 } else { w }
+        let y = if n >= 16 { n % 8 * h / 7 } else if n < 8 { 0 } else { h }
+        let c = on_black(image.pixels[(y * image.width + x).to_u64()])
+        r += c >> 16
+        g += (c >> 8) & 255
+        b += c & 255
+    }
+    (r / 32 << 16) | (g / 32 << 8) | (b / 32)
+}
+
+priv fn sample_image(lib: Library, o: Options, m: Motion, x: i32, y: i32) -> i32 {
+    for entry in lib.imports {
+        if entry.id != o.media { continue }
+        let cam = camera(o, m, 1600, 900, entry.image)
+        let yy = (y - 68).to_f64() * 900.0 / 395.0
+        if std.f64.abs(yy - 450.0) > cam.half_h || std.f64.abs((x - 28).to_f64() * 1600.0 / 704.0 - 800.0) > cam.half_w { return -1 }
+        let u = cam.dx + ((x - 28).to_f64() * 1600.0 / 704.0 - 800.0) * cam.scale + sidestep(cam, yy, 900)
+        let v = cam.dy + (yy - 450.0) * cam.scale
+        if u < 0.0 || v < 0.0 || u >= entry.image.width.to_f64() || v >= entry.image.height.to_f64() { return -1 }
+        let base = frame_at(lib, o, m.time) * entry.image.height * entry.image.width
+        return on_black(entry.image.pixels[(base + v.to_i32() * entry.image.width + u.to_i32()).to_u64()])
+    }
+    -1
+}
+
+// Subcell samples retain horizontal, vertical and diagonal contours. Pan and
+// ripple are evaluated per scanline, independent of the GIF playback clock.
+priv fn ascii_media(mut pixels: [u32], grid: Grid, image: Media, o: Options, frame_id: i32, m: Motion) {
+    let w = image.width
+    let h = image.height
+    let offset = w * h * frame_id
+    let cam = camera(o, m, grid.width, grid.height, image)
+    if o.crop.style < 0 {
+        show_source(mut pixels, grid, image, offset, cam)
+        return
+    }
+    let clip_x = grid.cw.to_f64() * cam.scale * 0.25
+    let clip_y = grid.ch.to_f64() * cam.scale * 0.25
+    let key = if o.sample < 0 { border_ink(image) } else { o.sample }
+    let exposure = o.brightness.to_f64() * 0.01
+    let contrast = o.contrast.to_f64() * 0.01
+    for j in 0..grid.rows {
+        let cy = (j.to_f64() - (grid.rows - 1).to_f64() * 0.5) * grid.ch.to_f64()
+        if std.f64.abs(cy) >= cam.half_h { continue }
+        let v = cy * cam.scale + cam.dy
+        if v < 0.0 || v >= h.to_f64() { continue }
+        let y0 = offset + std.num.max(0.0, v - clip_y).to_i32() * w
+        let y1 = offset + std.num.min(h - 1, (v + clip_y).to_i32()) * w
+        let start = cam.dx - (grid.cols - 1).to_f64() * 2.0 * clip_x + sidestep(cam, cy + grid.height.to_f64() * 0.5, grid.height)
+        for i in 0..grid.cols {
+            if std.f64.abs(i.to_f64() - (grid.cols - 1).to_f64() * 0.5) * grid.cw.to_f64() > cam.half_w { continue }
+            let u = start + i.to_f64() * 4.0 * clip_x
+            if u < 0.0 || u >= w.to_f64() { continue }
+            let x0 = std.num.max(0.0, u - clip_x).to_i32()
+            let x1 = std.num.min(w - 1, (u + clip_x).to_i32())
+            let (p, q, r, s) = if o.effect >= 2 {
+                (smooth_sample(image.pixels, offset, w, h, u - clip_x, v - clip_y),
+                 smooth_sample(image.pixels, offset, w, h, u + clip_x, v - clip_y),
+                 smooth_sample(image.pixels, offset, w, h, u - clip_x, v + clip_y),
+                 smooth_sample(image.pixels, offset, w, h, u + clip_x, v + clip_y))
+            } else {
+                (on_black(image.pixels[(y0 + x0).to_u64()]), on_black(image.pixels[(y0 + x1).to_u64()]),
+                 on_black(image.pixels[(y1 + x0).to_u64()]), on_black(image.pixels[(y1 + x1).to_u64()]))
+            }
+            let red = ((p >> 16) + (q >> 16) + (r >> 16) + (s >> 16)) >> 2
+            let green = (((p >> 8) & 255) + ((q >> 8) & 255) + ((r >> 8) & 255) + ((s >> 8) & 255)) >> 2
+            let blue = ((p & 255) + (q & 255) + (r & 255) + (s & 255)) >> 2
+            let peak = std.num.max(red, std.num.max(green, blue))
+            if peak == 0 { continue }
+            let value = (0.48 * peak.to_f64() + 0.13 * red.to_f64() + 0.31 * green.to_f64() + 0.08 * blue.to_f64()) / 255.0
+            let bright = sat(((value - 0.42) * contrast + 0.42) * exposure)
+            if bright < 0.014 { continue }
+            let ink = std.f64.sqrt(bright) * (0.73 + 0.27 * bright)
+            let gain = (0.34 + 0.87 * ink) / peak.to_f64()
+            let color = rgb(red.to_f64() * gain, green.to_f64() * gain, blue.to_f64() * gain)
+            let primary = grid.tint == 0 || grid.scope_id == 1 || contrasts((red << 16) | (green << 8) | blue, key) == (o.sample < 0)
+            let ch = custom_glyph(o.crop.style, p, q, r, s, ink, 0.25 + 0.42 * hash(i, j))
+            mark_role(mut pixels, grid, i, j, ch, color, (ink * 11.0).to_i32(), primary)
+        }
+    }
+}
+
+test "variable frame delays loop and skip directly to the right frame" {
+    let ends: Vec<i32> = [70, 210, 430]
+    assert timeline(ends, 430, 0.069) == 0
+    assert timeline(ends, 430, 0.070) == 1
+    assert timeline(ends, 430, 0.311) == 2
+    assert timeline(ends, 430, 0.431) == 0
+    assert timeline([0], 0, 2.0) == 0
+    assert smooth_sample([0xff000000, 0xffffffff], 0, 2, 1, 1.0, 0.5) == 0x7f7f7f
+    assert on_black(0x003412fe) == 0
+    assert on_black(0xff123456) == 0x123456
+}

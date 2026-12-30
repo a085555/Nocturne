@@ -1,6 +1,6 @@
 # Nocturne for Windows x64
 
-Blood is the default edition of Nocturne. [Download the Windows executable](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe). It contains the 15 public scenes, a live gallery, seven palettes, cursor interaction, per-display fitting, full-screen preview and a tray menu. The renderer, Windows integration, UI and resource packer are Blood code. The skull geometry and icon are prebuilt artwork shared with the classic app.
+Blood is the default edition of Nocturne. [Download the Windows executable](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe). It includes 25 public scenes, a live gallery, a local ASCII creator, custom colours, cursor interaction, per-display fitting, full-screen preview and a tray menu. The renderer, Windows integration, UI and resource packer are Blood code. The skull geometry and icon are prebuilt artwork shared with the classic app.
 
 ## Run
 
@@ -11,9 +11,18 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 - **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in `Nocturne-Blood.ini` beside the executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
+## Create and My Creations in 0.3.0
+
+See the [creator guide](../README.md#make-a-wallpaper) for controls. Source paths and RGB thumbnails are stored with the local settings. Keep the source files and INI private. Each creation records its own colour, framing, motion, canvas size and character settings.
+
+- The loader handles file dialogs and conversion on a worker. The renderer shares decoded frames across views and reuses stills and held GIF frames. GIF playback looks up cumulative delays, preserving the timing of variable-rate clips.
+- Static images are sampled at up to 1152 × 720. Animated frames are sampled at up to 640 × 400 and downscaled to fit a 64 MiB decoded cache per source. At most two sources stay resident for independent preview and desktop use. Output dimensions control the ASCII surface and glyph rendering.
+- The file limit is 64 MiB. Photos may be up to 16,384 pixels per side and 50,331,648 pixels total. GIFs may be up to 4096 pixels per side and 2048 frames, with a combined frame-patch budget of 268,435,456 pixels.
+- The preview uses the selected monitor or primary display for Auto. Each live display uses its own dimensions. A manual resolution stays fixed and is fitted inside mismatched screens. PNG export renders the selected moment without the gallery controls.
+
 ## Animation detail in 0.2.3
 
-The 15 public scenes have finer ASCII outlines and new motion. At 65% character size the full-screen grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440. The height stays the same. The gallery scales its own 1600 × 900 preview to the window. Use **F11** to judge the character detail on your display.
+Version 0.2.3 added finer ASCII outlines and new motion to the first 15 scenes. At 65% character size the full-screen grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440 before adaptive adjustments. The gallery scales its own 1600 × 900 preview to the window. Use **F11** to judge the character detail on your display.
 
 Try moving across **Oni Fracture** to separate the mask and set the shards tumbling. Watch **Crimson Eye** for iris movement and reflections along the eyelid. **Night Storm** reflects lightning in the lake, **Sakura Shrine** adds swinging lanterns, and **Liquid Chrome** computes reflections on the visible surface of the knot.
 
@@ -40,10 +49,12 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | Mode | What it checks |
 | --- | --- |
 | `--verify` | Parallel and serial image agreement, preview scaling at three sizes, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
-| `--smoke` | Window, gallery, mouse and keyboard messages, display list. Writes `smoke.txt` and a 1120 × 818 BGRA image. |
+| `--smoke` | Window, gallery, mouse and keyboard messages, display list and synthetic creator checks. Writes `smoke.txt` and a 1120 × 818 BGRA image. |
+| `--smoke "image-or-animation"` | Adds a real local fixture, checks iris isolation, playback and saved recipes, and captures editor screens, PNG exports, animation samples and render timings. Use an empty scratch folder. |
+| `--outputs` | Measures a moving cursor across three simultaneous render jobs, including preview resampling. Writes `outputs.csv`. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |
 | `--benchmark` or `--4k` | Scene render times at 1080p or 4K with 65% character size, three warm-up frames and 40 measured frames per scene. |
 | `--capture` | Raw 1600 × 900 BGRA reference frames. The Personal edition also captures the private scene. |
-| `--gallery-test` | Six seconds of live gallery updates with default settings and no applied wallpaper. |
+| `--gallery-test` | Six seconds of live gallery updates with no applied wallpaper. An optional image path exercises the background importer. |
 
 The gallery and each display render into separate buffers in parallel. The main thread presents completed frames on a timer. The target cadence is close to 60 frames per second and uses a whole number of refreshes per frame on the slowest selected screen. For example, a 165 Hz display alone targets 55 FPS and a 165 Hz plus 60 Hz pair targets 60 FPS. Fine grids and demanding scenes can still miss that target. Running a second wallpaper host on the same monitors can cause uneven motion. Explorer's wallpaper host can vary between Windows releases. Use the classic version if a system does not expose a suitable background layer.

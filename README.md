@@ -4,7 +4,7 @@
 
 **[Download Nocturne-Blood.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe)** · [Release notes](https://github.com/a085555/Nocturne/releases/latest) · [Build from source](#build-from-source)
 
-Nocturne draws 15 animated ASCII wallpapers behind your Windows desktop icons. Guide a blinking eye with the cursor, tilt the rings of a planet or watch lightning ripple across a lake. Choose a palette, change the character size and apply the scene to one monitor or all of them.
+Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Explore **15 Originals and 10 Anime scenes**, or turn a local photo or GIF into a wallpaper. Follow the cursor with a blinking eye, race down a neon highway or sail past a golden sun.
 
 **Blood is the default edition.** It runs as a single portable executable on Windows 10 and 11 x64 with Windows Explorer. No installer or .NET runtime is required.
 
@@ -23,10 +23,34 @@ The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini`
 
 ### Updating or switching from classic
 
-- **Already using Blood?** Exit from the tray menu and replace the executable in the same folder. Keep your INI file. If you already have Blood v0.2.3, the change to the default edition requires no reinstall.
+- **Already using Blood?** Exit from the tray menu and replace the executable in the same folder. Keep your INI file. Existing palettes keep their full-scene appearance after upgrading.
 - **Using classic C#?** Turn off **Start with Windows** in classic if enabled, then exit it before applying a Blood wallpaper. Blood keeps its own settings. Choose your scene and sign-in preference once in Blood.
 
+## Make a wallpaper
+
+1. Open **Create** and check [**Canvas size**](docs/canvas.png) at the top. Auto reads the selected monitor's pixel dimensions. With **All displays**, the preview and PNG export use the primary display, and the live wallpaper fits each screen. Pick a detected display size, a preset or custom dimensions and choose **Use size** to lock the canvas.
+2. Choose a local PNG, JPEG or GIF up to 64 MiB. Adjust brightness, contrast and character size. **Compare** shows the source at the current framing.
+3. Open **Framing & type** for Fit, Fill, zoom and five character styles. Drag the preview to reposition your subject. **Centre** restores the original position and zoom.
+4. Choose **Still**, **Pan**, **Zoom** or **Ripple**. Animated GIFs start in **Play GIF** mode. Drag **Pick a still frame** to freeze a specific frame. Motion speed controls playback, and Pan can follow the cursor.
+5. Choose **Apply wallpaper** for live motion or **Export current frame as PNG** to save a single image at the selected resolution.
+
+**My Creations** saves edits automatically. Choose **Save a copy** before trying a variation. Each card remembers its source and adjustments. The × on a card removes that entry after confirmation and leaves the original file intact.
+
+Images are processed locally. Keep the source files in place. The INI stores paths, small thumbnails, settings and favourites. Keep that file private. To move a creation to another PC, take the source image along and import it from its new location.
+
+![Creating an ASCII wallpaper from a local image](docs/create.png)
+
+## Colour controls
+
+Open **Colour +**. Drag on the colour square and hue strip, enter HEX or RGB values, or paste a six-digit hex colour with **Ctrl+V**. Save up to six favourites. **Done** returns to the gallery.
+
+On Crimson Eye, **Iris** changes the moving iris while preserving the pupil, reflections, whites and surrounding effects. **All** tints the scene, and **Rest** targets its surroundings. Other built-in scenes use accents tied to their geometry or colours.
+
+For imported artwork, **Sample colour** lets you click a colour in the preview and recolour similar tones. **Auto accent** estimates the foreground from the image edges. Similar colours in separate objects can be selected together.
+
 ## Scenes
+
+[Preview all ten new scenes](docs/scenes-030.jpg)
 
 | Originals | Interaction |
 | --- | --- |
@@ -40,6 +64,11 @@ The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini`
 | Velvet Bloom | Tilt a rose through successive layers of unfolding petals. |
 | Night Storm | Steer rain over a mountain range. Includes animated lightning. |
 | Liquid Chrome | Rotate a reflective three-dimensional knot. |
+| Koi Tide | Guide a pair of koi through ripples and trailing fins. |
+| Astrarium | Tilt the orbiting moons of a gilded astronomical clock. |
+| Neon Run | Steer a neon highway through a layered city skyline. |
+| Solar Forge | Turn a turbulent star beneath arching flares. |
+| Boreal Stag | Meet the gaze of an antlered forest spirit under an aurora. |
 
 | Anime | Interaction |
 | --- | --- |
@@ -48,14 +77,19 @@ The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini`
 | Scarlet Moon | Move the view across a rooftop silhouette and a flock of birds. |
 | Chakra Pulse | Steer a spiraling ball of energy above an open palm. |
 | Sakura Shrine | Change the direction of petals blowing past a shrine. |
+| Jade Shinobi | Shift a masked shinobi's gaze under a woven hat and driving rain. |
+| Corsair Dawn | Follow a pirate ship through waves and billowing sails. |
+| Kraken Gold | Stir a tentacled guardian above a glowing chest. |
+| Aether Wing | Bank the wings of a flying mecha and light its thrusters. |
+| Sky Dragon | Guide a cloud dragon through the stars in pursuit of a pearl. |
 
-Number keys select scenes in the open collection. **0** selects the tenth original. Press **Space** to pause or resume both the gallery and the wallpaper.
+Use the page arrows for the remaining Originals. Number keys select scenes on the current page, with **0** selecting card ten. **Left** and **Right** step through the built-in scenes. **Space** pauses or resumes both the preview and the wallpaper.
 
 ## Character detail and displays
 
 At the default **65%** character size, the grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440. Move the slider toward **40%** for finer detail or **100%** for larger characters. Fine grids use more CPU. Select **Apply wallpaper** to update the desktop.
 
-Nocturne reads monitor bounds, offsets, scaling and refresh rates. Each render buffer is capped at the pixel count of a 4K screen. **Pause in full screen** suspends wallpaper rendering on the display covered by a full-screen application. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The executable is unsigned.
+Nocturne reads monitor bounds, offsets, scaling and refresh rates. A custom canvas can be 128–8192 pixels per side, up to 33,554,432 pixels total. A fixed canvas retains its proportions on other displays. PNG exports use the selected dimensions. Live rendering is capped at 4K pixel count and can reduce working resolution, grid density or frame rate under sustained load. **Pause in full screen** suspends wallpaper rendering on a covered display. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The executable is unsigned.
 
 ## Build from source
 

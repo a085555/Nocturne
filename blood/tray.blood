@@ -43,7 +43,8 @@ priv fn tray_menu(hwnd: u64, s: Settings, scenes: i32) -> i32 needs { Shell, Win
     let menu = Shell.menu()
     let list = Shell.menu()
     item(menu, 1, "Open Nocturne", false)
-    for i in 0..scenes { item(list, 100 + i, title(i), s.applied.scene == i) }
+    for k in 0..scenes { let i = ordered_scene(k)
+        item(list, 100 + i, title(i), s.applied.scene == i) }
     let _ = Shell.item(menu, 0x10, list, std.sys.utf8_to_utf16_nul("Switch wallpaper"))
     item(menu, 2, if s.paused { "Resume motion" } else { "Pause motion" }, false)
     item(menu, 3, "Stop wallpaper", false)

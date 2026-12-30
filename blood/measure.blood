@@ -22,7 +22,7 @@ priv fn frequency() -> f64 needs { Clock } {
 
 priv fn dump_pixels(file: str, pixels: [u32]) needs { std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.with_capacity(pixels.len() * 4)
-    for pixel in pixels { bytes.push_u32_le(pixel) }
+    for pixel in pixels { bytes.push_u32_le(pixel | 0xff000000) }
     std.sys.Fs.write_atomic(file, bytes)?
 }
 

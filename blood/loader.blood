@@ -1,0 +1,96 @@
+namespace nocturne
+
+priv struct Loaded { path: str, image: Media }
+priv struct FileOp { path: str, output: Option<ExportImage> }
+
+// OPENFILENAMEW (x64). The dialog runs on the import worker without disabling
+// the gallery's window or blocking the render loop.
+@repr(C)
+priv struct ImageDialog {
+    size: u32, owner: u64, instance: u64, filter: u64, custom: u64,
+    custom_len: u32, index: u32, file: u64, capacity: u32, file_title: u64,
+    title_len: u32, directory: u64, title: u64, flags: u32, file_offset: u16,
+    extension_offset: u16, extension: u64, context: u64, hook: u64, template: u64,
+    reserved: u64, reserved_bits: u32, flags_ex: u32
+}
+
+priv shareable extern service PickerIO {
+    fn choose(mut params: ImageDialog) -> i32 = "GetOpenFileNameW"
+    fn error() -> u32 = "CommDlgExtendedError"
+    fn address(@ptr mut dst: [u16], @ptr src: [u16], bytes: u64) -> u64 = "memcpy"
+}
+
+priv fn hold_path(_text: [u16]) {}
+
+priv fn browse_image() -> Loaded needs { PickerIO, Art, MediaIO } {
+    let filter = std.sys.utf8_to_utf16_nul("Images and animations\0*.png;*.jpg;*.jpeg;*.gif\0PNG images\0*.png\0JPEG images\0*.jpg;*.jpeg\0GIF animations\0*.gif\0")
+    let title = std.sys.utf8_to_utf16_nul("Create an ASCII wallpaper")
+    let file: Vec<u16> = Vec.filled(32768, 0)
+    // A zero-byte memcpy returns the destination address. All three vectors
+    // stay alive and fixed in size until the modal API has finished writing.
+    let args = ImageDialog {
+        size: 152, owner: 0, instance: 0, filter: PickerIO.address(mut filter, [0], 0),
+        custom: 0, custom_len: 0, index: 1, file: PickerIO.address(mut file, [0], 0),
+        capacity: file.len().to_u32(), file_title: 0, title_len: 0, directory: 0,
+        title: PickerIO.address(mut title, [0], 0), flags: 0x0208180c,
+        file_offset: 0, extension_offset: 0, extension: 0, context: 0, hook: 0,
+        template: 0, reserved: 0, reserved_bits: 0, flags_ex: 0
+    }
+    defer hold_path(filter)
+    defer hold_path(title)
+    defer hold_path(file)
+    if PickerIO.choose(mut args) == 0 {
+        let image = if PickerIO.error() == 0 { empty_media() } else { media_error("Cannot open file picker") }
+        return Loaded { path: "", image }
+    }
+    let len: u64 = 0
+    while len < file.len() && file[len] != 0 { len += 1 }
+    let path = std.sys.utf16_slice_to_utf8(file[0..len]) ?? ""
+    let image = load_media(path)
+    Loaded { path, image }
+}
+
+priv fn request_load(requests: std.sync.Channel<FileOp>, path: str) -> bool {
+    requests.try_send(FileOp { path: path.clone(), output: .None }).is_ok()
+}
+
+priv fn request_export(requests: std.sync.Channel<FileOp>, o: Options, m: Motion, lib: Library, width: i32, height: i32) -> bool {
+    if requests.is_closed() || requests.len() > 0 { return false }
+    let output = freeze_export(lib, o, m, width, height)
+    if output.is_none() { return false }
+    requests.try_send(FileOp { path: "", output }).is_ok()
+}
+
+priv fn receive_load(results: std.sync.Channel<Loaded>) -> Option<Loaded> {
+    results.try_recv().ok()
+}
+
+priv fn loader(requests: std.sync.Channel<FileOp>, results: std.sync.Channel<Loaded>) needs { Art, MediaIO, PickerIO, ExportIO } {
+    while true {
+        let .Ok(op) = try requests.recv() else { return }
+        if requests.is_closed() { return }
+        let item = if op.output is .Some(snapshot) {
+            let status = export_picture(snapshot)
+            let note = if status == 1 { "PNG saved" } else if status == 0 { "" } else { "Cannot save PNG. Check the filename." }
+            Loaded { path: note, image: empty_media() }
+        } else if op.path.is_empty() {
+            browse_image()
+        } else {
+            let image = load_media(op.path)
+            Loaded { path: op.path.clone(), image }
+        }
+        if results.send(move item).is_err() { return }
+    }
+}
+
+test "import requests never block the event loop or accept work after closing" {
+    let requests = std.sync.Channel.new<FileOp>(1)
+    let results = std.sync.Channel.new<Loaded>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move results)
+    assert request_load(requests, "image.png")
+    assert !request_load(requests, "second.gif")
+    assert receive_load(results).is_none()
+    std.sync.Channel.close(requests)
+    assert !request_load(requests, "third.jpg")
+}

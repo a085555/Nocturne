@@ -17,7 +17,9 @@ priv fn title(id: i32) -> str {
         12 => "Scarlet Moon",
         13 => "Chakra Pulse",
         14 => "Sakura Shrine",
-        _ => "The Almighty"
+        15 => "Koi Tide", 16 => "Astrarium", 17 => "Neon Run", 18 => "Solar Forge", 19 => "Boreal Stag",
+        20 => "Jade Shinobi", 21 => "Corsair Dawn", 22 => "Kraken Gold", 23 => "Aether Wing", 24 => "Sky Dragon",
+        25 => "The Almighty", _ => "My creation"
     }
 }
 
@@ -38,6 +40,33 @@ priv fn hint(id: i32) -> str {
         12 => "Move through the rooftops at dusk.",
         13 => "Guide the energy in your palm.",
         14 => "Steer the falling petals.",
-        _ => "Draw the gaze of every eye."
+        15 => "Lead two koi through the ripples.",
+        16 => "Tilt the clock and its orbiting moons.",
+        17 => "Steer through the neon skyline.",
+        18 => "Turn the star to follow its flares.",
+        19 => "Guide a forest spirit under the aurora.",
+        20 => "Shift the shinobi's gaze through the rain.",
+        21 => "Ride the swell under gilded sails.",
+        22 => "Disturb the guardian of the treasure.",
+        23 => "Bank the armour and fire the thrusters.",
+        24 => "Lead a cloud dragon through the stars.",
+        25 => "Draw the gaze of every eye.",
+        _ => "Open Create to adjust the image or sample a colour."
     }
 }
+
+// The first 15 IDs stay stable across upgrades. Each tab displays ten cards.
+priv const PERSONAL: i32 = 25
+priv const CREATED: i32 = 26
+priv fn collection(id: i32) -> i32 {
+    if id == CREATED { 2 } else if id < 10 || (id >= 15 && id < 20) { 0 } else { 1 }
+}
+priv fn ordinal(id: i32) -> i32 {
+    if id < 10 { id } else if id < 15 { id - 10 } else if id < 20 { id - 5 } else { id - 15 }
+}
+priv fn card_id(tab: i32, slot: i32) -> i32 {
+    if tab == 0 { if slot < 10 { slot } else { slot + 5 } }
+    else if slot < 5 { slot + 10 } else { slot + 15 }
+}
+priv fn total_in(tab: i32, scenes: i32) -> i32 { if tab == 0 { 15 } else { scenes - 15 } }
+priv fn ordered_scene(index: i32) -> i32 { if index < 15 { card_id(0, index) } else { card_id(1, index - 15) } }

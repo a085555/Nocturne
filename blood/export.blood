@@ -1,0 +1,129 @@
+namespace nocturne
+
+priv shareable extern service ExportIO {
+    fn choose(mut args: ImageDialog) -> i32 = "GetSaveFileNameW"
+    fn surface(w: i32, h: i32, stride: i32, format: i32, @ptr pixels: [u32], mut bmp: u64) -> i32 = "GdipCreateBitmapFromScan0"
+    fn save(image: u64, @ptr path: [u16], @ptr encoder: [u32], params: u64) -> i32 = "GdipSaveImageToFile"
+}
+
+priv fn hold_snapshot(_pixels: [u32]) {}
+
+// Save As supplies the default suffix and confirms replacement. Never append
+// a suffix afterwards or write to a different path than the dialog confirmed.
+priv fn png_path(file: [u16]) -> bool {
+    let n: u64 = 0
+    while n < file.len() && file[n] != 0 { n += 1 }
+    n >= 5 && n < file.len() && file[n - 4] == 46 &&
+        (file[n - 3] | 32) == 112 && (file[n - 2] | 32) == 110 && (file[n - 1] | 32) == 103
+}
+
+priv struct ExportImage { lib: Library, options: Options, gaze: Motion, width: i32, height: i32 }
+
+// Freeze only the selected GIF frame, glyph source and settings. The user can
+// keep editing or switch files while Save As is open on the worker.
+priv fn freeze_export(lib: Library, o: Options, m: Motion, w: i32, h: i32) -> Option<ExportImage> {
+    if !valid_canvas(w, h) || o.crop.style < 0 || lib.font.len() != 128 * 864 { return .None }
+    for entry in lib.imports {
+        if entry.id != o.media || entry.image.ends.is_empty() { continue }
+        let width = entry.image.width
+        let height = entry.image.height
+        if width < 1 || height < 1 { return .None }
+        let count = width.to_u64() * height.to_u64()
+        let index = frame_at(lib, o, m.time).to_u64()
+        if index >= entry.image.pixels.len() / count { return .None }
+        let start = count * index
+        let pixels = entry.image.pixels[start..(start + count)].to_vec()
+        let image = Media { width, height, pixels, ends: [0], duration: 0, error: "" }
+        let options = o
+        options.scene = CREATED
+        // Auto colour treats the first frame's border as the background.
+        // Picking that colour explicitly selects the opposite region.
+        if index > 0 && o.palette != 0 && o.sample < 0 && o.target_area != 1 {
+            options.sample = border_ink(entry.image)
+            options.target_area = if o.target_area == 0 { 2 } else { 0 }
+        }
+        let source = Library { points: [], reel: [], font: lib.font.view_of().to_vec(),
+            imports: [Resident { id: o.media, image }] }
+        return .Some(ExportImage { lib: source, options, gaze: m, width: w, height: h })
+    }
+    .None
+}
+
+// Skip the live display's adaptive scale and pixel budget. Allocate the full
+// output only after the user has chosen a filename.
+priv fn write_export(snapshot: ExportImage, file: [u16]) -> i32 needs { Art, ExportIO } {
+    let w = snapshot.width
+    let h = snapshot.height
+    let f = frame(snapshot.lib, w, h, cell(w, h, snapshot.options.size))
+    artwork(mut f, snapshot.lib, snapshot.options, snapshot.gaze, 1.0, 0)
+    save_pixels(file, f.pixels, w, h)
+}
+
+priv fn output_probe(lib: Library, o: Options, m: Motion, w: i32, h: i32, file: str) -> bool needs { Art, ExportIO } {
+    let .Some(snapshot) = freeze_export(lib, o, m, w, h) else { return false }
+    let path = std.sys.utf8_to_utf16_nul(file)
+    !file.contains("\0") && png_path(path) && write_export(snapshot, path) == 1
+}
+
+priv fn export_picture(snapshot: ExportImage) -> i32 needs { Art, PickerIO, ExportIO } {
+    let filter = std.sys.utf8_to_utf16_nul("PNG image\0*.png\0")
+    let title = std.sys.utf8_to_utf16_nul("Save ASCII snapshot")
+    let suffix = std.sys.utf8_to_utf16_nul("png")
+    let initial = std.sys.utf8_to_utf16_nul("Nocturne.png")
+    let file: Vec<u16> = Vec.filled(32768, 0)
+    for i in 0..initial.len() { file[i] = initial[i] }
+    let args = ImageDialog {
+        size: 152, owner: 0, instance: 0, filter: PickerIO.address(mut filter, [0], 0),
+        custom: 0, custom_len: 0, index: 1, file: PickerIO.address(mut file, [0], 0),
+        capacity: file.len().to_u32(), file_title: 0, title_len: 0, directory: 0,
+        title: PickerIO.address(mut title, [0], 0), flags: 0x0208080e,
+        file_offset: 0, extension_offset: 0, extension: PickerIO.address(mut suffix, [0], 0),
+        context: 0, hook: 0, template: 0, reserved: 0, reserved_bits: 0, flags_ex: 0
+    }
+    defer hold_path(filter)
+    defer hold_path(title)
+    defer hold_path(suffix)
+    defer hold_path(file)
+    if ExportIO.choose(mut args) == 0 { return if PickerIO.error() == 0 { 0 } else { -1 } }
+    if !png_path(file) { return -1 }
+
+    write_export(snapshot, file)
+}
+
+priv fn save_pixels(file: [u16], pixels: [u32], w: i32, h: i32) -> i32 needs { ExportIO, Art } {
+    if w < 1 || h < 1 || w > 16384 || h > 16384 || w.to_u64() * h.to_u64() != pixels.len() { return -1 }
+    // PixelFormat32bppRGB treats the unused top byte in the desktop buffer
+    // as padding. GDI+ borrows the frame until the wrapper is disposed.
+    let bmp: u64 = 0
+    if ExportIO.surface(w, h, 4 * w, 0x22009, pixels, mut bmp) != 0 { return -1 }
+    defer hold_snapshot(pixels)
+    defer { let _ = Art.dispose_image(bmp) }
+    // Windows PNG encoder CLSID 557CF406-1A04-11D3-9A73-0000F81EF32E.
+    let png: [u32; 4] = [0x557cf406, 0x11d31a04, 0x0000739a, 0x2ef31ef8]
+    if ExportIO.save(bmp, file, png, 0) == 0 { 1 } else { -1 }
+}
+
+test "PNG exports respect the exact confirmed filename" {
+    assert png_path(std.sys.utf8_to_utf16_nul("Nocturne.PnG"))
+    assert !png_path(std.sys.utf8_to_utf16_nul("Nocturne.png.jpg"))
+    assert !png_path(std.sys.utf8_to_utf16_nul(""))
+}
+
+test "PNG export freezes only the selected GIF frame and its reference colour" {
+    let image = Media { width: 1, height: 1, pixels: [0xff112233, 0xff445566, 0xff778899],
+        ends: [40, 100, 150], duration: 150, error: "" }
+    let lib = Library { points: [], reel: [], font: Vec.filled(128 * 864, 0), imports: [Resident { id: 7, image }] }
+    let o = defaults()
+    o.media = 7
+    o.effect = 1
+    o.still = 2
+    o.palette = 7
+    assert freeze_export(lib, o, motion(), 8192, 4097).is_none()
+    let snap = freeze_export(lib, o, motion(), 7680, 4320)
+    assert snap.is_some()
+    if snap is .Some(job) {
+        assert job.lib.imports[0].image.pixels == [0xff778899]
+        assert job.options.sample == 0x112233
+        assert job.options.target_area == 2
+    }
+}

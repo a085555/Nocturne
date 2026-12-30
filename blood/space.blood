@@ -13,7 +13,7 @@ priv fn stars(mut pixels: [u32], grid: Grid, m: Motion, rate: f64) {
         let pulse = 0.5 + 0.5 * std.f64.sin(17.0 * d + m.time * (0.53 + 1.5 * d))
         let b = (0.21 + 0.72 * pulse) * (0.25 + 0.75 * d)
         let color = rgb(b * 0.79, b * 0.89, b)
-        dot(mut pixels, grid, x, y, ".,.:+*".byte((5.99 * d).to_u64()), color, 2)
+        ambient_dot(mut pixels, grid, x, y, ".,.:+*".byte((5.99 * d).to_u64()), color, 2)
         if d > 0.92 && hash(88, n) > 0.68 {
             let glint = square(pulse) * (0.62 + m.activity * 0.38)
             for side in [-1i32, 1] {
@@ -21,8 +21,8 @@ priv fn stars(mut pixels: [u32], grid: Grid, m: Motion, rate: f64) {
                     let scale = glint / k.to_f64()
                     let dx = (side * k).to_f64()
                     let ink = rgb(0.56 * scale, 0.77 * scale, scale)
-                    dot(mut pixels, grid, x + dx * grid.sx, y, 45, ink, 2)
-                    if k < 3 { dot(mut pixels, grid, x, y + dx * grid.sy, 124, ink, 2) }
+                    ambient_dot(mut pixels, grid, x + dx * grid.sx, y, 45, ink, 2)
+                    if k < 3 { ambient_dot(mut pixels, grid, x, y + dx * grid.sy, 124, ink, 2) }
                 }
             }
         }
@@ -127,7 +127,7 @@ priv fn horizon(mut pixels: [u32], grid: Grid, m: Motion) {
         let b: f64 = (0.3 + hash(52, k) * 0.7) * std.f64.sin(d * 3.141592653589793)
         let i: i32 = ((grid.cols.to_f64() * 0.5 + (cs * x - sn * y + 0.181 * m.x) / grid.sx)).to_i32()
         let j: i32 = ((grid.rows.to_f64() * 0.5 + (cs * y + sn * x + 0.139 * m.y) / grid.sy)).to_i32()
-        mark(mut pixels, grid, i, j, if k % 11 == 0 { 43 } else { 46 }, rgb(b, b * 0.66, b * 0.4), 2)
+        ambient_mark(mut pixels, grid, i, j, if k % 11 == 0 { 43 } else { 46 }, rgb(b, b * 0.66, b * 0.4), 2)
     }
 }
 
@@ -165,7 +165,7 @@ priv fn planet(mut pixels: [u32], grid: Grid, m: Motion) {
                     b *= 0.2
                 }
                 b *= 0.8 + 0.1 * std.f64.sin(angle + t) + 0.2 * ease((outer - q) / 0.09)
-                mark(mut pixels, grid, i, j, tone(b, h), rgb(b * 1.26, b * 0.99, b * 0.68), 2)
+                ambient_mark(mut pixels, grid, i, j, tone(b, h), rgb(b * 1.26, b * 0.99, b * 0.68), 2)
             } else {
                 if d < planet {
                     x /= planet
@@ -215,7 +215,7 @@ priv fn planet(mut pixels: [u32], grid: Grid, m: Motion) {
                 let z = std.f64.sqrt(sat(1.0 - u * u - v * v))
                 let craters = noise(5.0 * std.f64.atan2(u, z) - 0.32 * t, 6.0 * v + k.to_f64())
                 let b = 0.11 + sat(lx * u + ly * v + 0.52 * z) * (0.57 + 0.57 * craters) + 0.28 * square(1.0 - z)
-                mark(mut pixels, grid, ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32() + i, ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32() + j, tone(b, 0.4), rgb(b, b * 0.91, b * 0.82), 2)
+                ambient_mark(mut pixels, grid, ((grid.cols.to_f64() * 0.5 + x / grid.sx)).to_i32() + i, ((grid.rows.to_f64() * 0.5 + y / grid.sy)).to_i32() + j, tone(b, 0.4), rgb(b, b * 0.91, b * 0.82), 2)
             }
         }
     }

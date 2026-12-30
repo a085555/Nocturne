@@ -24,6 +24,8 @@ priv fn stroke_glyph(p: i32, q: i32, r: i32, s: i32, shade: f64, grain: f64) -> 
 priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art } {
     let w: i32 = grid.cols * 2
     let h: i32 = grid.rows * 2
+    let orb_y = 49.0 * m.y - 99.0 + 14.0 * std.f64.sin(2.32 * m.time)
+    let orb_r2 = square(197.0 + 7.0 * std.f64.sin(3.7 * m.time) + 21.0 * m.activity)
     let wash = illustrate(scene, m, w, h, grid.sx, grid.sy)
     for j in 0..grid.rows {
         for i in 0..grid.cols {
@@ -47,7 +49,19 @@ priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art 
             // Keep narrow folds and rim lights legible in the deep shadows.
             let b = std.f64.sqrt(v) * (0.57 + 0.43 * std.f64.sqrt(v)) * (0.84 + 0.22 * grain)
             spark *= 1.0 + 0.79 * square(1.0 - v)
-            mark(mut pixels, grid, i, j, stroke_glyph(p, q, r, s, b, grain), rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b), ((3.0 + b * 12.0)).to_i32())
+            let focus = grid.tint == 0 || grid.scope_id == 1 || match scene {
+                10 => red > 0.57 && red > 1.6 * green && red > 1.7 * blue,
+                11 => blue > 0.62 && green > 0.79 * blue && green - red > 0.30,
+                12 => red > 0.61 && red > 2.1 * green && red > 2.0 * blue,
+                13 => {
+                    let dx = (i.to_f64() + 0.5 - grid.cols.to_f64() * 0.5) * grid.sx * 500.0 - 189.0 * m.x
+                    let dy = (j.to_f64() + 0.5 - grid.rows.to_f64() * 0.5) * grid.sy * 500.0 - orb_y
+                    dx * dx + dy * dy <= orb_r2 && blue > red * 1.1
+                },
+                14 => red > 0.86 && red > 1.3 * green && blue > 1.1 * green && blue > 0.25,
+                _ => anime_extra_focus(scene - 20, red, green, blue)
+            }
+            mark_role(mut pixels, grid, i, j, stroke_glyph(p, q, r, s, b, grain), rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b), ((3.0 + b * 12.0)).to_i32(), focus)
         }
     }
 }

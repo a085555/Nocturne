@@ -1,0 +1,663 @@
+namespace nocturne
+
+// All positions below are in units of half the fitted frame height. Only the
+// final sample is snapped to the glyph grid so cursor movement stays smooth.
+priv fn original_extra(mut pixels: [u32], grid: Grid, m: Motion, index: i32) {
+    match index {
+        0 => koi_tide(mut pixels, grid, m),
+        1 => astrarium(mut pixels, grid, m),
+        2 => neon_run(mut pixels, grid, m),
+        3 => solar_forge(mut pixels, grid, m),
+        _ => boreal_stag(mut pixels, grid, m)
+    }
+}
+
+test "every new original animates at rest and responds to the pointer independently" {
+    // A one-pixel glyph atlas exercises the real scene math without GDI.
+    let grid = Grid { width: 192, height: 108, rows: 108, cols: 192, cw: 1, ch: 1,
+        sx: 1.0 / 54.0, sy: 1.0 / 54.0, tint: 0, scope_id: 0, masks: Vec.filled(128, 255) }
+    let base = motion()
+    let later = base
+    later.time += 0.74
+    let moved = base
+    moved.x = 0.86
+    moved.y = -0.53
+    for scene in 0i32..5 {
+        let a: Vec<u32> = Vec.filled(192 * 108, 0)
+        let b: Vec<u32> = Vec.filled(192 * 108, 0)
+        let c: Vec<u32> = Vec.filled(192 * 108, 0)
+        original_extra(mut a, grid, base, scene)
+        original_extra(mut b, grid, later, scene)
+        original_extra(mut c, grid, moved, scene)
+        assert a != b
+        assert a != c
+    }
+}
+
+priv fn drift_dot(mut pixels: [u32], grid: Grid, x: f64, y: f64, c: u8, ink: i32, glow: i32) {
+    let i = (0.5 * grid.cols.to_f64() + x / grid.sx).to_i32()
+    let j = (0.5 * grid.rows.to_f64() + y / grid.sy).to_i32()
+    ambient_mark(mut pixels, grid, i, j, c, ink, glow)
+}
+
+// Draw ripples by tracing their circumference. The antisymmetric wobble of
+// the two fish is delayed along each spine and amplified in the caudal fins.
+priv fn koi_tide(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t = m.time
+    let cx = 0.23 * m.x + 0.049 * std.f64.sin(t * 0.7)
+    let cy = 0.134 * m.y + 0.026 * std.f64.sin(t * 0.62)
+    let turn = t * 0.386 + 0.084 * std.f64.sin(t * 1.31) + 0.27 * m.x
+    for n in 0i32..13 {
+        let phase = frac(t * 0.263 + hash(n, 20))
+        let px = if n == 0 { cx } else { 3.41 * (hash(n, 92) - 0.5) }
+        let py = if n == 0 { cy } else { 2.02 * (hash(n, 45) - 0.5) }
+        let strength = (0.72 + m.activity * 0.24) * ease(phase * 8.0) * square(1.0 - phase)
+        for k in 0i32..3 {
+            let radius = phase * 0.57 - 0.049 * k.to_f64()
+            if radius <= 0.0 { continue }
+            let samples = (radius * 6.3 / grid.sx).to_i32() + 1
+            for l in 0..samples {
+                let a = l.to_f64() * 6.283185 / samples.to_f64()
+                let c = std.f64.cos(a)
+                let s = std.f64.sin(a)
+                let b = strength * (0.35 + 0.65 * s * s) * (0.77 + 0.21 * std.f64.sin(8.0 * a + 5.0 * t)) / (1.0 + 0.52 * k.to_f64())
+                if b > 0.095 {
+                    drift_dot(mut pixels, grid, px + radius * c, py + 0.68 * radius * s, if std.f64.abs(s) > 0.7 { 126 } else if s * c < 0.0 { 92 } else { 47 }, rgb(0.43 * b, 0.97 * b, 1.40 * b), 2)
+                }
+            }
+        }
+    }
+    for i in 0..grid.cols {
+        let x = (i.to_f64() - (grid.cols - 1).to_f64() * 0.5) * grid.sx - cx
+        if std.f64.abs(x) > 0.96 { continue }
+        for j in 0..grid.rows {
+            let y = (j.to_f64() - (grid.rows - 1).to_f64() * 0.5) * grid.sy - cy
+            let r2 = x * x + y * y
+            if r2 > 0.922 || r2 < 0.012 { continue }
+            let r = std.f64.sqrt(r2)
+            let wheel = frac((std.f64.atan2(y, x) + turn) / 6.283185307179586) * 2.0
+            let amber = wheel < 1.0
+            let p = frac(wheel) * 1.56
+            if p > 1.49 { continue }
+            let phase = 3.45 * t - 6.6 * p + (if amber { 0.0 } else { 2.08 })
+            let spine = 0.505 + 0.063 * std.f64.sin(4.5 * p - 0.82 * t) + (0.026 + 0.056 * p * p) * std.f64.sin(phase)
+            let v = r - spine
+            let d = std.f64.abs(v)
+            let side = if v < 0.0 { -1.0 } else { 1.0 }
+            let rnd = hash(i, j)
+            let spread = 0.88 + 0.14 * std.f64.cos(phase + side)
+            let gill = p - 0.28 + d * d * 2.1
+            let broad = 0.195 * std.f64.sqrt(sat(p * 7.5)) * (1.0 - 0.81 * ease((p - 0.21) / 0.77))
+            let head = 0.163 * std.f64.sqrt(sat(1.0 - square((p - 0.15) / 0.15)))
+            let width = if p < 0.15 { head } else { 0.163 + (broad - 0.163) * ease((p - 0.15) / 0.093) }
+            let fin = p > 0.86
+            if d > width || p >= 1.0 {
+                // Forked tail and two pairs of pleated, translucent fans.
+                let offset = if p < 0.55 { 0.19 } else { 0.54 }
+                let u = if fin { (p - 0.86) / 0.57 } else { (p - offset) / (if p < 0.55 { 0.35 } else { 0.29 }) }
+                if u <= 0.0 || u >= 1.1 { continue }
+                let rad = if fin { 0.037 + 0.162 * u * spread } else { broad * 0.79 + 0.147 * spread * (if p < 0.55 { 1.0 } else { 0.71 }) * std.f64.sin(2.95 * u) }
+                if d >= rad { continue }
+                let ray = d / rad
+                let fold = 0.5 + 0.5 * std.f64.cos(41.0 * ray + 2.9 * u + 1.6 * std.f64.sin(phase))
+                let limit = if fin { 0.73 + 0.274 * ray - 0.21 * bell((ray - 0.05) / 0.26) } else { 0.9 - 0.16 * ray }
+                if u > limit + 0.078 * fold { continue }
+                let b = (0.23 + 0.33 * fold + 0.41 * square(ray) + 0.26 * bell((u - limit) / 0.07)) * (1.0 - 0.33 * u)
+                let ink = if amber { rgb(1.43 * b, 0.83 * b, 0.43 * b) } else { rgb(0.34 * b, 1.16 * b, 1.34 * b) }
+                mark(mut pixels, grid, i, j, tone(b, rnd), ink, 7)
+                continue
+            }
+            let u = v / width
+            let row = std.f64.floor((u + 1.0) * 5.6)
+            let arc = frac((u + 1.0) * 5.6) - 0.5
+            let scale = frac(27.0 * p + 0.5 * row + 0.97 * arc * arc)
+            let facets = (0.15 * scale + 0.36 * bell((scale - 0.79) / 0.15)) * ease(gill * 12.0)
+            let light = (0.66 - 0.23 * u * u + facets + 0.15 * bell((u + 0.3) / 0.22)) * (0.95 + 0.12 * rnd)
+            light += 0.29 * bell(v / 0.014) * ease(3.7 * gill) + 0.12 * bell((gill + 0.023) / 0.013)
+            light *= 1.0 - 0.49 * bell(gill / 0.008)
+            let spot = noise(9.4 * p + 0.78 * u, 1.51 * u + (if amber { 0.0 } else { 8.6 })) + 0.17 * noise(31.0 * p, 5.6 * u)
+            let pigment = ease(9.5 * (spot - 0.50)) * ease(7.1 * (1.0 - p))
+            let pearl = light * (1.0 - pigment)
+            let b = light * pigment
+            let ink = if amber { rgb(1.57 * b + 1.15 * pearl, b * (0.28 + 0.55 * facets) + pearl, 0.07 * b + 0.85 * pearl) }
+                else { rgb(0.03 * b + 0.93 * pearl, b * (0.78 + 0.49 * facets) + pearl, 1.42 * b + 1.09 * pearl) }
+            let eye = square((p - 0.118) / 0.023) + square((d - 0.119) / 0.022)
+            if eye < 1.75 {
+                let gleam = eye < 0.09 || eye > 0.67
+                ambient_mark(mut pixels, grid, i, j, if gleam { 64 } else { 111 }, if gleam { 0xffeac3 } else { 0x0b192a }, 23)
+            } else if pigment < 0.18 {
+                ambient_mark(mut pixels, grid, i, j, tone(light, rnd), ink, 10)
+            } else {
+                mark(mut pixels, grid, i, j, tone(light, rnd), ink, 10)
+            }
+        }
+    }
+    for n in 0i32..121 {
+        let p = frac(hash(74, n) + 0.028 * t)
+        let a = n.to_f64() + t * 1.23
+        let x = (hash(48, n) - 0.5) * 3.4 + 0.087 * std.f64.sin(a)
+        let b = (0.26 + 0.61 * hash(n, 123)) * ease(5.0 * std.num.min(p, 1.0 - p))
+        drift_dot(mut pixels, grid, x, p * 2.0 - 1.0, if std.f64.cos(a) > 0.1 { 39 } else { 111 }, rgb(b, 0.72 * b, 0.55 * b), 6)
+    }
+}
+
+// A cutaway escapement. The carrier moves under three planet gears, with an
+// opposite rotation in the larger central wheel at the matching tooth ratio.
+priv fn brass_wheel(x: f64, y: f64, spin: f64, teeth: f64) -> f64 {
+    let rr = x * x + y * y
+    if rr > 1.0 { return 0.0 }
+    let r = std.f64.sqrt(rr)
+    let a = std.f64.atan2(y, x) + spin
+    let tooth = ease(3.7 * (std.f64.cos(a * teeth) + 0.12))
+    let edge = 0.888 + 0.112 * tooth
+    if r > edge { return 0.0 }
+    let bevel = 0.39 * bell((r - edge + 0.025) / 0.048) + 0.55 * bell((r - 0.718) / 0.041)
+    let metal = 0.63 - 0.29 * y - 0.22 * x + 0.17 * std.f64.cos(3.0 * a + r)
+    if r > 0.69 { return metal * (0.64 + bevel + 0.076 * tooth) }
+    if r < 0.32 { return if r < 0.146 { 0.26 - x - y } else { 1.37 * metal } }
+    let spoke = std.f64.abs(std.f64.cos(3.0 * a + 0.47 * r)) * r
+    if spoke > 0.206 { 0.0 } else { metal * (0.63 + 0.35 * ease(spoke * 5.0)) }
+}
+
+priv fn astrarium(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t = m.time
+    let roll = 0.071 * std.f64.sin(t * 0.38) + 0.29 * m.x
+    let tilt = 0.35 * m.y + 0.14 * std.f64.cos(t * 0.54)
+    let yaw = -0.35 * m.x + 0.16 * std.f64.sin(t * 0.43)
+    let cu = std.f64.cos(roll)
+    let su = std.f64.sin(roll)
+    let cx = std.f64.cos(yaw)
+    let cy = std.f64.cos(tilt)
+    let sy = std.f64.sin(tilt)
+    let phase = 0.075 * t
+    let sa = std.f64.sin(phase)
+    let ca = std.f64.cos(phase)
+    let moon = t * 0.274 + 0.31 * m.y
+    let mx = 0.615 * std.f64.cos(moon)
+    let my = 0.615 * std.f64.sin(moon)
+    let fast = t * 0.57 + 0.18 * std.f64.sin(t * 1.7) + 0.61
+    let slow = 0.092 * t - 1.18
+    let dx = std.f64.sin(fast)
+    let dy = -std.f64.cos(fast)
+    let hx = std.f64.sin(slow)
+    let hy = -std.f64.cos(slow)
+    for n in 0i32..590 {
+        let z = hash(n, 17)
+        let x = (hash(n, 70) - 0.5) * 4.0 - yaw * z * 0.13
+        let y = (hash(n, 44) - 0.5) * 2.14 + tilt * z * 0.11
+        let b = (0.46 + 0.38 * std.f64.sin(t * 1.38 + n.to_f64())) * z
+        drift_dot(mut pixels, grid, x, y, if z > 0.9 { 43 } else { 46 }, rgb(b, b, 1.12 * b), 5)
+        if b > 0.67 {
+            for side in [-1.0f64, 1.0] {
+                let glint = (b - 0.67) * 4.0
+                drift_dot(mut pixels, grid, x + side * grid.sx, y, 45, rgb(glint, 0.82 * glint, 0.48 * glint), 5)
+                drift_dot(mut pixels, grid, x, y + side * grid.sy, 124, rgb(glint, 0.82 * glint, 0.48 * glint), 5)
+            }
+        }
+    }
+    for i in 0..grid.cols {
+        let xx = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx
+        if std.f64.abs(xx) > 1.0 { continue }
+        for j in 0..grid.rows {
+            let yy = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy
+            let y = (yy * cu - xx * su) / cy
+            let x = (xx * cu + yy * su - sy * yaw * y) / cx
+            let r2 = x * x + y * y
+            if r2 > 0.945 { continue }
+            let r = std.f64.sqrt(r2)
+            let a = std.f64.atan2(y, x)
+            let grain = hash(i, j)
+            let reflection = square(std.f64.cos(2.0 * a - 0.75 * t + 0.51 * r))
+            let light = 0.59 + 0.47 * reflection - 0.13 * y + 0.13 * grain
+            let gold: f64 = 0.0
+            let gem: f64 = 0.0
+            if r > 0.676 {
+                let facet = std.f64.abs(std.f64.sin(6.0 * a))
+                if r > 0.863 {
+                    let scallop = 0.881 + 0.016 * std.f64.cos(48.0 * (a + phase)) + 0.023 * std.f64.cos(12.0 * a)
+                    gold = (0.59 * bell((r - scallop) / 0.012) + 0.68 * bell((r - 0.876) / 0.013)) * light
+                    if facet < 0.21 { gold += 1.2 * bell((r - 0.91) / 0.052) * (1.0 - 4.3 * facet) }
+                } else {
+                    let notch = std.f64.abs(std.f64.sin(a * 30.0))
+                    let hand = 0.814 - 0.042 * (1.0 - ease(facet * 3.0))
+                    let engraving = bell((r - 0.701) / 0.009) + bell((r - 0.852) / 0.011)
+                    gold = 0.19 + 0.75 * engraving + 0.72 * ease((r - hand) * 93.0) * bell(notch / 0.39)
+                    let pearl = std.f64.abs(r - 0.756) * 21.0 + facet * 3.4
+                    if pearl < 1.0 { gem = 1.21 - 0.77 * pearl }
+                    if pearl < 1.36 { gold = 0.98 }
+                    gold *= light
+                }
+            } else {
+                let u = x * ca - y * sa
+                let v = y * ca + x * sa
+                if r < 0.299 {
+                    gold = brass_wheel(u / 0.299, v / 0.299, -t * 0.39, 24.0)
+                } else if r < 0.631 {
+                    if v < -0.225 {
+                        gold = brass_wheel(u / 0.165, (v + 0.425) / 0.165, t * 0.78, 12.0)
+                    } else if v > 0.04 {
+                        let wx = u - (if u > 0.0 { 0.368 } else { -0.368 })
+                        gold = brass_wheel(wx / 0.165, (v - 0.2125) / 0.165, t * 0.78, 12.0)
+                    }
+                }
+                let arc = 0.56 * bell((r - 0.621) / 0.009) + 0.28 * bell((r - 0.65) / 0.01)
+                let rays = 0.19 * square(std.f64.cos(12.0 * a + 0.74 * t + 4.7 * r))
+                gold += (arc + rays) * light
+                let moon_d = square(x - mx) + square(y - my)
+                let sun_d = square(x + mx) + square(y + my)
+                if moon_d < 0.0068 {
+                    let lunar = std.f64.sqrt(sat(1.0 - moon_d / 0.0068))
+                    gem = 0.35 + 0.24 * lunar + 0.61 * sat(lunar - 15.0 * (x - mx))
+                }
+                if sun_d < 0.0043 { gold = 1.51 - 159.0 * sun_d }
+            }
+            // Moving hands and their counterweights are a separate plane.
+            let px = x + 0.04 * yaw
+            let py = y - 0.04 * tilt
+            let dist = px * dx + py * dy
+            let diff = std.f64.abs(px * dy - py * dx)
+            let hour = px * hx + py * hy
+            let cross = std.f64.abs(px * hy - py * hx)
+            if hour >= -0.15 && hour < 0.55 && cross < 0.026 + 0.030 * bell((hour - 0.44) / 0.052) {
+                gold = 1.32 - 6.7 * cross
+                gem = 0.0
+            }
+            if dist > -0.22 && dist < 0.736 && diff < 0.012 + 0.032 * bell((dist - 0.65) / 0.045) + 0.024 * bell((dist + 0.156) / 0.049) {
+                gem = 1.28 - 11.0 * diff
+            }
+            let screw = px * px + py * py
+            if screw < 0.0069 {
+                gold = 0.62 + 0.43 * bell((screw - 0.0043) / 0.0012)
+                gem = if screw < 0.0025 { 1.0 - 8.0 * (px + py) } else { 0.0 }
+            }
+            if gem > 0.0 {
+                ambient_mark(mut pixels, grid, i, j, tone(gem, grain), rgb(gem * gem * 0.61, gem, gem * 1.43), 17)
+            } else if gold > 0.22 {
+                mark(mut pixels, grid, i, j, tone(gold, grain), rgb(1.41 * gold, 0.64 * gold + 0.23 * square(gold), 0.51 * square(gold)), 12)
+            } else if r < 0.851 {
+                let b = 0.19 + 0.29 * grain * grain + 0.092 * std.f64.sin(5.0 * a + t + 17.0 * r)
+                ambient_mark(mut pixels, grid, i, j, tone(b, grain), rgb(0.16 * b, 0.49 * b, 0.88 * b), 3)
+            }
+        }
+    }
+}
+
+// The two antlers are tapered quadratic sweeps. Tines attach at points on
+// the parent beam and share the head's small roll and parallax transform.
+priv fn stag_bough(mut pixels: [u32], grid: Grid, start: (f64, f64), bend: (f64, f64), tip: (f64, f64), width: f64, side: f64, cx: f64, cy: f64, tilt: f64, t: f64) {
+    let (ax, ay) = start
+    let (bx, by) = bend
+    let (dx, dy) = tip
+    let length = std.f64.sqrt(square(ax - bx) + square(ay - by)) + std.f64.sqrt(square(bx - dx) + square(by - dy))
+    let n = 3 + (1.31 * length / grid.sx).to_i32()
+    for k in 0..=n {
+        let u = k.to_f64() / n.to_f64()
+        let x = (ax + u * (bx - ax)) * (1.0 - u) + (bx + u * (dx - bx)) * u
+        let y = (ay + u * (by - ay)) * (1.0 - u) + (by + u * (dy - by)) * u
+        let vx = (bx - ax) * (1.0 - u) + (dx - bx) * u
+        let vy = (by - ay) * (1.0 - u) + (dy - by) * u
+        let radius = (0.19 + 0.81 * (1.0 - u)) * width
+        let r = 1 + (radius / grid.sx * 0.78).to_i32()
+        let stretch = radius / (r.to_f64() * std.f64.sqrt(vx * vx + vy * vy + 0.000001))
+        let glitter = 0.42 * bell((frac(1.34 * x - 0.74 * y - t * 0.31) - 0.5) / 0.102)
+        for l in -r..=r {
+            let across = l.to_f64() / r.to_f64()
+            let v = l.to_f64() * stretch
+            let b = 0.68 - 0.28 * across + glitter + 0.14 * std.f64.cos(6.8 * across + 5.0 * u) + 0.28 * u * u
+            let px = cx + side * (x + vy * v) + tilt * y
+            let py = cy + y - vx * v - side * tilt * x - 0.066 * std.num.min(0.0, y + 0.18)
+            dot(mut pixels, grid, px, py, tone(b, 0.32), rgb(0.47 * b * b + glitter, 1.14 * b, b + 0.32 * u), 12)
+        }
+    }
+}
+
+priv fn boreal_stag(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t = m.time
+    let tilt = 0.078 * m.x + 0.027 * std.f64.sin(t * 1.4)
+    let cx = 0.162 * m.x + 0.029 * std.f64.sin(t * 0.63)
+    let cy = 0.071 * m.y + 0.018 * std.f64.cos(t * 1.21)
+    let breath = 0.04 * std.f64.sin(t * 2.46)
+    let wink = 1.0 - 0.94 * bell((frac(t * 0.206) - 0.68) / 0.022)
+    let twitch = bell((frac(t * 0.36) - 0.31) / 0.074)
+    // Aurora curtains march behind the silhouette in two opposing currents.
+    for i in 0..grid.cols {
+        let x = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx
+        let p = x + 0.044 * m.x
+        let wave = -0.133 + 0.157 * std.f64.sin(3.14 * p + t * 0.42) + 0.096 * std.f64.sin(6.1 * p - 0.56 * t)
+        let grain = noise(p * 9.0 + 0.26 * t, 4.7) + 0.64 * noise(p * 34.0, t * 0.51)
+        let strength = (0.24 + 0.42 * grain) * ease((std.f64.abs(p) - 0.17) * 1.79) * ease((2.15 - std.f64.abs(p)) * 1.59)
+        let bottom = 0.52 - 0.13 * std.f64.cos(x * 4.1) - 0.15 * noise(4.6 * p, 12.7)
+        if strength < 0.074 { continue }
+        for j in 0..grid.rows {
+            let y = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy
+            if y > bottom { break }
+            let d = wave - y
+            let curtain = strength * bell((d - 0.09) / (0.11 + 0.17 * grain)) * ease((d + 0.11) * 6.74)
+            let b = (curtain + 0.36 * strength * bell((d + 0.182) / 0.083)) * (0.68 + 0.33 * hash(i, j))
+            if b > 0.101 {
+                let ink = rgb((0.16 + 0.65 * d) * b, (1.26 - d) * b, 1.29 * b)
+                ambient_mark(mut pixels, grid, i, j, if b > 0.24 && grain > 1.08 { 124 } else { tone(b, hash(i, j)) }, ink, 6)
+            }
+        }
+    }
+    // Evaluate two staggered treelines in screen columns. Only the nearest
+    // visible branch is rasterized, including when the font is very large.
+    for i in 0..grid.cols {
+        let x = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx + 0.082 * m.x
+        let rise = 0.35 + 0.65 * ease(std.f64.abs(x) - 0.25)
+        let base = 0.62 + 0.087 * std.f64.sin(x * 4.9)
+        let a = x * 10.1
+        let b = (x + 0.021 * m.x) * 6.8 + 0.33
+        let far = base - rise * (0.25 + 0.31 * hash(std.f64.floor(a).to_i32(), 81))
+        let near = base + 0.128 - rise * (0.23 + 0.46 * hash(std.f64.floor(b).to_i32(), 26))
+        let u = std.f64.abs(frac(a) - 0.5)
+        let v = std.f64.abs(frac(b) - 0.5)
+        let first = std.num.max(0, (0.5 * grid.rows.to_f64() + std.num.min(far, near) / grid.sy).to_i32())
+        for j in first..grid.rows {
+            let y = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy
+            if y > base + 0.128 { break }
+            let branch = 1.0 - hash(74, j) * 0.36
+            let inner = v - 1.21 * (y - near) * branch
+            let outer = u - 1.89 * (y - far) * branch
+            if inner > 0.026 && outer > 0.026 { continue }
+            let value = if inner < 0.026 { (0.118 + 0.36 * ease((inner + 0.17) * 6.0)) * ease((base + 0.128 - y) * 5.0) }
+                else { 0.12 + 0.19 * ease((outer + 0.24) * 4.0) }
+            if value > 0.07 {
+                ambient_mark(mut pixels, grid, i, j, 89, rgb(0.31 * value, 0.68 * value, 1.07 * value), 3)
+            }
+        }
+    }
+    for side in [-1.0f64, 1.0] {
+        let shift = cy + side * 0.012 * std.f64.sin(t * 0.72)
+        stag_bough(mut pixels, grid, (0.117, -0.117), (0.11, -0.291), (0.35, -0.365), 0.052, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.293, -0.346), (0.815, -0.44), (0.788, -0.828), 0.042, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.181, -0.276), (0.062, -0.426), (0.127, -0.576), 0.027, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.304, -0.349), (0.351, -0.628), (0.222, -0.724), 0.031, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.309, -0.481), (0.399, -0.574), (0.384, -0.697), 0.018, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.48, -0.399), (0.63, -0.756), (0.452, -0.88), 0.035, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.541, -0.632), (0.68, -0.765), (0.628, -0.911), 0.02, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.697, -0.548), (0.934, -0.52), (0.988, -0.759), 0.025, side, cx, shift, tilt, t)
+        stag_bough(mut pixels, grid, (0.751, -0.646), (0.656, -0.717), (0.72, -0.799), 0.016, side, cx, shift, tilt, t)
+    }
+    // The muzzle and ears have independent parallax. Fur runs along the
+    // cheekbones and flows into the neck as the animal lifts its head.
+    for i in 0..grid.cols {
+        let px = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx - cx
+        if std.f64.abs(px) > 0.77 { continue }
+        for j in 0..grid.rows {
+            let py = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy - cy
+            if py < -0.31 || py > 1.0 { continue }
+            let y = py + tilt * px
+            let x = px - tilt * py - m.x * (0.018 + 0.05 * ease(2.33 * y))
+            let d = std.f64.abs(x)
+            let side = if x < 0.0 { -1.0 } else { 1.0 }
+            let rnd = hash(i, j)
+            let ear = (d - 0.141) / 0.416
+            if ear > 0.0 && ear < 1.0 {
+                let along = y + 0.061 + ear * (0.138 + 0.108 * twitch * side + breath) - 0.036 * std.f64.sin(3.141593 * ear)
+                let band = std.f64.sqrt(sat(ear * (1.0 - ear))) * 0.203
+                if std.f64.abs(along) < band {
+                    let q = std.f64.abs(along) / band
+                    let b = 0.23 + q * q * 0.78 + 0.19 * rnd
+                    mark(mut pixels, grid, i, j, tone(b, rnd), rgb(0.56 * b, 0.94 * b, 1.2 * b), 8)
+                    continue
+                }
+            }
+            let head = 0.226 * std.f64.sqrt(sat(1.0 - square((y - 0.075) / 0.281)))
+            let cheek = 0.171 - 0.062 * ease((y - 0.136) / 0.184)
+            let muzzle = cheek * std.f64.sqrt(sat(1.0 - square((y - 0.355) / 0.188)))
+            let width = std.num.max(head * (1.0 - 0.16 * ease((y - 0.122) * 9.0)), muzzle)
+            let hair = noise(d * 88.0 - y * (16.0 + y * 13.0), 8.9 * y - t * 0.53)
+            if d > width + 0.014 * hair && y > 0.122 {
+                let shoulder = (0.175 + 0.231 * ease((y - 0.28) * 1.79) + 0.023 * hair) * (1.0 + breath)
+                let distance = std.f64.abs(px + 0.32 * m.x * y * y)
+                if distance >= shoulder { continue }
+                let rim = bell((shoulder - distance) / 0.038)
+                let b = (0.13 + 0.53 * hair + 0.42 * rim) * ease((0.98 - py) * 2.88) * (0.66 + 0.34 * rnd)
+                if b > 0.094 {
+                    mark(mut pixels, grid, i, j, tone(b, rnd), rgb(0.33 * b, 0.79 * b, b * 1.32), 6)
+                }
+                continue
+            }
+            if width <= 0.0 || d > width + 0.014 * hair { continue }
+            let edge = d / (width + 0.014)
+            let eye = square((d - 0.151) / 0.047) + square((y - 0.089 + 0.51 * (d - 0.151)) / (0.026 * wink))
+            if eye < 1.0 {
+                ambient_mark(mut pixels, grid, i, j, 64, if eye < 0.32 { 0xffffef } else { 0xffb640 }, 44)
+                continue
+            }
+            let snout = square(d / 0.093) + square((y - 0.411 - 0.022 * bell(d / 0.036)) / 0.053)
+            let nostril = bell((d - 0.056) / 0.016) * bell((y - 0.413) / 0.013)
+            let socket = bell((d - 0.153) / 0.077) * bell((y - 0.092 + 0.47 * (d - 0.153)) / 0.066)
+            let streak = bell((d - 0.082 - 0.062 * bell((y - 0.023) / 0.063)) / 0.025)
+            let ridge = bell((y - 0.12) / 0.273) * streak
+            let white = 0.29 * bell((y - 0.402) / 0.105)
+            let b = 0.23 + 0.367 * square(edge) + 0.31 * hair + 0.27 * ridge + 0.116 * rnd + white
+            b = b * (1.0 - 0.87 * socket) * (1.0 - 0.72 * bell((y - 0.493 + 0.27 * d) / 0.008))
+            if snout < 1.0 {
+                b = 0.16 + 0.23 * snout - 0.16 * nostril + 0.26 * bell((y - 0.395) / 0.011)
+            }
+            let signet = std.f64.abs(d * 1.19 + std.f64.abs(y + 0.068) * 0.58 - 0.053)
+            if signet < 0.008 || d + 0.56 * std.f64.abs(y + 0.068) < 0.017 {
+                ambient_mark(mut pixels, grid, i, j, 42, 0xffdf83, 29)
+            } else {
+                mark(mut pixels, grid, i, j, tone(b, rnd), rgb((0.29 + white) * b + 0.48 * square(b), b, b * 1.27), 10)
+            }
+        }
+    }
+    for n in 0i32..434 {
+        let x = (hash(43, n) - 0.5) * 4.4 + 0.072 * std.f64.sin(t + n.to_f64())
+        let y = 2.0 * frac(hash(n, 57) - t * (0.018 + 0.043 * hash(n, 39))) - 1.0
+        if std.f64.abs(x - cx) < 0.24 && y > -0.22 && y < 0.48 { continue }
+        let b = (0.68 + 0.32 * std.f64.sin(n.to_f64() + 2.6 * t)) * hash(n, 41)
+        drift_dot(mut pixels, grid, x, y, if n % 8 == 0 { 43 } else { 46 }, rgb(1.38 * b, 1.08 * b, 0.66 * b), 9)
+    }
+}
+
+// Rotate a spherical field beneath nested noise layers. Projecting on
+// offset planes avoids a visible texture seam as the star turns over.
+priv fn solar_forge(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t = m.time
+    let yaw = t * 0.175 + m.x * 1.31
+    let pitch = 0.78 * m.y + 0.18 * std.f64.sin(t * 0.77)
+    let sx = std.f64.sin(yaw)
+    let cx = std.f64.cos(yaw)
+    let sy = std.f64.sin(pitch)
+    let cy = std.f64.cos(pitch)
+    let radius = 0.589 + 0.007 * std.f64.sin(t * 1.53)
+    let wind = t * 0.97
+    for n in 0i32..530 {
+        let p = frac(hash(n, 2) + t * (0.14 + hash(11, n) * 0.19))
+        let a = hash(n, 3) * 6.283185 + 0.17 * p + 0.07 * m.x
+        let r = 0.61 + (p + p * p) * (0.61 + hash(n, 115) * 0.75)
+        let ca = std.f64.cos(a)
+        let sa = std.f64.sin(a)
+        let b = square(1.0 - p) * (0.33 + 0.83 * hash(n, 5))
+        drift_dot(mut pixels, grid, r * ca, r * sa, if n % 4 == 0 { 42 } else { 46 }, rgb(1.3 * b, 0.88 * b, 0.34 * b), 11)
+        if n % 7 == 0 {
+            drift_dot(mut pixels, grid, (r - 0.013) * ca, (r - 0.013) * sa, 46, rgb(b, 0.42 * b, 0.22 * b), 6)
+        }
+    }
+    for i in 0..grid.cols {
+        let x = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx / radius
+        if std.f64.abs(x) > 1.6 { continue }
+        for j in 0..grid.rows {
+            let y = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy / radius
+            let rr = square(x) + square(y)
+            if rr > 2.56 { continue }
+            let grain = hash(i, j)
+            if rr > 1.0 {
+                let h = std.f64.sqrt(rr) - 1.0
+                let a = std.f64.atan2(y, x)
+                let u = x / (1.0 + h) + 0.07 * std.f64.sin(4.0 * a + t)
+                let v = y / (1.0 + h) + 0.08 * std.f64.sin(a * 5.0 + t * 1.1)
+                let ray = noise(9.1 * u + h, 9.1 * v + 1.2 * h)
+                let strand = noise(36.0 * u + 3.4 * h, 36.0 * v + 0.7 * wind - 2.0 * h)
+                let b = (0.14 + 0.58 * ray + 0.57 * strand + 0.27 * grain) * bell(h / (0.034 + 0.104 * strand + 0.124 * ray)) + 0.41 * bell(h / 0.038)
+                if b > 0.14 {
+                    ambient_mark(mut pixels, grid, i, j, tone(b, grain), rgb(1.41 * b, 0.33 * square(b), 0.19 * b), 9)
+                }
+            } else {
+                let z = std.f64.sqrt(1.0 - rr)
+                let py = y * cy - z * sy
+                let pz = y * sy + z * cy
+                let px = x * cx - pz * sx
+                let qz = x * sx + pz * cx
+                let domains = noise(2.85 * px + py + 0.13 * t, 3.2 * py - qz)
+                let patch = noise(6.1 * px + domains * 2.3, 4.2 * qz + 5.3 * py - 0.25 * t)
+                let swirl = noise(7.3 * py + 5.4 * qz + 0.44 * t, 7.7 * px + 2.21 * patch)
+                let cells = noise(21.0 * px - 9.7 * qz + 6.0 * swirl, 24.0 * py + 2.6 * patch + 0.75 * t)
+                let plasma = noise(39.0 * py + 18.0 * px - 4.0 * cells - 0.71 * t, 35.0 * px + 14.0 * qz + 5.5 * swirl)
+                let filament = bell((swirl + 0.18 * cells - 0.57) / 0.083)
+                let pit = ease((0.32 - patch) * 6.1) * ease((domains - 0.5) * 5.1)
+                let light = 0.37 * cells + 0.41 * plasma + 0.26 * patch + 0.085 * grain + 0.135 * filament
+                let rim = square(1.0 - z)
+                let b = (0.17 + 1.24 * light - 0.69 * pit) * (0.65 + 0.38 * z) + 0.69 * rim
+                let hot = square(sat((b - 0.29) * 1.34))
+                let ink = rgb(1.41 * b, 0.22 * b + 0.84 * hot, 0.079 * b + 0.57 * hot * hot)
+                mark(mut pixels, grid, i, j, tone(b, grain), ink, 16)
+            }
+        }
+    }
+    // Each magnetic loop consists of offset field lines arcing between two
+    // footpoints. A packet of plasma travels from one end to the other.
+    for n in 0i32..13 {
+        let a = n.to_f64() * 2.39996 + 0.18 * m.x + 0.043 * t
+        let nx = std.f64.cos(a)
+        let ny = std.f64.sin(a)
+        let pace = t * (0.78 + 0.54 * hash(3, n)) + n.to_f64() * 3.6
+        let swell = 0.5 + 0.5 * std.f64.cos(pace)
+        let amplitude = 0.079 + (0.12 + 0.23 * hash(n, 15)) * swell
+        let skew = 0.73 * std.f64.sin(pace * 0.64)
+        let base = 0.024 + 0.041 * hash(n, 65)
+        let pass = frac(t * 0.62 + hash(n, 4))
+        for k in 0i32..91 {
+            let p = k.to_f64() / 90.0
+            let u = p * 3.14159265
+            let co = std.f64.cos(u)
+            let si = std.f64.sin(u)
+            let flash = bell((p - pass) / 0.18)
+            let wave = (0.014 * std.f64.sin(11.0 * u - 4.0 * t) + 0.029 * std.f64.sin(4.0 * u + 1.9 * t)) * si
+            for lane in -2i32..=2 {
+                let band = lane.to_f64()
+                let height = (si + 0.045 * band) * amplitude + wave
+                let r = radius - 0.037 + height
+                let tangent = (base + 0.047 * si + 0.016 * band) * co + height * skew + 0.017 * std.f64.sin(5.0 * u + t)
+                let b = (0.49 + 0.34 * swell + 0.36 * flash + 0.26 * co * co) * (1.0 - 0.14 * std.f64.abs(band))
+                dot(mut pixels, grid, r * nx - tangent * ny, r * ny + tangent * nx, tone(b, 0.23 * co + 0.55), rgb(1.51 * b, 0.82 * square(b), 0.39 * square(b)), 16)
+            }
+        }
+    }
+}
+
+// Skyline widths are keyed to the world instead of the screen. As the
+// viewpoint pans, foreground towers move faster than distant silhouettes.
+priv fn neon_run(mut pixels: [u32], grid: Grid, m: Motion) {
+    let t = m.time
+    let horizon = 0.12 + m.y * 0.112 + 0.016 * std.f64.sin(t * 0.83)
+    let bend = -0.31 * m.x + 0.187 * std.f64.sin(t * 0.41)
+    let sun = -0.12 * m.x + 0.066 * std.f64.sin(t * 0.39)
+    let dusk = horizon - 0.39 - 0.041 * std.f64.cos(t * 0.63)
+    let stride = t * 1.22
+    for n in 0i32..240 {
+        let b = hash(n, 69) * (0.53 + 0.42 * std.f64.sin(t * 1.3 + n.to_f64()))
+        let x = (hash(n, 23) - 0.5) * 5.4 - 0.071 * m.x
+        let y = -hash(96, n) * 1.1 - 0.14
+        drift_dot(mut pixels, grid, x, y, if n % 15 == 0 { 43 } else { 46 }, rgb(b, 0.71 * b, 1.13 * b), 4)
+    }
+    for i in 0..grid.cols {
+        let x = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx
+        let x1 = x + 0.245 * m.x + 0.117 * std.f64.sin(t * 0.41)
+        let x2 = x + 0.151 * m.x + 0.064 * std.f64.sin(t * 0.41)
+        let tower = std.f64.floor(x1 * 8.1).to_i32()
+        let u = frac(x1 * 8.1)
+        let v = frac(x2 * 18.7)
+        let h = hash(tower, 312)
+        let tall = (0.235 + 0.56 * h) * ease((std.f64.abs(x1) - 0.17) * 1.7)
+        let antenna = std.f64.abs(u - 0.45) < 0.044
+        let crown = if antenna { 1.23 } else if u < 0.15 || u > 0.81 { 0.88 } else { 1.0 }
+        let roof = if u < 0.06 || u > 0.94 { horizon } else { horizon - tall * crown }
+        let mid = hash(std.f64.floor(x2 * 18.7).to_i32(), 51)
+        let ridge = horizon - (0.032 + 0.291 * mid + 0.106 * noise(x2 * 5.0, 9.0)) * (0.45 + 0.53 * ease(std.f64.abs(x2) * 2.0))
+        let line = std.f64.abs(u - 0.11) < 0.042 || std.f64.abs(u - 0.76) < 0.047
+        let glow = bell((x - sun) / 0.94)
+        let stripe = frac(7.0 * u)
+        let dx = square(x - sun)
+        let lit = 0.37 + 0.55 * hash(tower, 18)
+        for j in 0..grid.rows {
+            let y = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy
+            if y >= horizon { break }
+            let rnd = hash(i, j)
+            if y >= roof {
+                let floor = (y - roof) * 31.0
+                let panel = hash((u * 7.0).to_i32() + tower * 13, floor.to_i32())
+                let room = if stripe < 0.43 && frac(floor) > 0.4 && !antenna && panel > 0.52 { 0.23 + 0.73 * panel } else { 0.0 }
+                let neon = if line || y - roof < grid.sy { lit } else { 0.0 }
+                let pulse = if antenna && y - roof < 0.035 { 0.91 + 0.42 * std.f64.cos(t * 4.0 + 11.0 * h) } else { 0.0 }
+                let b = 0.12 + neon + room * lit + pulse
+                let ink = if h > 0.5 { rgb(b, 0.26 * b + 0.42 * room, 0.78 * b) } else { rgb(0.46 * b + pulse, 0.82 * b, 1.3 * b) }
+                ambient_mark(mut pixels, grid, i, j, if neon > 0.0 { 124 } else { tone(b, rnd) }, ink, 8)
+            } else if y >= ridge && v > 0.075 {
+                let b = 0.34 + 0.49 * mid * rnd + (if v < 0.21 { 0.21 } else { 0.0 })
+                ambient_mark(mut pixels, grid, i, j, tone(b, rnd), rgb(0.73 * b, 0.22 * b, 0.94 * b), 3)
+            } else {
+                let r2 = dx + square(y - dusk)
+                let drop = y - dusk
+                let band = frac(14.0 * drop + 0.201 * t)
+                if r2 < 0.178 && band > 0.92 * drop + 0.139 {
+                    let light = 0.82 - 0.36 * drop + 0.19 * rnd
+                    mark(mut pixels, grid, i, j, tone(light, rnd), rgb(1.24, 0.487 - drop * 1.02, 0.28 + drop * 0.56), 22)
+                } else {
+                    let haze = 0.47 * glow * bell((drop - 0.092) / 0.473)
+                    let ridge_glow = 0.29 * bell((y - ridge) / 0.108)
+                    let b = (haze + ridge_glow) * (0.95 + 0.25 * rnd)
+                    if b > 0.12 {
+                        ambient_mark(mut pixels, grid, i, j, tone(b, rnd), rgb(1.23 * b, 0.19 * b, 1.47 * b), 4)
+                    }
+                }
+            }
+        }
+    }
+    // Project road-space lane paint and rails using one reciprocal per row.
+    // Fade fine stripes at the vanishing point to prevent temporal aliasing.
+    for j in 0..grid.rows {
+        let y = (j.to_f64() - 0.5 * (grid.rows - 1).to_f64()) * grid.sy
+        if y < horizon { continue }
+        let z = y - horizon + 0.039
+        let pass = 0.57 / z + stride
+        let center = bend * square(1.0 - z) + 0.093 * std.f64.sin(4.1 * z + 0.76 * t) - 0.18 * m.x * z
+        let depth = ease(z * 5.1)
+        let stripe = depth * ease(19.0 * (0.3 - std.f64.abs(frac(pass) - 0.5)))
+        let weave = 0.83 * depth * bell((frac(pass) - 0.54) / 0.066)
+        let spark = 0.62 + 0.38 * std.f64.cos(pass * 6.28318)
+        let reflection = 0.41 * bell((y - horizon) / 0.34)
+        let width = 1.18 * z
+        let blur = grid.sx / width
+        for i in 0..grid.cols {
+            let x = (i.to_f64() - 0.5 * (grid.cols - 1).to_f64()) * grid.sx
+            let u = std.f64.abs(x - center) / width
+            let grain = hash(i, j)
+            if u > 1.18 {
+                let light = ease(2.8 - 0.53 * u)
+                if light <= 0.0 { continue }
+                let gridline = bell((frac((u - 1.18) * 1.8) - 0.5) / (0.033 + 1.35 * blur))
+                let b = (0.72 * gridline + weave + 0.21 * grain) * light
+                if b > 0.12 {
+                    ambient_mark(mut pixels, grid, i, j, if gridline > 0.33 { 47 } else { 61 }, rgb(0.72 * b, 0.28 * b, 1.28 * b), 9)
+                }
+            } else if u > 0.94 {
+                let bar = if u < 0.976 || u > 1.12 { 1.13 } else { 0.28 + 0.68 * spark }
+                let light = bar * (0.79 + 0.26 * grain)
+                mark(mut pixels, grid, i, j, tone(light, grain), rgb(1.36 * light, 0.13 * light + 0.28 * square(light), 0.74 * light), 21)
+            } else {
+                let trail = bell((u - 0.894) / (0.018 + blur))
+                let lane = stripe * bell((u - 0.34) / (0.027 + blur))
+                let b = (0.25 + 0.35 * grain) * (0.18 + reflection * (1.3 - u) + 0.62 * square(u))
+                let wet = (1.03 * lane + 0.88 * trail) + b
+                if wet > 0.11 {
+                    ambient_mark(mut pixels, grid, i, j, tone(wet, grain), rgb(1.14 * b + 0.41 * wet, 0.38 * b + lane + trail, 1.36 * wet), 11)
+                }
+            }
+        }
+    }
+}

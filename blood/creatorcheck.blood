@@ -1,0 +1,165 @@
+namespace nocturne
+
+priv fn capture_editor(name: str, mut app: Studio, lib: Library, mut view: Viewport, studio: Sheet, images: [Sheet], mut jobs: Vec<Job>) needs { Art, Gdi, Win, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    app.dirty = true
+    let _ = plan(mut app, mut jobs, lib, true, Point { x: 0, y: 0 }, 0.0)
+    render_jobs(mut jobs, lib)
+    compose(app, jobs[0].frame, mut view, studio, images)
+    let _ = Gdi.stretch(studio.dc, 28, 68, 704, 395, view.tile.dc, 0, 0, view.tile.w, view.tile.h, 0xcc0020)
+    capture_sheet(studio, name)?
+}
+
+// Only run for --smoke with a supplied fixture. Never read the user's INI,
+// attach a wallpaper, or open an interactive file dialog in this mode.
+priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: Viewport, studio: Sheet, images: [Sheet],
+    mut jobs: Vec<Job>, mut log: str) -> bool needs { Art, MediaIO, ExportIO, Gdi, Win, Clock, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    app.edit = editor("")
+    app.state = initial()
+    lib.imports.clear()
+    select_scene(mut app, 0)
+    capture_editor("eye-original.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    let before = jobs[0].frame.pixels.view_of().to_vec()
+    click_picker(mut app)
+    choose_colour(mut app, 0x8855ff)
+    capture_editor("eye-accent.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    let changed: i32 = 0
+    let outside: i32 = 0
+    for i in 0..before.len() {
+        if before[i] == jobs[0].frame.pixels[i] { continue }
+        changed += 1
+        if i % 1600 < 540 || i % 1600 > 1060 { outside += 1 }
+    }
+    log.push("iris_pixels=$changed outside=$outside\n")
+    if changed < 100 || outside != 0 { return false }
+    app.edit.picker = false
+    let start = ticks()
+    let image = load_media(file)
+    let ms = ((ticks() - start).to_f64() * 1000.0 / frequency()).to_i32()
+    log.push("decode=${image.width}x${image.height} frames=${image.ends.len()} duration=${image.duration}ms load=${ms}ms ${image.error}\n")
+    if image.width == 0 { return false }
+    request_item(mut app, lib, -1)
+    received(mut app, mut lib, Loaded { path: file.clone(), image })
+    capture_editor("create.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    let first = signature(jobs[0].frame.pixels)
+    if save_pixels(std.sys.utf8_to_utf16_nul("ascii.png"), jobs[0].frame.pixels, 1600, 900) != 1 { return false }
+    dump_pixels("ascii.bgra", jobs[0].frame.pixels)?
+    let recipe = app.state.draft
+    let o = preview_options(app)
+    let (width, height) = canvas_size(recipe, app.screens)
+    log.push("detected=${width}x$height\n")
+    if !output_probe(lib, recipe, app.gaze, width, height, "detected.png") { return false }
+    open_canvas(mut app)
+    capture_editor("canvas.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    app.edit.canvas.open = false
+    for pair in [(720i32, 1280i32), (2560, 1080), (1234, 817)] {
+        let (w, h) = pair
+        let custom = recipe
+        custom.crop.width = w.to_i16()
+        custom.crop.height = h.to_i16()
+        if canvas_size(custom, app.screens) != (w, h) { return false }
+        if !output_probe(lib, custom, app.gaze, w, h, "canvas-${w}x$h.png") { return false }
+    }
+    app.edit.advanced = true
+    app.state.draft.effect = 2
+    app.state.draft.crop.fill = true
+    app.gaze.time = 1.2
+    capture_editor("framing.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    let second = signature(jobs[0].frame.pixels)
+    if save_pixels(std.sys.utf8_to_utf16_nul("pan.png"), jobs[0].frame.pixels, 1600, 900) != 1 { return false }
+    app.edit.tab = 3
+    capture_editor("library.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    let serialized = encode(app.state)
+    serialized.push(creation_line(app.edit.items[0]))
+    let saved = editor(serialized)
+    if decode(serialized, 25) != app.state || saved.items.len() != 1 || saved.items[0].opts != recipe { return false }
+    let proof = frame(lib, 1600, 900, cell(1600, 900, 65))
+    let picture = lib.imports[0].image
+    let unique: std.Set<u64> = std.Set.new<u64>()
+    let limit = std.num.min(96, picture.ends.len())
+    for k in 0..limit {
+        let at = if k == 0 { 0 } else { picture.ends[k - 1] }
+        let m = motion()
+        m.time = (at.to_f64() + 0.1) / 1000.0
+        let pos = frame_at(lib, o, m.time)
+        if pos.to_u64() != k { return false }
+        artwork(mut proof, lib, o, m, 1.0, pos)
+        let _ = unique.insert(signature(proof.pixels))
+        if k == limit / 2 {
+            if save_pixels(std.sys.utf8_to_utf16_nul("middle.png"), proof.pixels, 1600, 900) != 1 { return false }
+            let still = o
+            still.effect = 1
+            still.still = pos.to_i16()
+            if frame_at(lib, still, 123.0) != pos { return false }
+        }
+    }
+    let again = frame_at(lib, o, (picture.duration.to_f64() + 0.1) / 1000.0)
+    artwork(mut proof, lib, o, motion(), 1.0, again)
+    if again != 0 || signature(proof.pixels) != first { return false }
+    log.push("checked=$limit unique=${unique.len()} loop=true still=true\n")
+    let hz = frequency()
+    let samples = "effect,frame,us\n"
+    for k in 0i32..5 {
+        let m = motion()
+        let f = fitted(lib, 1920, 1080, 65)
+        let choice = o
+        choice.effect = k
+        let first_motion: u64 = 0
+        for j in 0i32..36 {
+            let at = frame_at(lib, choice, m.time)
+            let begin = ticks()
+            artwork(mut f, lib, choice, m, 1.0, at)
+            let us = ((ticks() - begin).to_f64() * 1000000.0 / hz).to_u64()
+            samples.push("$k,$j,$us\n")
+            if j == 0 { first_motion = signature(f.pixels) }
+            if j == 35 {
+                let last_motion = signature(f.pixels)
+                if k == 1 && last_motion != first_motion { return false }
+                if k >= 2 {
+                    if save_pixels(std.sys.utf8_to_utf16_nul("motion-$k.png"), f.pixels, 1920, 1080) != 1 { return false }
+                    log.push("motion=$k changed=${first_motion != last_motion}\n")
+                }
+            }
+            advance(mut m, 0.04, 100, 0.52, -0.25)
+        }
+    }
+    std.sys.Fs.write_atomic("media-times.csv", samples)?
+    log.push("create=$first pan=$second\n")
+    first != 0 && second != 0 && first != second
+}
+
+// Replay the same mouse movement on a preview and two independent outputs.
+// Includes wall-clock render time and preview resampling. Excludes the OS copy.
+priv fn workload(lib: Library) needs { Art, Clock, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    let hz = frequency()
+    let cols = sampling_axis(880, 1600)
+    let rows = sampling_axis(494, 900)
+    let view: Vec<u32> = Vec.filled(880 * 494, 0)
+    let jobs: Vec<Job> = [job(lib, 1600, 900, 65), job(lib, 2560, 1440, 65), job(lib, 1920, 1080, 65)]
+    let log = "scene,frame,level,us\n"
+    for scene in [0i32, 17, 21, 22, 24] {
+        let o = defaults()
+        o.scene = scene
+        o.palette = 7
+        o.custom = 0x66ccff
+        let m = motion()
+        let p = pace()
+        for i in 0i32..100 {
+            let t = i.to_f64() * 0.057
+            advance(mut m, 1.0 / 60.0, 100, 0.8 * std.f64.sin(t), 0.75 * std.f64.cos(1.2 * t))
+            let begin = ticks()
+            let level = p.level
+            let size = live_detail(65, level)
+            let (w, h) = live_scale(2560, 1440, level)
+            fit_job(mut jobs[0], lib, 1600, 900, size)
+            fit_job(mut jobs[1], lib, w, h, size)
+            fit_job(mut jobs[2], lib, 1920, 1080, size)
+            for k in 0..jobs.len() { queue(mut jobs[k], o, m, true) }
+            render_jobs(mut jobs, lib)
+            downsample(mut view, 880, rows, cols, jobs[0].frame.pixels)
+            let us = (ticks() - begin).to_f64() * 1000000.0 / hz
+            tune(mut p, us, 1000000.0 / 60.0)
+            log.push("$scene,$i,$level,${us.to_u64()}\n")
+        }
+    }
+    std.sys.Fs.write_atomic("outputs.csv", log)?
+}
