@@ -11,7 +11,9 @@ priv struct BitmapData { w: u32, h: u32, stride: i32, format: i32, scan: u64, re
 @derive(Copy)
 priv struct Brushwork { dc: u64, brush: u64, pen: u64 }
 
-priv extern service Art {
+// Each render job owns its own bitmap, graphics context, pen and brush.
+// GDI+ startup and shutdown bracket the lifetime of the worker pool.
+priv shareable extern service Art {
     fn start(mut token: u64, cfg: GdiInput, output: u64) -> i32 = "GdiplusStartup"
     fn finish(token: u64) = "GdiplusShutdown"
     fn bitmap(w: i32, h: i32, stride: i32, format: i32, scan: u64, mut bmp: u64) -> i32 = "GdipCreateBitmapFromScan0"

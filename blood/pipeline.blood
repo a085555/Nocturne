@@ -1,0 +1,83 @@
+namespace nocturne
+
+// Slot 0 belongs to the preview, followed by a stable slot for each surface.
+// A job has no window handles. Only the UI thread touches Explorer or a DC.
+priv struct Job {
+    frame: Frame, gaze: Motion, scene: i32, palette: i32, render: bool, present: bool
+}
+
+priv fn job(lib: Library, w: i32, h: i32, size: i32) -> Job {
+    Job { frame: fitted(lib, w, h, size), gaze: motion(), scene: 0, palette: 0, render: false, present: false }
+}
+
+priv fn queue(mut slot: Job, o: Options, gaze: Motion, render: bool) {
+    slot.gaze = gaze
+    slot.scene = o.scene
+    slot.palette = o.palette
+    slot.render = render
+    slot.present = true
+}
+
+priv fn render_job(mut slot: Job, lib: Library) needs { Art } {
+    if slot.render { paint(mut slot.frame, lib, slot.scene, slot.gaze, slot.palette, 1.0) }
+}
+
+priv fn render_jobs(mut jobs: [Job], lib: Library) needs { Art, std.tasks.Tasks } {
+    let n: u64 = 0
+    let last: u64 = 0
+    for k in 0..jobs.len() {
+        if jobs[k].render {
+            n += 1
+            last = k
+        }
+    }
+    if n == 0 { return }
+    if n == 1 {
+        render_job(mut jobs[last], lib)
+        return
+    }
+    // Blood joins the workers before returning. Each owns a disjoint frame,
+    // including its masks, depth buffers and transient GDI+ drawing objects.
+    std.tasks.par_for_chunks_mut(mut jobs, 1) { _, mut chunk =>
+        render_job(mut chunk[0], lib)
+    }
+}
+
+priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cursor: Point, dt: f64) -> bool needs { Win } {
+    let n = app.walls.surfaces.len()
+    if jobs.len() > n + 1 { jobs.truncate(n + 1) }
+    for i in 0..jobs.len() {
+        jobs[i].render = false
+        jobs[i].present = false
+    }
+    if shown { prepare_preview(mut app, lib, mut jobs[0], dt, cursor) }
+    let active = jobs[0].present
+    let o = app.state.applied
+    for k in 0..n {
+        let fresh = app.walls.surfaces[k].fresh
+        let b = app.walls.surfaces[k].screen
+        if jobs.len() <= k + 1 {
+            jobs.push(job(lib, b.w, b.h, o.size))
+        } else if fresh {
+            fit_job(mut jobs[k + 1], lib, b.w, b.h, o.size)
+        }
+        if !fresh && app.state.paused && !app.repaint { continue }
+        if !fresh && o.auto_pause && covered(app.walls.host, b) { continue }
+        if !app.state.paused {
+            let x = if o.track { axis(cursor.x, b.x, b.w) } else { 0.0 }
+            let y = if o.track { axis(cursor.y, b.y, b.h) } else { 0.0 }
+            advance(mut app.walls.surfaces[k].gaze, dt, o.speed, x, y)
+        }
+        queue(mut jobs[k + 1], o, app.walls.surfaces[k].gaze, fresh || !app.state.paused)
+        active = true
+    }
+    active
+}
+
+priv fn present(mut app: Studio, jobs: [Job], view: Viewport, studio: Sheet) needs { Win, Gdi } {
+    if jobs[0].present { show_preview(mut app, jobs[0].frame, view, studio) }
+    for k in 0..app.walls.surfaces.len() {
+        if jobs[k + 1].present { show_wall(mut app.walls.surfaces[k], jobs[k + 1].frame) }
+    }
+    app.repaint = false
+}

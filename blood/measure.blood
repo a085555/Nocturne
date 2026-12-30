@@ -3,6 +3,8 @@ namespace nocturne
 priv extern service Clock {
     fn ticks(mut result: u64) -> i32 = "QueryPerformanceCounter"
     fn frequency(mut result: u64) -> i32 = "QueryPerformanceFrequency"
+    fn timer(attr: u64, name: u64, flags: u32, access: u32) -> u64 = "CreateWaitableTimerExW"
+    fn arm(timer: u64, mut delay: i64, period: i32, callback: u64, context: u64, resume: i32) -> i32 = "SetWaitableTimer"
     fn sleep(ms: u32) = "Sleep"
 }
 

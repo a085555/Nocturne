@@ -1,0 +1,59 @@
+namespace nocturne
+
+// Use a private one-shot timer. The normal timer and Sleep are fallbacks on
+// systems where high-resolution timers aren't available.
+priv fn frame_timer() -> u64 needs { Clock } {
+    let handle = Clock.timer(0, 0, 2, 0x100002)
+    if handle != 0 { return handle }
+    Clock.timer(0, 0, 0, 0x100002)
+}
+
+// Choose an integral number of refreshes close to 60 fps for a single
+// display. For different rates, prefer the slower display's cadence.
+priv fn frame_rate(hz: i32) -> f64 {
+    let sane = if hz < 24 || hz > 1000 { 60 } else { hz }
+    let divisor = std.num.max(1, (sane + 29) / 60)
+    sane.to_f64() / divisor.to_f64()
+}
+
+priv fn target_rate(app: Studio) -> f64 {
+    let hz = app.screens[0].refresh_hz
+    if app.walls.surfaces.len() > 0 {
+        hz = app.walls.surfaces[0].screen.refresh_hz
+        for s in app.walls.surfaces { hz = std.num.min(hz, s.screen.refresh_hz) }
+    }
+    frame_rate(hz)
+}
+
+// Anchor presentation to the previous deadline. Keep small late wake-ups
+// from accumulating, and reset after a stall instead of bursting to catch up.
+priv fn next_deadline(previous: u64, now: u64, step: u64) -> u64 {
+    if previous == 0 { return now + step }
+    std.num.max(now, previous + step)
+}
+
+priv fn wait_frame(timer: u64, deadline: u64, hz: f64) needs { Clock, Win } {
+    let now = ticks()
+    if now >= deadline { return }
+    let seconds = (deadline - now).to_f64() / hz
+    let due = -std.num.max(1, (seconds * 10000000.0).to_i64())
+    if timer != 0 && Clock.arm(timer, mut due, 0, 0, 0, 0) != 0 {
+        let _ = Win.wait(timer, 100)
+    } else {
+        Clock.sleep((seconds * 1000.0).to_u32())
+    }
+}
+
+test "frame pacing follows common refresh rates and handles unknown rates" {
+    assert frame_rate(60) == 60.0
+    assert frame_rate(165) == 55.0
+    assert frame_rate(144) == 72.0
+    assert frame_rate(120) == 60.0
+    assert frame_rate(0) == 60.0
+}
+
+test "minor wake-up jitter does not move the next frame" {
+    assert next_deadline(0, 500, 100) == 600
+    assert next_deadline(600, 603, 100) == 700
+    assert next_deadline(700, 1700, 100) == 1700
+}

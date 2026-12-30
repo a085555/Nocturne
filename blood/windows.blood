@@ -52,6 +52,7 @@ priv extern service Win {
     fn release() -> i32 = "ReleaseCapture"
     fn dc(hwnd: u64) -> u64 = "GetDC"
     fn free(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn copy_rows(dc: u64, x: i32, y: i32, w: u32, h: u32, sx: i32, sy: i32, first: u32, rows: u32, @ptr pixels: [u32], info: Header, usage: u32) -> i32 = "SetDIBitsToDevice"
     fn stretch(dc: u64, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, @ptr pixels: [u32], info: Header, usage: u32, rop: u32) -> i32 = "StretchDIBits"
     fn filter(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
     fn popup(hwnd: u64, message: std.ffi.CStr, title: std.ffi.CStr, flags: u32) -> i32 = "MessageBoxA"
@@ -72,11 +73,15 @@ priv fn executable() -> str needs { Win } {
 priv fn show_frame(dc: u64, f: Frame, x: i32, y: i32, w: i32, h: i32) needs { Win } {
     let fmt = Header { size: 40, width: f.grid.width, height: -f.grid.height, planes: 1, bits: 32,
         compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
-    let _ = Win.stretch(dc, x, y, w, h, 0, 0, f.grid.width, f.grid.height, f.pixels, fmt, 0, 0xcc0020)
+    if w == f.grid.width && h == f.grid.height {
+        let _ = Win.copy_rows(dc, x, y, w.to_u32(), h.to_u32(), 0, 0, 0, h.to_u32(), f.pixels, fmt, 0)
+    } else {
+        let _ = Win.stretch(dc, x, y, w, h, 0, 0, f.grid.width, f.grid.height, f.pixels, fmt, 0, 0xcc0020)
+    }
 }
 
 @derive(Copy, Eq)
-priv struct Screen { id: i32, x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, work_w: i32, work_h: i32, dpi: i32 }
+priv struct Screen { id: i32, x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, work_w: i32, work_h: i32, dpi: i32, refresh_hz: i32 }
 
 priv fn read_i32(data: [u8], at: u64) -> i32 {
     let top = data[at + 3].to_i32()
@@ -92,7 +97,7 @@ priv fn screen_at(x: i32, y: i32, id: i32) -> Screen needs { Win } {
     let dy: u32 = 96
     let _ = Win.scale(handle, 0, mut dx, mut dy)
     Screen { id, x: info.x, y: info.y, w: info.right - info.x, h: info.bottom - info.y,
-        left: info.left, top: info.top, work_w: info.end_x - info.left, work_h: info.end_y - info.top, dpi: std.num.max(96, dx.to_i32()) }
+        left: info.left, top: info.top, work_w: info.end_x - info.left, work_h: info.end_y - info.top, dpi: std.num.max(96, dx.to_i32()), refresh_hz: 60 }
 }
 
 priv fn displays() -> Vec<Screen> needs { Win } {
@@ -109,6 +114,8 @@ priv fn displays() -> Vec<Screen> needs { Win } {
         mode[36] = 156
         if Win.mode(dev[4..36], -1, mut mode) == 0 { continue }
         let display = screen_at(read_i32(mode, 44), read_i32(mode, 48), i.to_i32() + 1)
+        let rate = read_i32(mode, 120)
+        if rate >= 24 && rate <= 1000 { display.refresh_hz = rate }
         if display.w == 0 || display.h == 0 { continue }
         let duplicate = false
         for s in screens { if s.x == display.x && s.y == display.y { duplicate = true } }

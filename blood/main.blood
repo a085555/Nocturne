@@ -22,12 +22,16 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         let lib = library()
         if lib.points.len() == 0 { return 2 }
-        if mode == "--verify" { return verify(lib)? }
+        if mode == "--verify" {
+            provide { std.tasks.PoolTasks } { return verify(lib)? }
+        }
         if bench {
             measure(lib, mode == "--capture", mode == "--4k")?
             return 0
         }
-        let result = run(lib, mode == "--sign-in", smoke, mode == "--shell-test", mode == "--gallery-test", signal)?
+        let result = provide { std.tasks.PoolTasks } {
+            run(lib, mode == "--sign-in", smoke, mode == "--shell-test", mode == "--gallery-test", signal)?
+        }
         if signal != 0 { let _ = Win.close(signal) }
         result
     }

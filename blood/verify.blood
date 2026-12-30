@@ -29,9 +29,36 @@ priv fn verify_size(lib: Library, w: i32, h: i32, size: i32, mut report: str) ->
     valid
 }
 
-priv fn verify(lib: Library) -> u8 needs { Art, std.sys.Fs } fails { std.sys.IoError } {
+// Exercise the threaded path separately from the single-frame size checks.
+// Include simultaneous uses of the GDI+ illustration code and depth buffers.
+priv fn verify_workers(lib: Library, mut report: str) -> bool needs { Art, std.tasks.Tasks } {
+    let jobs: Vec<Job> = [job(lib, 640, 360, 65), job(lib, 800, 600, 65), job(lib, 1366, 768, 65)]
+    let expected: Vec<u64> = Vec.filled(jobs.len(), 0)
+    for scene in 0..count(lib) {
+        for i in 0..jobs.len() {
+            let o = defaults()
+            o.scene = scene
+            o.palette = i.to_i32()
+            queue(mut jobs[i], o, motion(), true)
+            render_job(mut jobs[i], lib)
+            expected[i] = signature(jobs[i].frame.pixels)
+            for k in 0..jobs[i].frame.pixels.len() { jobs[i].frame.pixels[k] = 0 }
+        }
+        render_jobs(mut jobs, lib)
+        for i in 0..jobs.len() {
+            if expected[i] == 0 || expected[i] != signature(jobs[i].frame.pixels) {
+                report.push("Parallel mismatch in ${title(scene)}, slot $i\n")
+                return false
+            }
+        }
+    }
+    report.push("Parallel and serial frames match for ${count(lib)} scenes across three outputs.\n")
+    true
+}
+
+priv fn verify(lib: Library) -> u8 needs { Art, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let report = ""
-    let ok = true
+    let ok = verify_workers(lib, mut report)
     for pair in [(800i32, 600i32), (1366, 768), (1920, 1080), (2560, 1440), (3440, 1440),
         (5120, 1440), (1080, 1920), (1440, 2560), (3840, 2160), (7680, 4320)] {
         let (w, h) = pair

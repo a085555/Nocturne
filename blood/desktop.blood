@@ -2,7 +2,7 @@ namespace nocturne
 
 @derive(Copy)
 priv struct Host { prog: u64, parent: u64, icons: u64, paper: u64 }
-priv struct Surface { hwnd: u64, screen: Screen, frame: Frame, gaze: Motion, fresh: bool }
+priv struct Surface { hwnd: u64, screen: Screen, gaze: Motion, fresh: bool }
 priv struct Desktop { host: Host, surfaces: Vec<Surface> }
 
 priv fn desktop() -> Desktop {
@@ -83,14 +83,27 @@ priv fn attach(h: Host, s: Screen) -> u64 needs { Win } {
     hwnd
 }
 
-priv fn fitted(lib: Library, w: i32, h: i32, size: i32) -> Frame {
+priv fn dimensions(w: i32, h: i32) -> (i32, i32) {
     let factor = std.num.min(1.0, std.f64.sqrt(8294400.0 / w.to_f64() / h.to_f64()))
     let width = std.num.max(1, std.f64.round(w.to_f64() * factor).to_i32())
     let height = std.num.max(1, std.f64.round(h.to_f64() * factor).to_i32())
+    (width, height)
+}
+
+priv fn fitted(lib: Library, w: i32, h: i32, size: i32) -> Frame {
+    let (width, height) = dimensions(w, h)
     frame(lib, width, height, cell(width, height, size))
 }
 
-priv fn apply(mut d: Desktop, lib: Library, screens: [Screen], o: Options) -> bool needs { Win } {
+priv fn fit_job(mut slot: Job, lib: Library, w: i32, h: i32, size: i32) {
+    let (width, height) = dimensions(w, h)
+    let ch = cell(width, height, size)
+    if slot.frame.grid.width != width || slot.frame.grid.height != height || slot.frame.grid.ch != ch {
+        slot.frame = frame(lib, width, height, ch)
+    }
+}
+
+priv fn apply(mut d: Desktop, screens: [Screen], o: Options) -> bool needs { Win } {
     let next = desktop()
     next.host = shell()
     for s in screens {
@@ -102,7 +115,7 @@ priv fn apply(mut d: Desktop, lib: Library, screens: [Screen], o: Options) -> bo
         }
         let gaze = motion()
         if o.scene == 15 { gaze.time = 0.08 }
-        next.surfaces.push(Surface { hwnd, screen: s, frame: fitted(lib, s.w, s.h, o.size), gaze, fresh: true })
+        next.surfaces.push(Surface { hwnd, screen: s, gaze, fresh: true })
     }
     if next.surfaces.len() == 0 { return false }
     close_desktop(mut d)
@@ -114,29 +127,13 @@ priv fn axis(pos: i32, origin: i32, span: i32) -> f64 {
     std.num.clamp(2.0 * (pos - origin).to_f64() / span.to_f64() - 1.0, -1.0, 1.0)
 }
 
-priv fn surface_tick(mut s: Surface, lib: Library, o: Options, dt: f64, p: Point, paused: bool) needs { Win, Art } {
-    let b = s.screen
-    if !paused {
-        let x = if o.track { axis(p.x, b.x, b.w) } else { 0.0 }
-        let y = if o.track { axis(p.y, b.y, b.h) } else { 0.0 }
-        advance(mut s.gaze, dt, o.speed, x, y)
-    }
-    if s.fresh || !paused { paint(mut s.frame, lib, o.scene, s.gaze, o.palette, 1.0) }
+priv fn show_wall(mut s: Surface, f: Frame) needs { Win } {
     if Win.window(s.hwnd) == 0 { return }
     let dc = Win.dc(s.hwnd)
     if dc != 0 {
-        show_frame(dc, s.frame, 0, 0, b.w, b.h)
+        show_frame(dc, f, 0, 0, s.screen.w, s.screen.h)
         let _ = Win.free(s.hwnd, dc)
         s.fresh = false
-    }
-}
-
-priv fn wallpaper(mut d: Desktop, lib: Library, settings: Settings, dt: f64, p: Point, repaint: bool) needs { Win, Art } {
-    if settings.paused && !repaint { return }
-    let o = settings.applied
-    for k in 0..d.surfaces.len() {
-        if !d.surfaces[k].fresh && o.auto_pause && covered(d.host, d.surfaces[k].screen) { continue }
-        surface_tick(mut d.surfaces[k], lib, o, dt, p, settings.paused)
     }
 }
 

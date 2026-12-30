@@ -29,11 +29,11 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 
 | Mode | What it checks |
 | --- | --- |
-| `--verify` | Frame motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
+| `--verify` | Parallel and serial image agreement, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
 | `--smoke` | Window, gallery, mouse and keyboard messages, display list. Writes `smoke.txt` and a 1120 × 818 BGRA image. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |
 | `--benchmark` or `--4k` | Scene render times at 1080p or 4K with 65% character size, three warm-up frames and 40 measured frames per scene. |
 | `--capture` | Raw 1600 × 900 BGRA reference frames. The Personal edition also captures the private scene. |
 | `--gallery-test` | Six seconds of live gallery updates with default settings and no applied wallpaper. |
 
-Each renderer runs on the UI thread in this edition. Multiple displays and very fine grids can increase the time between frames. Explorer's wallpaper host can vary between Windows releases. Use the classic version if a system does not expose a suitable background layer.
+The gallery and each display render into separate buffers in parallel. The main thread presents completed frames on a timer. The target cadence is close to 60 frames per second and uses a whole number of refreshes per frame on the slowest selected screen. For example, a 165 Hz display alone targets 55 FPS and a 165 Hz plus 60 Hz pair targets 60 FPS. Fine grids and demanding scenes can still miss that target. Running a second wallpaper host on the same monitors can cause uneven motion. Explorer's wallpaper host can vary between Windows releases. Use the classic version if a system does not expose a suitable background layer.

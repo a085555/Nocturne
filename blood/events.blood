@@ -61,8 +61,8 @@ priv fn select_scene(mut app: Studio, id: i32) {
     app.dirty = true
 }
 
-priv fn activate(mut app: Studio, lib: Library, o: Options, silent: bool) -> bool needs { Win, Shell } {
-    if !apply(mut app.walls, lib, app.screens, o) {
+priv fn activate(mut app: Studio, o: Options, silent: bool) -> bool needs { Win, Shell } {
+    if !apply(mut app.walls, app.screens, o) {
         if !silent {
             let _ = Win.popup(app.hwnd, c"Explorer could not attach the wallpaper. Check the selected display and try again.", c"Nocturne", 48)
         }
@@ -94,7 +94,7 @@ priv fn command(mut app: Studio, lib: Library, id: i32) needs { Win, Shell } {
     if id >= 100 && id < 100 + count(lib) {
         let o = app.state.applied
         o.scene = id - 100
-        if activate(mut app, lib, o, false) { select_scene(mut app, o.scene) }
+        if activate(mut app, o, false) { select_scene(mut app, o.scene) }
     }
     app.dirty = true
 }
@@ -166,7 +166,7 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
     else if id == 9 { app.state.draft.display = screen_menu(app.hwnd, app.screens, app.state.draft.display) }
     else if id == 10 {
         let o = app.state.draft
-        let _ = activate(mut app, lib, o, false)
+        let _ = activate(mut app, o, false)
     } else if id == 11 { full_screen(mut app) }
     else if id == 12 { app.state.paused = !app.state.paused }
     else if id == 13 || id == 14 { app.anime_page = id == 14 }
