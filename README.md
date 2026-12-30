@@ -1,0 +1,72 @@
+# Nocturne
+
+Nocturne draws animated ASCII wallpapers behind the Windows desktop icons. Choose from 15 scenes, move the cursor to interact, and tune the character size, palette and speed. The animations run locally in a single portable executable.
+
+**[Download Nocturne.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne.exe)** · [Watch all 15 scenes](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne.mp4)
+
+![Nocturne scene picker with a live preview of Crimson Eye](docs/studio.png)
+
+## Getting started
+
+1. Save `Nocturne.exe` in a folder you can write to. Open it on a Windows 10 or 11 PC with .NET Framework 4.8 and Windows Explorer.
+2. Choose **Originals** or **Anime**, select a scene and move the cursor over the preview. Press **F11** for a full-screen preview and **Esc** to return.
+3. Pick a monitor or **All displays**, then select **Apply wallpaper**. All displays shows the same scene fitted independently to each screen.
+4. Close the gallery to keep the wallpaper running in the notification area. Click the eye icon to reopen the gallery, or right-click it to change scenes, pause or exit.
+
+**Stop wallpaper** and **Exit Nocturne** reveal the existing Windows background. Nocturne remembers applied options in an INI file beside the executable. On launch it opens the gallery and waits for you to apply the selected scene. It does not install a service or set itself to start with Windows.
+
+## Scenes
+
+| Originals | Interaction |
+| --- | --- |
+| Crimson Eye | A slit pupil locks onto the cursor, contracts and blinks. |
+| Event Horizon | Tilt the glowing streams orbiting a black hole. |
+| Revenant | Turn a 3D skull through moving light. |
+| Undertow | Guide a pulsing jellyfish as its tentacles drift. |
+| Ember Moth | Stir patterned wings and antennae. |
+| Cassini | Tilt a ringed planet as three moons orbit. |
+| Double Helix | Twist a pair of strands with a traveling pulse. |
+| Velvet Bloom | Tilt a rose through successive layers of unfolding petals. |
+| Night Storm | Steer rain over a mountain range. Includes animated lightning. |
+| Liquid Chrome | Rotate a reflective three-dimensional knot. |
+
+| Anime | Interaction |
+| --- | --- |
+| Oni Fracture | Draw apart a horned mask in a cloud of embers. |
+| Spirit Blade | Guide a swordsman's blade through flowing ribbons of light. |
+| Scarlet Moon | Move the view across a rooftop silhouette and a flock of birds. |
+| Chakra Pulse | Steer a spiraling ball of energy above an open palm. |
+| Sakura Shrine | Change the direction of petals blowing past a shrine. |
+
+Number keys select scenes in the open collection. **0** selects the tenth original. The pause button affects both the gallery and the running wallpaper. **Pause in full screen** suspends wallpaper rendering on the screen covered by a full-screen foreground window.
+
+## Display support
+
+Nocturne reads display bounds and DPI, accounts for offsets between monitors, and checks for display changes. On a single selected display, disconnecting it stops the wallpaper. With all displays selected the app rebuilds the surfaces for the remaining screens. Above 8,294,400 pixels per display, it scales an aspect-matched buffer to bound memory consumption.
+
+The desktop layer uses an [undocumented Windows Explorer mechanism](https://github.com/lively-community/lively/issues/2074) with separate handling for the newer layered desktop and the older WorkerW layout. Shell updates and alternative desktop shells can affect compatibility. If the layer is unavailable, the gallery still works. The executable is unsigned.
+
+## Build from source
+
+Run PowerShell in this directory on 64-bit Windows with .NET Framework 4.8 and a recent .NET SDK. The SDK provides the C# compiler. The app targets the Windows .NET Framework and uses WPF, Win32 and GDI+. No NuGet packages are required.
+
+```powershell
+.\build.ps1
+.\build.ps1 -Test
+```
+
+The first command produces `dist\Nocturne.exe`. The second also checks the gallery, settings, and scene rendering at 15 display sizes. Generated art and test output stay in ignored folders.
+
+Optional manual checks after a test build are `build\Proof.exe --desktop` for a brief live placement test and `build\Proof.exe --exercise` for the gallery and wallpaper lifecycle. Both briefly change what you see on the desktop. Use `build\Proof.exe --frames` with FFmpeg on PATH to export the silent scene reel.
+
+An optional `-Clip` build accepts a local 498 × 210 clip for a personal edition. It uses FFmpeg during the build to extract a short monochrome sequence with a movable red channel. This effect is tuned for footage with a brief reveal and a steady closing shot. The clip, intermediate frames, and personal executable are local build artifacts. The standard build excludes them.
+
+## Project layout
+
+* `src/Studio.xaml` and `src/App.cs` define the gallery, settings, preview, and tray controls.
+* `src/Desktop.cs` handles monitor discovery, desktop surfaces, and presentation.
+* `src/Ink.cs` renders ASCII glyphs. The other scene files provide geometry, motion and shading.
+* `tools/Sculpt.cs` generates the skull surface and application icon at build time.
+* `tools/Proof.cs` contains the rendering and integration checks.
+
+This is a solo project maintained by [a085555](https://github.com/a085555). Pull requests are disabled.

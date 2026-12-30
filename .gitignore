@@ -1,0 +1,11 @@
+/build/
+/dist/
+/previews/
+*.ini
+*.exe
+*.mp4
+*.rgb
+*.bin
+.vs/
+obj/
+bin/
