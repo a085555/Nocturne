@@ -1,29 +1,28 @@
 # Nocturne
 
-**Blood preview branch** · [Build the native Windows edition](blood/README.md) · [Classic source](https://github.com/a085555/Nocturne/tree/main)
+**[Download Nocturne-Blood.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe)** · [Release notes](https://github.com/a085555/Nocturne/releases/latest) · [Build from source](#build-from-source)
 
-The native edition in `blood/` includes the same 15 scenes, interactive gallery and per-display wallpaper controls. Use `.\build-blood.ps1 -Test` for the native build. It saves its own settings. The stable downloads and .NET Framework instructions below are for the classic C# edition.
+Nocturne draws 15 animated ASCII wallpapers behind your Windows desktop icons. Guide a blinking eye with the cursor, tilt the rings of a planet or watch lightning ripple across a lake. Choose a palette, change the character size and apply the scene to one monitor or all of them.
 
-Nocturne draws animated ASCII wallpapers behind the Windows desktop icons. Choose from 15 scenes, move the cursor to interact, and tune the character size, palette and speed. The animations run locally in a single portable executable.
+**Blood is the default edition.** It runs as a single portable executable on Windows 10 and 11 x64 with Windows Explorer. No installer or .NET runtime is required.
 
-**[Download Nocturne.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne.exe)** · [Watch all 15 scenes](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne.mp4)
-
-![Nocturne scene picker with a live preview of Crimson Eye](docs/studio.png)
+![Nocturne Blood gallery showing Crimson Eye, the scene list and wallpaper controls](docs/studio.png)
 
 ## Getting started
 
-1. Save `Nocturne.exe` in a folder you can write to. Open it on a Windows 10 or 11 PC with .NET Framework 4.8 and Windows Explorer.
-2. Choose **Originals** or **Anime**, select a scene and move the cursor over the preview. Press **F11** for a full-screen preview and **Esc** to return.
-3. Pick a monitor or **All displays**, then select **Apply wallpaper**. All displays shows the same scene fitted independently to each screen.
-4. Close the gallery to keep the wallpaper running in the notification area. Click the eye icon to reopen the gallery, or right-click it to change scenes, pause or exit.
+1. Save `Nocturne-Blood.exe` in a writable folder and open it.
+2. Choose **Originals** or **Anime** and select a scene. Move the cursor over the preview. Press **F11** to view it full screen and **Esc** to return.
+3. Choose a display or **All displays**, then select **Apply wallpaper**. Each screen gets its own fitted view.
+4. Close the gallery to keep the wallpaper running. Click the eye in the notification area to reopen it, or right-click to change scenes, pause, stop or exit.
 
-Nocturne saves the selected preview, the last applied wallpaper and its settings in an INI file beside the executable. **Exit Nocturne** reveals your Windows background until the next launch. **Stop wallpaper** keeps the wallpaper off on future launches until you choose Apply again.
+The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini` beside the executable. **Exit** keeps the last wallpaper for your next launch. **Stop wallpaper** clears that choice until you apply a scene again.
 
-### Start with Windows
+**Start with Windows** is off by default. Turn it on to launch at sign-in. If you have an active wallpaper, Nocturne starts in the tray. Turn the switch off before moving the executable, then turn it back on from its new location.
 
-Use the **Start with Windows** switch at the top of the gallery to launch at sign-in. It is off by default. An active wallpaper resumes in the tray. If there is no active wallpaper, the gallery opens on the saved selection. Opening the executable yourself brings up the gallery.
+### Updating or switching from classic
 
-The switch adds or removes a shortcut in the current user's Startup folder. Turn it off before moving or deleting the executable. To reset all preferences, exit and remove the INI file beside the executable.
+- **Already using Blood?** Exit from the tray menu and replace the executable in the same folder. Keep your INI file. If you already have Blood v0.2.3, the change to the default edition requires no reinstall.
+- **Using classic C#?** Turn off **Start with Windows** in classic if enabled, then exit it before applying a Blood wallpaper. Blood keeps its own settings. Choose your scene and sign-in preference once in Blood.
 
 ## Scenes
 
@@ -48,43 +47,28 @@ The switch adds or removes a shortcut in the current user's Startup folder. Turn
 | Chakra Pulse | Steer a spiraling ball of energy above an open palm. |
 | Sakura Shrine | Change the direction of petals blowing past a shrine. |
 
-Number keys select scenes in the open collection. **0** selects the tenth original. The pause button affects both the gallery and the running wallpaper. **Pause in full screen** suspends wallpaper rendering on the screen covered by a full-screen foreground window.
+Number keys select scenes in the open collection. **0** selects the tenth original. Press **Space** to pause or resume both the gallery and the wallpaper.
 
-## Character detail
+## Character detail and displays
 
-The default **65%** character size fits about 2.5 times as many ASCII cells as the original 100% setting on a 1080p screen. The artwork stays the same size. Move **Character size** toward **40%** for the finest grid or back to **100%** for larger letters, then select **Apply wallpaper**. Smaller characters can use more CPU. Nocturne rounds to whole pixels, so some nearby slider positions share a size.
+At the default **65%** character size, the grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440. Move the slider toward **40%** for finer detail or **100%** for larger characters. Fine grids use more CPU. Select **Apply wallpaper** to update the desktop.
 
-Existing installations keep their saved values. Choose **65%** manually to try the new default without changing your other settings.
-
-![Crimson Eye at 100% and 65% character size, shown at the same scale](docs/detail.png)
-
-## Display support
-
-Nocturne reads display bounds and DPI, accounts for offsets between monitors, and checks for display changes. On a single selected display, disconnecting it stops the wallpaper. With all displays selected the app rebuilds the surfaces for the remaining screens. Above 8,294,400 pixels per display, it scales an aspect-matched buffer to bound memory consumption.
-
-The desktop layer uses an [undocumented Windows Explorer mechanism](https://github.com/lively-community/lively/issues/2074) with separate handling for the newer layered desktop and the older WorkerW layout. Shell updates and alternative desktop shells can affect compatibility. If the layer is unavailable, the gallery still works. The executable is unsigned.
+Nocturne reads monitor bounds, offsets, scaling and refresh rates. Each render buffer is capped at the pixel count of a 4K screen. **Pause in full screen** suspends wallpaper rendering on the display covered by a full-screen application. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The executable is unsigned.
 
 ## Build from source
 
-Run PowerShell in this directory on 64-bit Windows with .NET Framework 4.8 and a recent .NET SDK. The SDK provides the C# compiler. The app targets the Windows .NET Framework and uses WPF, Win32 and GDI+. No NuGet packages are required.
+The `main` branch builds the native Blood edition by default. Follow the [Windows toolchain instructions](blood/README.md#build), then run this from the repository root in PowerShell.
 
 ```powershell
-.\build.ps1
 .\build.ps1 -Test
 ```
 
-The first command produces `dist\Nocturne.exe`. The second also checks the gallery, settings, and scene rendering at 15 display sizes. Generated art and test output stay in ignored folders.
+This checks the Blood package, runs lint and tests, and produces `dist\Nocturne-Blood.exe`. The existing `build-blood.ps1` entry point also works. The [Blood guide](blood/README.md) covers the renderer, resource packer and verification modes.
 
-Optional manual checks after a test build are `build\Proof.exe --desktop` for a brief live placement test and `build\Proof.exe --exercise` for the gallery and wallpaper lifecycle. Both briefly change what you see on the desktop. Use `build\Proof.exe --frames` with FFmpeg on PATH to export the silent scene reel.
+## Classic edition
 
-An optional `-Clip` build accepts a local 498 × 210 clip for a personal edition. It uses FFmpeg during the build to extract a short monochrome sequence with a movable red channel. This effect is tuned for footage with a brief reveal and a steady closing shot. The clip, intermediate frames, and personal executable are local build artifacts. The standard build excludes them.
+[Download classic v1.1.0](https://github.com/a085555/Nocturne/releases/download/v1.1.0/Nocturne.exe) · [Classic source](https://github.com/a085555/Nocturne/tree/v1.1.0) · [Classic scene video](https://github.com/a085555/Nocturne/releases/download/v1.1.0/Nocturne.mp4)
 
-## Project layout
+The C# and WPF sources remain in `src/`. With .NET Framework 4.8 and a recent .NET SDK installed, run `.\build.ps1 -Classic` to build `dist\Nocturne.exe`. Add `-Test` for classic rendering checks. The legacy `-Quick` switch selects the classic compile-only path.
 
-* `src/Studio.xaml` and `src/App.cs` define the gallery, settings, preview, and tray controls.
-* `src/Desktop.cs` handles monitor discovery, desktop surfaces, and presentation.
-* `src/Ink.cs` renders ASCII glyphs. The other scene files provide geometry, motion and shading.
-* `tools/Sculpt.cs` generates the skull surface and application icon at build time.
-* `tools/Proof.cs` contains the rendering and integration checks.
-
-This is a solo project maintained by [a085555](https://github.com/a085555). Pull requests are disabled.
+Nocturne is a solo project maintained by [a085555](https://github.com/a085555).

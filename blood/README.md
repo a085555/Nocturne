@@ -1,6 +1,6 @@
 # Nocturne for Windows x64
 
-This is the experimental native Blood edition of Nocturne. It contains the 15 public scenes, a live gallery, seven palettes, cursor interaction, per-display fitting, full-screen preview and a tray menu. The renderer, Windows integration, UI and resource packer are Blood code. The skull geometry and icon are prebuilt artwork shared with the classic app.
+Blood is the default edition of Nocturne. [Download the Windows executable](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe). It contains the 15 public scenes, a live gallery, seven palettes, cursor interaction, per-display fitting, full-screen preview and a tray menu. The renderer, Windows integration, UI and resource packer are Blood code. The skull geometry and icon are prebuilt artwork shared with the classic app.
 
 ## Run
 
@@ -8,7 +8,7 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 
 - Use **F11** for a full-screen preview, **Esc** to return and **Space** to pause or resume. Arrow keys cycle through scenes. Number keys select a card on the current page.
 - Close the gallery while a wallpaper is applied to keep it running. Click the eye in the notification area to reopen it. Right-click for scene selection, pause, stop and exit.
-- **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in a new INI beside the Blood executable. The classic app keeps its own settings.
+- **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in `Nocturne-Blood.ini` beside the executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
 ## Animation detail in 0.2.3
@@ -26,7 +26,7 @@ Moving across the gallery redraws just the affected cards or Apply button. Dragg
 Use [Blood 0.0.28 for Windows x64](https://github.com/anomalyco/blood/releases/tag/v0.0.28) with LLVM, the Microsoft x64 C++ libraries and the Windows SDK. See the [Windows toolchain guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md). From a developer PowerShell prompt with Blood on PATH, run this from the repository root.
 
 ```powershell
-.\build-blood.ps1 -Test
+.\build.ps1 -Test
 ```
 
 The output is `dist\Nocturne-Blood.exe`. The build script compiles the Blood packer and native app, then embeds the icon and model. The Microsoft runtime is linked statically. The app uses Windows GDI+ and Win32. No .NET, compiler, font packages or network connection are needed at run time on a standard Windows 10 or 11 x64 desktop.

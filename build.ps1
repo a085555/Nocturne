@@ -1,5 +1,12 @@
-param([switch]$Test,[switch]$Quick,[string]$Clip)
+param([switch]$Test,[switch]$Quick,[string]$Clip,[switch]$Classic)
 $ErrorActionPreference = 'Stop'
+# Preserve the existing -Quick shortcut for the classic compile-only check.
+if (-not $Classic -and -not $Quick) {
+    & "$PSScriptRoot\build-blood.ps1" -Test:$Test -Clip $Clip
+    return
+}
+
+# The classic edition is still available for existing installations.
 Set-Location -LiteralPath $PSScriptRoot
 foreach ($name in 'build','dist','previews') {
     [void](New-Item -Path $name -ItemType Directory -Force)
