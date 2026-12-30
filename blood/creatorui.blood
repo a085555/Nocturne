@@ -81,10 +81,10 @@ priv fn creator_tool(b: Workbench, advanced: bool, id: i32) -> Rect {
     let animated = b.frames > 1
     if id == 76 && animated { return creator_row(r, 2) }
     let start: i32 = if animated { 65 } else { 66 }
-    if id >= start && id <= 69 {
+    if id >= start && id <= 70 {
         let row = Rect { x: r.x, y: r.y + r.h / 4, w: r.w,
             h: if animated { r.h * 5 / 12 } else { r.h * 2 / 3 } }
-        return creator_segment(row, id - start, 70 - start)
+        return creator_segment(row, id - start, 71 - start)
     }
     empty_box()
 }
@@ -121,7 +121,7 @@ priv fn creator_hit(app: Studio, x: i32, y: i32) -> i32 {
         }
         return 0
     }
-    for id in [60i32, 73, 74, 72, 75, 61, 62, 63, 64, 65, 66, 67, 68, 69, 76,
+    for id in [60i32, 73, 74, 72, 75, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 76,
         200, 201, 202, 203, 210, 211, 212, 213, 214] {
         if !creator_off(app, id) && in_box(creator_area(app, b, id), x, y) { return id }
     }
@@ -166,7 +166,8 @@ priv fn creator_tip(id: i32) -> str {
         64 => "Use the image border to separate the subject from its background",
         65 => "Play the GIF with its original timing", 66 => "Hold a single frame",
         67 => "Pan across the image with optional cursor tracking",
-        68 => "Zoom in and out slowly", 69 => "Add moving ripples",
+        68 => "Zoom toward the cursor", 69 => "Send ripples through the image as you move",
+        70 => "Move the cursor to shift perspective and light across the subject",
         72 => "Switch between image adjustments and framing",
         73 => "Make an independently editable copy", 74 => "Switch between the source image and ASCII",
         75 => "Save the current ASCII frame as a PNG at the canvas size",
@@ -196,6 +197,9 @@ priv fn creator_icon(dc: u64, id: i32, x: i32, y: i32, color: u32) needs { Gdi, 
         icon_lines(g,c,[2,2,7,7, -2,-4,-2,0, -4,-2,0,-2])
     } else if id == 69 {
         for d in [-4.0f64,0.0,4.0] { curve(g,c,1.45,-8.0,d,-2.0,d-5.0,2.0,d+5.0,8.0,d,255) }
+    } else if id == 70 {
+        icon_lines(g,c,[-9,-4,0,-8, 0,-8,9,-4, 9,-4,0,0, 0,0,-9,-4,
+            -9,0,0,4, 0,4,9,0, -9,4,0,8, 0,8,9,4])
     } else if id == 75 {
         icon_lines(g,c,[0,-7,0,2, -4,-2,0,2, 0,2,4,-2, -6,3,-6,6, -6,6,6,6, 6,6,6,3])
     }
@@ -344,7 +348,11 @@ priv fn creator_adjust(dc: u64, app: Studio, b: Workbench) needs { Gdi, Art } {
     let animated = b.frames > 1
     let effect = if !animated && o.effect == 0 { 1 } else { o.effect }
     text_at(dc, b.right.x + 1, b.right.y + b.right.h / 8 - 9, 14, 600, WHITE, "Motion", 0)
-    for k in 0i32..5 {
+    if effect >= 2 {
+        let follow = if o.track { "Follows cursor" } else { "Cursor off" }
+        text_at(dc, b.right.x + b.right.w - 2, b.right.y + b.right.h / 8 - 9, 13, 400, MUTED, follow, 2)
+    }
+    for k in 0i32..6 {
         if k == 0 && !animated { continue }
         let r = creator_tool(b, false, 65 + k)
         creator_choice(dc, app, r, 65 + k, media_name(k, animated), k == effect)
@@ -457,7 +465,7 @@ test "creator controls stay inside the dock and do not overlap at compact and wi
             for frames in [1i32, 2048] {
                 let b = workbench(area, frames)
                 let visible: Vec<Rect> = []
-                for id in [60i32,73,74,72,75,61,62,63,64,65,66,67,68,69,76,200,201,202,203,210,211,212,213,214] {
+                for id in [60i32,73,74,72,75,61,62,63,64,65,66,67,68,69,70,76,200,201,202,203,210,211,212,213,214] {
                     let r = creator_tool(b, advanced, id)
                     if r.w == 0 { continue }
                     assert r.w >= 48 && r.h >= 30

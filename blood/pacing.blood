@@ -80,7 +80,9 @@ priv fn load_key(app: Studio, shown: bool) -> i64 {
     let primary = if shown { 1 + a.scene * 200 + a.size } else { 0 }
     let wall = if app.state.resume { 1 + b.scene * 200 + b.size } else { 0 }
     primary.to_i64() + (wall.to_i64() << 16) + (app.walls.surfaces.len().to_i64() << 32) +
-        (if app.full != 0 { 1i64 << 48 } else { 0 })
+        (if app.full != 0 { 1i64 << 48 } else { 0 }) +
+        (if shown && a.scene == CREATED { a.effect.to_i64() << 49 } else { 0 }) +
+        (if app.state.resume && b.scene == CREATED { b.effect.to_i64() << 52 } else { 0 })
 }
 
 priv fn live_scale(w: i32, h: i32, level: i32) -> (i32, i32) {

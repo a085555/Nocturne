@@ -35,7 +35,7 @@ priv fn option(mut o: Options, key: str, v: str, scenes: i32) {
     else if key == "Contrast" { o.contrast = number(v, 100, 25, 200) }
     else if key == "Brightness" { o.brightness = number(v, 100, 25, 200) }
     else if key == "Sample" { o.sample = number(v, -1, -1, 16777215) }
-    else if key == "Effect" { o.effect = number(v, 0, 0, 4) }
+    else if key == "Effect" { o.effect = number(v, 0, 0, 5) }
     else if key == "Still" { o.still = number(v, 0, 0, 2047).to_i16() }
     else if key == "Crop" { o.crop = read_crop(v) }
     else if key == "Size" { o.size = number(v, 65, 40, 180) }

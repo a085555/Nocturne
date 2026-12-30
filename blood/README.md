@@ -11,7 +11,7 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 - **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in `Nocturne-Blood.ini` beside the executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
-## Workspace in 0.4.0
+## Workspace
 
 The toolbar and library sit around a live preview that follows the canvas aspect ratio. Drag window edges to resize or double-click the toolbar to maximise. Choose a target display and open **Canvas** in the right inspector for automatic sizing, fixed resolutions, aspect locking and orientation. The setting applies to built-in scenes as well as imported media. Existing INI files remain compatible.
 
@@ -23,7 +23,10 @@ Layout, input and focus share the same logical rectangles. Text and vector contr
 
 See the [creator guide](../README.md#make-a-wallpaper) for controls. Source paths and RGB thumbnails are stored with the local settings. Keep the source files and INI private. Each creation records its own colour, framing, motion, canvas size and character settings.
 
-- The loader handles file dialogs and conversion on a worker. The renderer shares decoded frames across views and reuses stills and held GIF frames. GIF playback looks up cumulative delays, preserving the timing of variable-rate clips.
+- New imports start in **Depth**. The renderer estimates relative distance from the current frame, smooths a small grid and projects it with cursor-driven lighting and parallax. The picker and Compare use the same projection. No depth files or extra models are needed.
+- **React to cursor** steers Depth, Pan, Zoom and Ripple. Switching it off keeps automatic animation running. Older creations retain their motion selections.
+- The loader handles file dialogs and conversion on a worker. The renderer shares decoded frames across views and reuses unchanged frames in Still and Play GIF. GIF playback looks up cumulative delays, preserving the timing of variable-rate clips.
+- Removal opens inside the gallery with Cancel focused. The confirmation identifies the recipe by thumbnail, name and number. The preview holds still while any active desktop wallpaper keeps playing.
 - Static images are sampled at up to 1152 × 720. Animated frames are sampled at up to 640 × 400 and downscaled to fit a 64 MiB decoded cache per source. At most two sources stay resident for independent preview and desktop use. Output dimensions control the ASCII surface and glyph rendering.
 - The file limit is 64 MiB. Photos may be up to 16,384 pixels per side and 50,331,648 pixels total. GIFs may be up to 4096 pixels per side and 2048 frames, with a combined frame-patch budget of 268,435,456 pixels.
 - The preview uses the selected monitor or primary display for Auto. Each live display uses its own dimensions. A manual resolution stays fixed and is fitted inside mismatched screens. PNG export renders the selected moment without the gallery controls.
@@ -58,7 +61,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | --- | --- |
 | `--verify` | Parallel and serial image agreement, preview scaling at three sizes, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
 | `--smoke` | Checks native input, toolbar, gallery, inspector, keyboard traversal, monitor selection and the creator. Writes `smoke.txt`, a 1232 × 844 `studio.bgra` and five offscreen workspace captures at 100%, 125%, 150%, 175% and 200%. Physical sizes are in the log. |
-| `--smoke "image-or-animation"` | Adds a real local fixture, checks iris isolation, playback and saved recipes, and captures editor screens, PNG exports, animation samples and render timings. Use an empty scratch folder. |
+| `--smoke "image-or-animation"` | Adds a local fixture, checks iris isolation, playback, cursor response at a fixed timestamp and saved recipes. Captures the editor and removal prompt, PNG exports, animation samples and render timings. Use an empty scratch folder. |
 | `--outputs` | Measures a moving cursor across three simultaneous render jobs, including preview resampling. Writes `outputs.csv`. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |
 | `--benchmark` or `--4k` | Scene render times at 1080p or 4K with 65% character size, three warm-up frames and 40 measured frames per scene. |

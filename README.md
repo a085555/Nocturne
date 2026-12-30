@@ -37,10 +37,21 @@ Use **Tab** and **Shift+Tab** to move between controls, **Enter** to activate a 
 1. Open **Create** and select [**Canvas**](docs/canvas.png) under **Display**. Automatic sizing follows the selected monitor. With **All displays**, the preview and PNG export use the primary display, and the live wallpaper fits each screen. Choose a monitor size, a preset or custom dimensions. The lock links width and height and the swap button switches orientation. Select **Use size** to confirm.
 2. Choose a local PNG, JPEG or GIF up to 64 MiB. Adjust brightness, contrast and character size. **Compare** shows the source at the current framing.
 3. Open **Crop & type** for Fit, Fill, zoom and five character styles. Drag the preview to reposition your subject. **Centre** restores the original position and zoom.
-4. Choose **Still**, **Pan**, **Zoom** or **Ripple**. Animated GIFs start in **Play GIF** mode. Drag **Still frame** to freeze a specific frame. Motion speed controls playback, and Pan can follow the cursor.
+4. New imports start in **Depth**. Move the mouse over the preview to shift perspective and guide the light across your artwork. To use it on an existing wallpaper, open it from **My Creations** and select **Depth** under **Motion**.
 5. Choose **Apply wallpaper** for live motion or **Export PNG** to save a single image at the selected resolution.
 
-**My Creations** saves edits automatically. Choose **Duplicate** before trying a variation. Each creation remembers its source and adjustments. The × removes that entry after confirmation and leaves the original file intact.
+**React to cursor** controls how your mouse guides each effect. Turn it off for automatic motion. **Motion speed** adjusts playback.
+
+| Motion | What happens |
+| --- | --- |
+| Depth | The image's colours, edges and transparency suggest which parts are closer. Those areas move farther and catch the light. High-contrast subjects work best. |
+| Pan | The view glides across the image and follows your movement. |
+| Zoom | The view slowly zooms in and out around your point of focus. |
+| Ripple | Moving the cursor creates a local disturbance in the waves. |
+| Play GIF | The GIF plays with its own frame delays and no added motion. |
+| Still | The image stays fixed. Drag **Still frame** to freeze a particular GIF frame. |
+
+**My Creations** saves edits automatically. Choose **Duplicate** before trying a variation. Each creation remembers its source and adjustments. Select × to review the thumbnail and filename, then **Remove** to delete that entry. **Cancel** or **Esc** keeps it. The original file stays on disk.
 
 Images are processed locally. Keep the source files in place. The INI stores paths, small thumbnails, settings and favourites. Keep that file private. To move a creation to another PC, take the source image along and import it from its new location.
 

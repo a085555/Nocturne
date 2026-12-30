@@ -10,7 +10,7 @@ priv fn next_focus(app: Studio, scenes: i32, back: bool) -> i32 {
             if n < total_in(app.edit.tab,scenes) { ids.push(100+card_id(app.edit.tab,n)) }
         }
     } else {
-        for id in [60i32,73,74,72,75,61,62,63,64,65,66,67,68,69,76,200,201,202,203,210,211,212,213,214,80,90,81,91,82,92,83,93,84,94,85,95] {
+        for id in [60i32,73,74,72,75,61,62,63,64,65,66,67,68,69,70,76,200,201,202,203,210,211,212,213,214,80,90,81,91,82,92,83,93,84,94,85,95] {
             if creator_rect(app,id).w > 0 { ids.push(id) }
         }
         if app.edit.tab == 2 && app.edit.advanced && app.state.draft.scene == CREATED { ids.push(204) }
@@ -87,6 +87,8 @@ priv fn adjustable(id: i32) -> bool {
 }
 priv fn keyboard(mut app: Studio,lib: Library,code: u64) needs { Win, Login, Shell } {
     let id = app.ui.focus
+    if app.edit.removing != 0 { removal_key(mut app, code)
+        return }
     let grip = app.grip
     let back = Win.pressed(16) < 0
     let n = count(lib)
@@ -152,6 +154,7 @@ priv fn keyboard(mut app: Studio,lib: Library,code: u64) needs { Win, Login, She
 // a named Windows focus target so keyboard users receive its accessible name.
 priv fn accessible_name(app: Studio,id: i32) -> str {
     let o = app.state.draft
+    if id == CANCEL_REMOVAL || id == CONFIRM_REMOVAL { return removal_label(app, id) }
     if id == 5 || id == 58 { return "Character size, ${o.size} percent" }
     if id == 6 || id == 59 { return "Motion speed, ${o.speed} percent" }
     if id == 7 || id == 8 || id == 3 {

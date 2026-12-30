@@ -1,0 +1,272 @@
+namespace nocturne
+
+// One bounded mesh per render. Each node caches the point on the source
+// plane seen through the relief, plus the light incident on that surface.
+// GIF frames, the colour picker and a frozen export all use the same map.
+@derive(Copy)
+priv struct ReliefPoint { u: f64, v: f64, light: f64, gleam: f64 }
+priv struct Relief {
+    cols: i32, rows: i32, sx: f64, sy: f64, points: Vec<ReliefPoint>
+}
+
+// Average a small patch in premultiplied colour. A dark silhouette against
+// a pale border should come forward just as a lit subject on black does.
+// Texture alone is a poor depth cue, so fine detail stays in the glyphs.
+priv fn relief_height(image: Media, base: i32, edge: i32, u: f64, v: f64, du: f64, dv: f64, centre: f64) -> f64 {
+    let left = std.num.max(0.0, u - du).to_i32()
+    let right = std.num.min(image.width - 1, (u + du).to_i32())
+    let top = base + std.num.max(0.0, v - dv).to_i32() * image.width
+    let bottom = base + std.num.min(image.height - 1, (v + dv).to_i32()) * image.width
+    let a = image.pixels[(top + left).to_u64()]
+    let b = image.pixels[(top + right).to_u64()]
+    let c = image.pixels[(bottom + left).to_u64()]
+    let d = image.pixels[(bottom + right).to_u64()]
+    let alpha = ((a >> 24) + (b >> 24) + (c >> 24) + (d >> 24)).to_f64() / 1020.0
+    if alpha == 0.0 { return 0.0 }
+    let p = mix_ink(on_black(a).to_u32(), on_black(b).to_u32(), 128)
+    let q = mix_ink(on_black(c).to_u32(), on_black(d).to_u32(), 128)
+    let color = mix_ink(p, q, 128).to_i32()
+    let red = (color >> 16).to_f64()
+    let green = ((color >> 8) & 255).to_f64()
+    let blue = (color & 255).to_f64()
+    let luma = (0.24 * red + 0.66 * green + 0.10 * blue) / 255.0
+    let r = red - (edge >> 16).to_f64()
+    let g = green - ((edge >> 8) & 255).to_f64()
+    let bl = blue - (edge & 255).to_f64()
+    let separation = ease(std.f64.sqrt(r * r + g * g + bl * bl) / 215.0)
+    sat(alpha * (0.09 + 0.16 * centre + 0.62 * separation) + 0.20 * luma)
+}
+
+// A separable low-pass at three radii gives broad masses a continuous
+// surface. This also bounds the slope at cut-outs so the mesh cannot tear.
+priv fn smooth_relief(mut depth: [f64], mut scratch: [f64], cols: i32, rows: i32, radius: i32) {
+    for j in 0..rows {
+        let row = j * cols
+        for i in 0..cols {
+            let at = (row + i).to_u64()
+            let a = depth[(row + std.num.max(0, i - radius)).to_u64()]
+            let b = depth[(row + std.num.min(cols - 1, i + radius)).to_u64()]
+            scratch[at] = 0.25 * (a + b) + 0.50 * depth[at]
+        }
+    }
+    for j in 0..rows {
+        let top = std.num.max(0, j - radius) * cols
+        let bottom = std.num.min(rows - 1, j + radius) * cols
+        for i in 0..cols {
+            let at = (j * cols + i).to_u64()
+            depth[at] = 0.25 * (scratch[(top + i).to_u64()] + scratch[(bottom + i).to_u64()]) + 0.50 * scratch[at]
+        }
+    }
+}
+
+priv fn make_relief(image: Media, base: i32, cam: Camera, o: Options, m: Motion) -> Relief {
+    if o.effect != 5 { return Relief { cols: 0, rows: 0, sx: 0.0, sy: 0.0, points: [] } }
+    let w = image.width.to_f64()
+    let h = image.height.to_f64()
+    let longest = std.num.max(image.width, image.height)
+    let cols = 1 + std.num.max(12, 80 * image.width / longest)
+    let rows = 1 + std.num.max(12, 80 * image.height / longest)
+    let count = (cols * rows).to_u64()
+    let dx = w / (cols - 1).to_f64()
+    let dy = h / (rows - 1).to_f64()
+    let depth: Vec<f64> = Vec.filled(count, 0.0)
+    let scratch: Vec<f64> = Vec.filled(count, 0.0)
+    let edge = frame_border(image, base)
+    for j in 0..rows {
+        let v = dy * j.to_f64()
+        let y = 2.0 * v / h - 1.0
+        for i in 0..cols {
+            let u = dx * i.to_f64()
+            let x = 2.0 * u / w - 1.0
+            let centre = sat(1.0 - 0.84 * (x * x + y * y))
+            depth[(j * cols + i).to_u64()] = relief_height(image, base, edge, u, v, dx * 0.24, dy * 0.24, centre)
+        }
+    }
+    for radius in 1i32..4 { smooth_relief(mut depth, mut scratch, cols, rows, radius) }
+
+    let gaze = media_motion(o, m)
+    let t = gaze.time
+    let view_w = cam.half_w * cam.scale
+    let view_h = cam.half_h * cam.scale
+    let reach_x = std.num.min(w, 2.0 * view_w)
+    let reach_y = std.num.min(h, 2.0 * view_h)
+    let anchor_x = std.num.clamp(cam.dx, 0.0, w)
+    let anchor_y = std.num.clamp(cam.dy, 0.0, h)
+    let pan = reach_x * (0.011 * std.f64.sin(t * 0.53) + 0.032 * gaze.x)
+    let tilt = reach_y * (0.009 * std.f64.sin(t * 0.37 + 1.3) + 0.029 * gaze.y)
+    let push = 0.014 + 0.010 * std.f64.sin(t * 0.44) + 0.009 * gaze.activity
+    // Let the closer light lead the camera slightly as the cursor changes
+    // direction. A slow secondary sweep picks out the edges at rest.
+    let lamp_x = 0.59 * gaze.x + 0.37 * gaze.target_x + 0.11 * std.f64.sin(t * 0.67)
+    let lamp_y = 0.59 * gaze.y + 0.37 * gaze.target_y - 0.13 * std.f64.cos(t * 0.56)
+    let sweep = 1.18 * std.f64.sin(t * 0.48) + 0.39 * lamp_x
+    let points = Vec.filled(count, ReliefPoint { u: 0.0, v: 0.0, light: 0.0, gleam: 0.0 })
+    for j in 0..rows {
+        let v = dy * j.to_f64()
+        let top = std.num.max(0, j - 1) * cols
+        let bottom = std.num.min(rows - 1, j + 1) * cols
+        let y = (v - cam.dy) / view_h
+        let vy = ease(std.num.min(v, h - v) * 7.5 / h)
+        for i in 0..cols {
+            let u = dx * i.to_f64()
+            let x = (u - cam.dx) / view_w
+            let vx = ease(std.num.min(u, w - u) * 7.5 / w)
+            let at = (j * cols + i).to_u64()
+            let z = depth[at]
+            // Inverse perspective projection. Relief determines disparity
+            // and magnification. Pin each outer edge on its own axis.
+            let src_x = u - vx * ((0.09 + 0.91 * z) * pan + z * push * (u - anchor_x))
+            let src_y = v - vy * ((0.09 + 0.91 * z) * tilt + z * push * (v - anchor_y))
+
+            // Central differences of the smoothed surface form a normal
+            // (-dz/dx, -dz/dy, 1). A point light gives it a moving rim.
+            let left = depth[(j * cols + std.num.max(0, i - 1)).to_u64()]
+            let right = depth[(j * cols + std.num.min(cols - 1, i + 1)).to_u64()]
+            let nx = (left - right) * 3.4
+            let ny = (depth[(top + i).to_u64()] - depth[(bottom + i).to_u64()]) * 3.4
+            let lx = lamp_x - x
+            let ly = lamp_y - y
+            let dist = lx * lx + ly * ly
+            let slope = nx * nx + ny * ny
+            let lambert = (nx * lx + ny * ly + 0.52) / std.f64.sqrt((1.0 + slope) * (dist + 0.2704))
+            let pool = 1.0 / (1.0 + dist * 6.0)
+            let wave = x + 0.33 * y + 0.29 * (z - 0.5) - sweep
+            let rim = sat(2.3 * slope)
+            let gleam = sat(rim * (0.81 / (1.0 + 55.0 * wave * wave) + 0.62 * pool) + 0.29 * pool * pool)
+            let light = 0.21 * (lambert - 0.61) + pool * (0.08 + 0.11 * gaze.activity) + 0.31 * gleam
+            points[at] = ReliefPoint { u: std.num.clamp(src_x, 0.0, w - 0.000001),
+                v: std.num.clamp(src_y, 0.0, h - 0.000001), light, gleam }
+        }
+    }
+    Relief { cols, rows, sx: 1.0 / dx, sy: 1.0 / dy, points }
+}
+
+@overflow(wrap)
+priv fn relief_at(field: Relief, u: f64, v: f64) -> ReliefPoint {
+    if field.cols == 0 { return ReliefPoint { u, v, light: 0.0, gleam: 0.0 } }
+    let x = field.sx * u
+    let y = field.sy * v
+    let i = std.num.min(field.cols - 2, x.to_i32())
+    let j = std.num.min(field.rows - 2, y.to_i32())
+    let tx = x - i.to_f64()
+    let ty = y - j.to_f64()
+    let a = (1.0 - tx) * (1.0 - ty)
+    let b = tx * (1.0 - ty)
+    let c = (1.0 - tx) * ty
+    let d = tx * ty
+    let at = (j * field.cols + i).to_u64()
+    let next = at + field.cols.to_u64()
+    let p = field.points[at]
+    let q = field.points[at + 1]
+    let r = field.points[next]
+    let s = field.points[next + 1]
+    ReliefPoint { u: a*p.u + b*q.u + c*r.u + d*s.u, v: a*p.v + b*q.v + c*r.v + d*s.v,
+        light: a*p.light + b*q.light + c*r.light + d*s.light, gleam: a*p.gleam + b*q.gleam + c*r.gleam + d*s.gleam }
+}
+
+
+// The comparison view has one lookup per pixel rather than per character.
+// A scanline is linear within each mesh cell. Interpolate the endpoints
+// once, then advance in source coordinates for the entire visible run.
+@overflow(wrap)
+priv fn show_relief(mut pixels: [u32], grid: Grid, image: Media, offset: i32, cam: Camera, field: Relief) {
+    let cx = grid.width.to_f64() * 0.5
+    let cy = grid.height.to_f64() * 0.5
+    let start = cam.dx - cx * cam.scale
+    let left = std.num.max(std.f64.ceil(cx - cam.half_w).to_i32(), std.f64.ceil(-start / cam.scale).to_i32())
+    let end = std.num.min(std.f64.ceil(cx + cam.half_w).to_i32(),
+        std.f64.ceil((image.width.to_f64() - start) / cam.scale).to_i32())
+    if end <= left { return }
+    for y in 0..grid.height {
+        if std.f64.abs(y.to_f64() - cy) > cam.half_h { continue }
+        let v = (y.to_f64() - cy) * cam.scale + cam.dy
+        if v < 0.0 || v >= image.height.to_f64() { continue }
+        let sy = v * field.sy
+        let row = std.num.min(field.rows - 2, sy.to_i32())
+        let ty = sy - row.to_f64()
+        let x = left
+        for col in 0..(field.cols - 1) {
+            if x >= end { break }
+            let far = ((col + 1).to_f64() / field.sx - start) / cam.scale
+            let limit = std.num.min(end, std.f64.ceil(far).to_i32())
+            if limit <= x { continue }
+            let at = (row * field.cols + col).to_u64()
+            let next = at + field.cols.to_u64()
+            let p = field.points[at]
+            let q = field.points[at + 1]
+            let r = field.points[next]
+            let s = field.points[next + 1]
+            let u0 = p.u + ty * (r.u - p.u)
+            let v0 = p.v + ty * (r.v - p.v)
+            let du = q.u + ty * (s.u - q.u) - u0
+            let dv = q.v + ty * (s.v - q.v) - v0
+            let tx = (start + cam.scale * x.to_f64()) * field.sx - col.to_f64()
+            let px = u0 + tx * du
+            let py = v0 + tx * dv
+            let step = cam.scale * field.sx
+            while x < limit {
+                let index = offset + py.to_i32() * image.width + px.to_i32()
+                pixels[(y * grid.width + x).to_u64()] = on_black(image.pixels[index.to_u64()]).to_u32()
+                px += du * step
+                py += dv * step
+                x += 1
+            }
+        }
+    }
+}
+
+test "depth separates foreground, follows the active GIF frame and matches the colour picker" {
+    let pixels: Vec<u32> = Vec.filled(2 * 64 * 40, 0xff0e1010)
+    for y in 8i32..32 {
+        for x in 16i32..48 {
+            pixels[(2560 + y * 64 + x).to_u64()] = 0xffe0a000 | x.to_u32()
+        }
+    }
+    let image = Media { width: 64, height: 40, pixels, ends: [100, 220], duration: 220, error: "" }
+    let lib = Library { points: [], reel: [], font: [], imports: [Resident { id: 3, image }] }
+    let o = defaults()
+    o.effect = 5
+    o.media = 3
+    let m = Motion { time: 0.15, x: 0.92, y: -0.32, activity: 0.6, target_x: 0.99, target_y: -0.35 }
+    let cam = camera(o, m, 128, 80, lib.imports[0].image)
+    let field = make_relief(lib.imports[0].image, 2560, cam, o, m)
+    let plain = make_relief(lib.imports[0].image, 0, cam, o, m)
+    let face = relief_at(field, 32.0, 20.0)
+    let back = relief_at(plain, 32.0, 20.0)
+    assert 32.0 - face.u > 2.0 * (32.0 - back.u)
+    assert face.light > relief_at(field, 8.0, 20.0).light
+    assert frame_at(lib, o, m.time) == 1
+    let rect = Rect { x: 6, y: 10, w: 128, h: 80 }
+    let pick = sample_image(lib, o, m, 70, 50, rect)
+    assert pick == (0xe0a000 | face.u.to_i32())
+    let out: Vec<u32> = Vec.filled(128 * 80, 0)
+    let grid = Grid { width: 128, height: 80, rows: 10, cols: 32, cw: 4, ch: 8,
+        sx: 0.0, sy: 0.0, tint: 0, scope_id: 0, masks: [] }
+    show_relief(mut out, grid, lib.imports[0].image, 2560, cam, field)
+    assert out[40 * 128 + 64] == pick.to_u32()
+    assert out[0] == 0x0e1010 && out[128 * 80 - 1] == 0x0e1010
+}
+
+test "depth pins borders, drifts at rest and ignores all pointer inputs when disabled" {
+    let image = Media { width: 1, height: 1, pixels: [0x80ff0000], ends: [0], duration: 0, error: "" }
+    let o = defaults()
+    o.effect = 5
+    o.track = false
+    let m = motion()
+    let moved = Motion { time: m.time, x: 1.0, y: -1.0, activity: 1.0, target_x: -0.1, target_y: 0.8 }
+    let cam = camera(o, m, 1920, 1080, image)
+    let a = make_relief(image, 0, cam, o, m)
+    let b = make_relief(image, 0, cam, o, moved)
+    assert a.points.len() <= 81 * 81
+    for i in 0..a.points.len() {
+        let p = a.points[i]
+        let q = b.points[i]
+        assert p.u == q.u && p.v == q.v && p.light == q.light && p.gleam == q.gleam
+        assert p.u >= 0.0 && p.v >= 0.0 && p.u < 1.0 && p.v < 1.0
+    }
+    moved.time += 1.6
+    let c = make_relief(image, 0, cam, o, moved)
+    let first = relief_at(a, 0.5, 0.5)
+    let later = relief_at(c, 0.5, 0.5)
+    assert first.u != later.u && first.light != later.light
+}

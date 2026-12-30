@@ -45,7 +45,7 @@ priv fn tick_ui(mut app: Studio,lib: Library,cursor: Point,dt: f64) {
     if app.ui.hover_time < 0.12 && !app.ui.reduced { zones |= surface_for(app.ui.previous) | surface_for(id) }
     app.ui.hover_time += dt
     if app.ui.reduced { app.ui.hover_time = std.num.max(0.12,app.ui.hover_time) }
-    if app.ui.press != 0 {
+    if app.ui.press != 0 && app.edit.removing == 0 {
         zones |= surface_for(app.ui.press)
         app.ui.press_time += step
         if app.ui.press_time >= 0.1 { app.ui.press = 0 }
@@ -98,6 +98,7 @@ priv fn tick_ui(mut app: Studio,lib: Library,cursor: Point,dt: f64) {
         feedback(mut app,note)
         zones |= 1
     }
+    if app.edit.removing != 0 && (app.dirty || zones != 0) { zones = 7 }
     app.ui.zones = zones
     if zones != 0 { app.dirty = true }
 }
@@ -147,7 +148,7 @@ priv fn draw_toolbar(dc: u64, app: Studio) needs { Gdi,Art } {
     text_at(dc,202,16,14,600,WHITE,scene_name(app),0)
     let end = if app.state.resume { w-268 } else { w-154 }
     let id = if app.ui.tooltip == 0 { app.ui.focus } else { app.ui.tooltip }
-    let tip = if id == 11 || id == 12 { "" } else { tip_for(app,id) }
+    let tip = if app.edit.removing != 0 || id == 11 || id == 12 { "" } else { tip_for(app,id) }
     let message = if app.edit.loading { if app.edit.pending == -2 { "Saving PNG…" } else { "Opening image…" } }
         else if app.edit.sampling { "Click a colour in the preview   ·   Esc to cancel" }
         else if app.ui.toast > 0.0 { app.ui.notice.clone() }
@@ -251,7 +252,7 @@ priv fn draw_workspace(studio: Sheet, images: [Sheet], app: Studio) needs { Gdi,
     let w = app.ui.w
     let h = app.ui.h
     let saved = map_sheet(studio,w,h)
-    let zones = app.ui.zones
+    let zones = if app.edit.removing != 0 { 7 } else { app.ui.zones }
     if (zones & 1) != 0 { draw_toolbar(dc,app) }
     if (zones & 2) != 0 {
         let top = dock(app).y-54
@@ -260,7 +261,7 @@ priv fn draw_workspace(studio: Sheet, images: [Sheet], app: Studio) needs { Gdi,
     }
     if (zones & 4) != 0 && (app.ui.layer == 0 || app.ui.layer == 3 || app.ui.reveal < 1.0) { draw_inspector(dc,app) }
     let id = app.ui.focus
-    if app.ui.layer == 0 && id > 0 && id != 11 && id != 12 && (zones & surface_for(id)) != 0 {
+    if app.edit.removing == 0 && app.ui.layer == 0 && id > 0 && id != 11 && id != 12 && (zones & surface_for(id)) != 0 {
         let r = action_rect(app,id,images.len().to_i32())
         if r.w > 0 { outline(dc,inset(r,if r.y == 1 { 4 } else { -3 }),12,0xffffffff,0xff9cae,1.5) }
     }

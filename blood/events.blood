@@ -16,7 +16,8 @@ priv fn bounds(s: Screen) -> Rect {
 
 priv fn window(r: Rect, full: bool) -> u64 needs { Win } {
     let ex: u32 = if full { 0x80 } else { 0x40000 }
-    let hwnd = Win.create(ex, c"STATIC", c"Nocturne - Blood", if full { 0x80000100 } else { 0x80030100 }, r.x, r.y, r.w, r.h, 0, 0, Win.module(0), 0)
+    // SS_OWNERDRAW keeps the stock STATIC control from painting the window title on a disabled client area.
+    let hwnd = Win.create(ex, c"STATIC", c"Nocturne - Blood", if full { 0x8000010d } else { 0x8003010d }, r.x, r.y, r.w, r.h, 0, 0, Win.module(0), 0)
     let _ = Win.send(hwnd, 0x80, 1, Win.icon(Win.module(0), 1))
     hwnd
 }
@@ -48,7 +49,8 @@ priv fn full_screen(mut app: Studio) needs { Win } {
 }
 
 priv fn close_studio(mut app: Studio) needs { Win } {
-    if app.full != 0 { full_screen(mut app) }
+    if app.edit.removing != 0 { finish_removal(mut app, false) }
+    else if app.full != 0 { full_screen(mut app) }
     else if app.walls.surfaces.len() > 0 {
         let _ = Win.show(app.hwnd, 0)
         app.hidden = true
@@ -64,6 +66,7 @@ priv fn select_scene(mut app: Studio, id: i32) {
         app.state.draft.display = display
         app.state.draft.auto_pause = auto_pause
     } else if id == CREATED && app.state.draft.scene != CREATED { app.edit.builtin = app.state.draft }
+    app.edit.removing = 0
     app.state.draft.scene = id
     app.ui.menu = false
     app.edit.canvas.open = false
@@ -85,14 +88,15 @@ priv fn select_scene(mut app: Studio, id: i32) {
 priv fn activate(mut app: Studio, o: Options, silent: bool) -> bool needs { Win, Shell } {
     if !apply(mut app.walls, app.screens, o) {
         if !silent {
-            let _ = Win.popup(app.hwnd, c"Explorer could not attach the wallpaper. Check the selected display and try again.", c"Nocturne", 48)
+            if app.hidden { open_studio(mut app) }
+            feedback(mut app, "Could not apply wallpaper. Check the selected display.")
         }
         return false
     }
     if !tray(app.hwnd, 0) && !tray(app.hwnd, 1) {
         close_desktop(mut app.walls)
         open_studio(mut app)
-        let _ = Win.popup(app.hwnd, c"The Windows notification area is unavailable. Try again when Explorer is ready.", c"Nocturne", 48)
+        feedback(mut app, "Tray unavailable. Try again when Explorer is ready.")
         return false
     }
     app.state.applied = o
@@ -152,6 +156,10 @@ priv fn drag(mut app: Studio, cursor: Point) needs { Win } {
 }
 
 priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win, Login, Shell } {
+    if app.edit.removing != 0 {
+        if id == CANCEL_REMOVAL || id == CONFIRM_REMOVAL { finish_removal(mut app, id == CONFIRM_REMOVAL) }
+        return
+    }
     if id == 0 || id == 21 { return }
     update_recipe(mut app)
     if id != 5 && id != 6 && id != 20 { app.dirty = true }
@@ -161,15 +169,14 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
     else if id == 3 {
         let enabled = login(executable(), true)
         if enabled == app.on_login {
-            let _ = Win.popup(app.hwnd, c"Windows did not change the sign-in setting.", c"Nocturne", 48)
+            feedback(mut app, "Windows could not change the startup setting.")
         }
         app.on_login = enabled
     } else if id == 4 {
-        let next = defaults()
+        let next = if app.state.draft.scene == CREATED { creation_defaults(app.state.draft.media) } else { defaults() }
         next.scene = app.state.draft.scene
         next.display = app.state.draft.display
         app.edit.canvas.open = false
-        next.media = app.state.draft.media
         app.edit.compare = false
         app.edit.picker = false
         app.edit.sampling = false
@@ -239,7 +246,7 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
         app.state.draft.target_area = 0
         app.edit.sampling = false
         click_picker(mut app)
-    } else if id >= 65 && id < 70 { app.state.draft.effect = id - 65 }
+    } else if id >= 65 && id < 71 { app.state.draft.effect = id - 65 }
     else if id == 71 {
         let x = (cursor.x-app.bounds.x)*app.ui.w / app.bounds.w
         let y = (cursor.y-app.bounds.y)*app.ui.h / app.bounds.h
@@ -268,7 +275,7 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
     } else if id >= 210 && id <= 214 { app.state.draft.crop.style = (id - 210).to_i8() }
     else if id >= 80 && id < 96 {
         let k = app.edit.items.len().to_i32() - 1 - app.edit.page * 6 - id % 10
-        if id >= 90 { remove_item(mut app, k) }
+        if id >= 90 { request_removal(mut app, k) }
         else if k >= 0 { request_item(mut app, lib, k) }
     }
     else if id >= 100 && id < count(lib) + 100 { select_scene(mut app, id - 100) }

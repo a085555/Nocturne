@@ -15,6 +15,33 @@ priv fn editor_failed(mut log: str, stage: str) -> bool {
     false
 }
 
+// Independent output jobs should respond to their own cursor at a shared
+// instant. A snapshot must match that instant, including the selected GIF frame.
+priv fn check_depth_outputs(lib: Library, o: Options) -> bool needs { Art, std.tasks.Tasks } {
+    let jobs: Vec<Job> = [job(lib,640,360,65), job(lib,640,360,65)]
+    let choice = o
+    for track in [false,true] {
+        choice.track = track
+        for i in 0..jobs.len() {
+            let gaze = motion()
+            gaze.time = 0.0
+            let x = if i == 0 { -0.8 } else { 0.8 }
+            advance(mut gaze,0.09,100,x,0.2)
+            queue(mut jobs[i],choice,gaze,true)
+            reuse_media(mut jobs[i],lib,false)
+            if !jobs[i].render { return false }
+        }
+        render_jobs(mut jobs,lib)
+        if (jobs[0].frame.pixels != jobs[1].frame.pixels) != track { return false }
+        if jobs[0].cached != 1 { return false }
+        let .Some(snap) = freeze_export(lib,choice,jobs[0].gaze,640,360) else { return false }
+        let f = fitted(snap.lib,640,360,65)
+        artwork(mut f,snap.lib,snap.options,snap.gaze,1.0,0)
+        if f.pixels != jobs[0].frame.pixels { return false }
+    }
+    true
+}
+
 // Called only on the disposable, hidden smoke instance. Invoke only known
 // local handlers; never dispatch a hit-test result to an arbitrary command.
 priv fn checked_hit(app: Studio, id: i32, scenes: i32) -> i32 {
@@ -48,6 +75,13 @@ priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool ne
         app.state.draft.scene != CREATED || !has_media(lib, first) || app.edit.loading {
         return editor_failed(mut log, "import")
     }
+    if app.state.draft.effect != 5 || checked_hit(app,70,n) != 70 { return editor_failed(mut log, "depth default") }
+    if !check_depth_outputs(lib, app.state.draft) { return editor_failed(mut log, "depth cursor or frozen export") }
+    click(mut app, lib, 66, center)
+    click(mut app, lib, 70, center)
+    if app.state.draft.effect != 5 { return editor_failed(mut log, "select depth") }
+    click(mut app, lib, 65, center)
+    if app.state.draft.effect != 0 { return editor_failed(mut log, "original timing") }
     // Exercise slider conversion without initiating Windows mouse capture.
     if checked_hit(app,62,n) != 62 { return editor_failed(mut log, "contrast hit") }
     app.held = 62

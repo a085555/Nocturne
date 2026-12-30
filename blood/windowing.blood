@@ -97,6 +97,19 @@ priv fn mouse_down(mut app: Studio, lib: Library, msg: Message) needs { Win, She
     let y = (cursor.y-app.bounds.y)*app.ui.h/app.bounds.h
     if app.ui.edit_value != 0 { commit_number(mut app) }
     let id = hit(app,x,y,count(lib))
+    if app.edit.removing != 0 {
+        // Never pass a backdrop click through to a control underneath.
+        if id == 0 {
+            if !in_box(removal_bounds(app),x,y) { finish_removal(mut app,false) }
+        } else {
+            app.ui.focus = id
+            app.ui.press = id
+            app.ui.press_time = 0.0
+            app.dirty = true
+            let _ = Win.capture(app.hwnd)
+        }
+        return
+    }
     let outside = (app.edit.canvas.open && canvas_hit(app,x,y) < 0) ||
         (app.edit.picker && colour_hit(app,x,y) < 0) || (app.ui.menu && !in_box(monitor_rect(app,-1),x,y))
     if outside {
@@ -145,10 +158,12 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                 continue
             }
             if msg.id == 256 {
+                if app.edit.removing != 0 && (msg.lp & 0x40000000) != 0 { continue }
                 keyboard(mut app,lib,msg.wp)
                 continue
             }
             if msg.id == 522 && main {
+                if app.edit.removing != 0 { continue }
                 let way = if ((msg.wp >> 16) & 32768) == 0 { -1 } else { 1 }
                 if app.ui.menu { monitor_step(mut app,way) }
                 else if !app.edit.picker && !app.edit.canvas.open && page_count(app.edit,count(lib)) > 1 {
@@ -170,15 +185,35 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                 else { mouse_down(mut app,lib,msg) }
                 continue
             }
-            if msg.id == 533 || msg.id == 31 { app.held = 0 }
+            if msg.id == 533 || msg.id == 31 {
+                app.held = 0
+                if app.edit.removing != 0 { app.ui.press = 0
+                    app.dirty = true }
+            }
             if msg.id == 514 {
+                if app.edit.removing != 0 {
+                    let x = (msg.lp & 65535).to_i32()*app.ui.w/app.bounds.w
+                    let y = ((msg.lp >> 16) & 65535).to_i32()*app.ui.h/app.bounds.h
+                    let id = hit(app,x,y,count(lib))
+                    let pressed = app.ui.press
+                    app.ui.press = 0
+                    app.dirty = true
+                    let _ = Win.release()
+                    if id != 0 && id == pressed { click(mut app,lib,id,Point { x: msg.x, y: msg.y }) }
+                    continue
+                }
                 if app.held == 20 || app.held >= 400 { settle_window(mut app) }
                 else if app.held != 0 { drag(mut app,Point { x: msg.x, y: msg.y }) }
                 app.held = 0
                 let _ = Win.release()
                 continue
             }
-            if msg.id == 15 { app.dirty = true }
+            if msg.id == 15 {
+                app.dirty = true
+                // The next presentation supplies every client pixel. Letting
+                // STATIC paint here would first erase the backing surface.
+                if msg.hwnd != app.ui.proxy && Win.validate(msg.hwnd,0) != 0 { continue }
+            }
         } else if msg.id == 15 { app.repaint = true }
         let _ = Win.translate(msg)
         let _ = Win.dispatch(msg)

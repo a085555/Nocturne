@@ -1,6 +1,6 @@
 Package {
     name: "nocturne"
-    version: "0.4.0"
+    version: "0.4.1"
     entry: "nocturne.main"
     ffi: Ffi {
         symbols: [
@@ -30,7 +30,7 @@ Package {
             "GetModuleFileNameW", "GetModuleHandleA", "GetMonitorInfoA", "GetSystemMetrics",
             "GetWindow", "GetWindowLongA", "GetWindowRect", "IsIconic",
             "IsWindow", "IsWindowVisible", "LineTo", "LoadIconA",
-            "LoadResource", "LockResource", "memcpy", "MessageBoxA",
+            "LoadResource", "LockResource", "memcpy", "ValidateRect",
             "MsgWaitForMultipleObjects", "MonitorFromPoint", "MoveToEx", "PeekMessageA", "PostMessageA",
             "QueryPerformanceCounter", "QueryPerformanceFrequency", "RegDeleteKeyValueW", "RegGetValueW",
             "RegSetKeyValueW", "ReleaseCapture", "ReleaseDC", "RoundRect",

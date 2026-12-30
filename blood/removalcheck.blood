@@ -1,0 +1,87 @@
+namespace nocturne
+
+priv fn removal_failed(mut log: str, step: str) -> bool {
+    log.push("removal=false ($step)\n")
+    false
+}
+
+// A click must reach the intended button. Never dispatch a hit-test result
+// to another handler, particularly Apply or a file picker.
+priv fn removal_click(mut app: Studio, lib: Library, id: i32) -> bool needs { Win, Shell, Login } {
+    if app.hwnd != 0 || app.full != 0 || (id != 17 && id != 19 && id != 80 && (id < 90 || id > 97)) { return false }
+    let n = count(lib)
+    let r = action_rect(app, id, n)
+    if r.w <= 0 || r.h <= 0 || checked_hit(app, id, n) != id { return false }
+    let p = point_for(app, r)
+    click(mut app, lib, id, p)
+    true
+}
+
+priv fn removal_check(lib: Library, mut log: str) -> bool needs { Win, Shell, Login } {
+    let app = check_studio(box(0, 0, 1280, 900), 120)
+    let memory = Library { points: [], reel: [], font: [], imports: [] }
+    let n = count(lib)
+    // Same source path, independent recipes. IDs deliberately differ from
+    // indexes and from the visible slots, which are ordered newest first.
+    app.edit.serial = 30
+    for i in 0i32..8 {
+        request_item(mut app, memory, -1)
+        received(mut app, mut memory, editor_fixture())
+        app.state.draft.brightness = 80 + i
+        update_recipe(mut app)
+    }
+    if app.edit.items.len() != 8 || !removal_click(mut app, memory, 17) { return removal_failed(mut log, "setup") }
+    app.edit.changed = false
+    app.state.applied = app.edit.items[5].opts
+    app.state.resume = true
+    let before = snapshot(app.state)
+    if !removal_click(mut app, memory, 92) || app.edit.removing != 0 ||
+        (app.ui.notice.is_empty() && app.edit.notice.is_empty()) || app.edit.items.len() != 8 ||
+        app.state != before || app.edit.changed { return removal_failed(mut log, "applied wallpaper") }
+
+    for code in [27u64, 13, 0] {
+        if !removal_click(mut app, memory, 91) || app.edit.removing != 37 || app.ui.focus != 96 ||
+            checked_hit(app, 96, n) != 96 || checked_hit(app, 97, n) != 97 || app.edit.items.len() != 8 {
+            return removal_failed(mut log, "confirmation targets")
+        }
+        if code == 27 {
+            keyboard(mut app, memory, 9)
+            if app.ui.focus != 97 { return removal_failed(mut log, "focus remove") }
+        }
+        if code == 0 {
+            if !removal_click(mut app, memory, 96) { return removal_failed(mut log, "cancel button") }
+        } else { keyboard(mut app, memory, code) }
+        if app.edit.removing != 0 || app.edit.changed || app.state != before || app.edit.items.len() != 8 ||
+            find_art(app.edit, 37) != 6 { return removal_failed(mut log, "cancel") }
+    }
+    if !removal_click(mut app, memory, 91) || app.edit.removing != 37 || !removal_click(mut app, memory, 97) ||
+        app.edit.removing != 0 || !app.edit.changed || app.edit.items.len() != 7 || find_art(app.edit, 37) >= 0 ||
+        app.state != before || app.edit.items[6].opts != before.draft { return removal_failed(mut log, "sibling recipe") }
+
+    // Open the only remaining card on page two, then remove the active draft.
+    if !removal_click(mut app, memory, 19) || app.edit.page != 1 || !removal_click(mut app, memory, 80) {
+        return removal_failed(mut log, "last page")
+    }
+    if app.edit.loading { received(mut app, mut memory, editor_fixture()) }
+    app.edit.changed = false
+    if app.state.draft.media != 31 || !removal_click(mut app, memory, 17) || !removal_click(mut app, memory, 19) ||
+        !removal_click(mut app, memory, 90) || app.edit.removing != 31 || app.ui.focus != 96 {
+        return removal_failed(mut log, "active draft")
+    }
+    keyboard(mut app, memory, 9)
+    if app.ui.focus != 97 || app.edit.items.len() != 7 { return removal_failed(mut log, "tab") }
+    keyboard(mut app, memory, 13)
+    if app.edit.removing != 0 || app.edit.items.len() != 6 || app.edit.page != 0 || app.edit.tab != 3 ||
+        !app.edit.changed || app.state.draft.scene == CREATED || app.state.draft.media != 0 ||
+        app.state.applied != before.applied || !app.state.resume || app.edit.loading || app.done || app.hidden ||
+        app.hwnd != 0 || app.full != 0 || !app.walls.surfaces.is_empty() { return removal_failed(mut log, "confirm") }
+
+    let data = encode(app.state)
+    for item in app.edit.items { data.push(creation_line(item)) }
+    let saved = editor(data)
+    if decode(data, n) != app.state || saved.removing != 0 || saved.items.len() != 6 ||
+        find_art(saved, 31) >= 0 || find_art(saved, 37) >= 0 || saved.items[4].opts != before.applied ||
+        saved.items[5].opts != before.draft { return removal_failed(mut log, "persistence") }
+    log.push("removal=true\n")
+    true
+}

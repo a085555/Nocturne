@@ -1,0 +1,71 @@
+namespace nocturne
+
+priv const CANCEL_REMOVAL: i32 = 96
+priv const CONFIRM_REMOVAL: i32 = 97
+
+priv fn removal_bounds(app: Studio) -> Rect {
+    box((app.ui.w - 422) / 2, (app.ui.h - 222) / 2, 422, 222)
+}
+
+priv fn removal_button(app: Studio, id: i32) -> Rect {
+    let r = removal_bounds(app)
+    if id == CANCEL_REMOVAL { return box(r.x + 198, r.y + 162, 92, 36) }
+    if id == CONFIRM_REMOVAL { return box(r.x + 300, r.y + 162, 98, 36) }
+    empty_box()
+}
+
+priv fn removal_key(mut app: Studio, code: u64) {
+    if code == 27 { finish_removal(mut app, false) }
+    else if code == 13 || code == 32 {
+        let confirmed = app.ui.focus == CONFIRM_REMOVAL
+        finish_removal(mut app, confirmed)
+    } else if code == 9 || code == 37 || code == 39 {
+        let remove = code == 39 || (code == 9 && app.ui.focus == CANCEL_REMOVAL)
+        app.ui.focus = if remove { CONFIRM_REMOVAL } else { CANCEL_REMOVAL }
+        app.dirty = true
+    }
+}
+
+priv fn removal_label(app: Studio, id: i32) -> str {
+    let k = find_art(app.edit, app.edit.removing)
+    if k < 0 { return "" }
+    let name = basename(app.edit.items[k.to_u64()].path)
+    if id == CONFIRM_REMOVAL { "Remove $name from My Creations. Original file kept." }
+    else { "Cancel removal of $name from My Creations" }
+}
+
+// Compose on the same physical backing surface as the rest of the window.
+// Rebuild from a clean frame before applying the scrim so repeated hovers
+// cannot progressively darken the artwork.
+priv fn removal_prompt(studio: Sheet, app: Studio) needs { Gdi, Art, Win } {
+    let k = find_art(app.edit, app.edit.removing)
+    if k < 0 { return }
+    let item = app.edit.items[k.to_u64()]
+    let dc = studio.dc
+    let shade = sheet(1, 1)
+    let _ = Win.black(shade.dc, 0, 0, 1, 1, 0x42)
+    let _ = Gdi.alpha(dc, 0, 0, studio.w, studio.h, shade.dc, 0, 0, 1, 1, 136 << 16)
+    dispose(shade)
+    let saved = map_sheet(studio, app.ui.w, app.ui.h)
+    let r = removal_bounds(app)
+    let x = r.x + 24
+    let y = r.y
+    panel(dc, r.x - 2, y + 3, r.w + 4, r.h + 2, 22, 0x08080b, 0x08080b)
+    panel(dc, r.x, y, r.w, r.h, 20, 0x1a1b21, 0x393b46)
+    text_at(dc, x, y + 19, 19, 600, WHITE, "Remove from My Creations?", 0)
+    text_at(dc, x, y + 51, 14, 400, 0xc3c6d0, "Your original file will stay on disk.", 0)
+    creator_source(dc, item.thumb, x, y + 110, 84)
+    creator_filename(dc, item.path, x + 98, y + 88, r.w - 146)
+    let kind = if item.frames > 1 { "GIF  ·  ${item.frames} frames" } else { "Still image" }
+    mono(dc, x + 98, y + 115, 13, MUTED, "$kind  /  #${item.opts.media}", 0)
+    for id in [CANCEL_REMOVAL, CONFIRM_REMOVAL] {
+        let b = removal_button(app, id)
+        let remove = id == CONFIRM_REMOVAL
+        let fill = if remove { wash(app, id, CORAL, ACCENT_HOVER) } else { wash(app, id, HOT, 0x383a45) }
+        panel(dc, b.x, b.y, b.w, b.h, 12, fill, fill)
+        let name = if remove { "Remove" } else { "Cancel" }
+        text_at(dc, centre(b).x, b.y + 8, 14, 600, if remove { BG } else { WHITE }, name, 6)
+        if app.ui.focus == id { outline(dc, inset(b,-3), 15, 0xffffffff, 0xbcc0ce, 1.3) }
+    }
+    let _ = Gdi.restore(dc, saved)
+}

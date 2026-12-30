@@ -71,7 +71,7 @@ priv extern service Win {
     fn copy_rows(dc: u64, x: i32, y: i32, w: u32, h: u32, sx: i32, sy: i32, first: u32, rows: u32, @ptr pixels: [u32], info: Header, usage: u32) -> i32 = "SetDIBitsToDevice"
     fn stretch(dc: u64, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, @ptr pixels: [u32], info: Header, usage: u32, rop: u32) -> i32 = "StretchDIBits"
     fn filter(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
-    fn popup(hwnd: u64, message: std.ffi.CStr, title: std.ffi.CStr, flags: u32) -> i32 = "MessageBoxA"
+    fn validate(hwnd: u64, rect: u64) -> i32 = "ValidateRect"
     fn icon(module: u64, id: u64) -> u64 = "LoadIconA"
     fn event(attr: u64, manual: i32, initial: i32, name: std.ffi.CStr) -> u64 = "CreateEventA"
     fn error() -> u32 = "GetLastError"

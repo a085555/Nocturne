@@ -5,7 +5,6 @@ priv fn capture_editor(name: str, mut app: Studio, lib: Library, mut view: Viewp
     let _ = plan(mut app, mut jobs, lib, true, Point { x: 0, y: 0 }, 0.0)
     render_jobs(mut jobs, lib)
     compose(app, jobs[0].frame, mut view, studio, images)
-    merge_preview(studio,view)
     capture_sheet(studio, name)?
 }
 
@@ -70,6 +69,9 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     if save_pixels(std.sys.utf8_to_utf16_nul("pan.png"), jobs[0].frame.pixels, jobs[0].frame.grid.width, jobs[0].frame.grid.height) != 1 { return false }
     app.edit.tab = 3
     capture_editor("library.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    request_removal(mut app, 0)
+    capture_editor("remove.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    finish_removal(mut app, false)
     let serialized = encode(app.state)
     serialized.push(creation_line(app.edit.items[0]))
     let saved = editor(serialized)
@@ -97,16 +99,35 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
         }
     }
     let again = frame_at(lib, o, (picture.duration.to_f64() + 0.1) / 1000.0)
-    artwork(mut proof, lib, o, motion(), 1.0, again)
+    let replay = motion()
+    replay.time = 0.0
+    artwork(mut proof, lib, o, replay, 1.0, again)
     if again != 0 || signature(proof.pixels) != first { return false }
     log.push("checked=$limit unique=${unique.len()} loop=true still=true\n")
     let hz = frequency()
     let samples = "effect,frame,us\n"
-    for k in 0i32..5 {
+    for k in 0i32..6 {
         let m = motion()
         let f = fitted(lib, 1920, 1080, 65)
         let choice = o
         choice.effect = k
+        // Same timestamp and GIF frame. Only the cursor may change the result.
+        let left = motion()
+        let right = motion()
+        for _ in 0..9 {
+            advance(mut left, 0.016, 100, -0.70, -0.38)
+            advance(mut right, 0.016, 100, 0.70, 0.38)
+        }
+        let pos = frame_at(lib, choice, left.time)
+        for track in [false, true] {
+            choice.track = track
+            artwork(mut f, lib, choice, left, 1.0, pos)
+            let a = f.pixels.view_of().to_vec()
+            artwork(mut f, lib, choice, right, 1.0, pos)
+            let changed = a != f.pixels
+            log.push("effect=$k track=$track reacts=$changed\n")
+            if changed && (!track || k < 2) { return false }
+        }
         let first_motion: u64 = 0
         for j in 0i32..36 {
             let at = frame_at(lib, choice, m.time)

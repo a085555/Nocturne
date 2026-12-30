@@ -98,6 +98,10 @@ priv fn monitor_rect(app: Studio, k: i32) -> Rect {
 }
 priv fn action_rect(app: Studio,id: i32,scenes: i32) -> Rect {
     let w = app.ui.w
+    if id == CANCEL_REMOVAL || id == CONFIRM_REMOVAL {
+        if app.edit.removing == 0 { return empty_box() }
+        return removal_button(app, id)
+    }
     if id == 1 { return box(w-46,1,45,TOOLBAR-2) }
     if id == 29 { return box(w-92,1,46,TOOLBAR-2) }
     if id == 2 { return box(w-138,1,46,TOOLBAR-2) }
@@ -123,6 +127,11 @@ priv fn resize_handle(x: i32,y: i32,w: i32,h: i32) -> i32 {
 }
 priv fn hit(app: Studio, x: i32, y: i32, scenes: i32) -> i32 {
     if x < 0 || y < 0 || x >= app.ui.w || y >= app.ui.h { return 0 }
+    if app.edit.removing != 0 {
+        if in_box(removal_button(app, CANCEL_REMOVAL), x, y) { return CANCEL_REMOVAL }
+        if in_box(removal_button(app, CONFIRM_REMOVAL), x, y) { return CONFIRM_REMOVAL }
+        return 0
+    }
     let edge = resize_handle(x,y,app.ui.w,app.ui.h)
     if edge != 0 && !app.ui.maximized { return edge }
     if y < TOOLBAR {

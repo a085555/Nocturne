@@ -100,7 +100,7 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
             let removed = tray(hwnd, 2)
             log.push("wallpaper=$ok tray=$added cleanup=$removed\n")
         }
-        let good = editor_check(mut app, mut lib, mut log)
+        let good = removal_check(lib, mut log) && editor_check(mut app, mut lib, mut log)
         if good && !fixture.is_empty() {
             good = probe_media(fixture, mut app, mut lib, mut view, studio, images, mut jobs, mut log)?
         }
@@ -145,7 +145,8 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
             announce_focus(mut app)
             if app.done && sent && app.edit.pending <= 0 {
                 app.done = false
-                let _ = Win.popup(hwnd, c"Finish or cancel the open image dialog before exiting.", c"Nocturne", 64)
+                if app.hidden { open_studio(mut app) }
+                feedback(mut app, "Finish or cancel the file dialog before exiting.")
             }
             if app.done { break }
             if app.edit.loading && !sent {
@@ -250,7 +251,8 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                     app.ui.saved = 1.6
                     app.dirty = true
                 } else if report {
-                    let _ = Win.popup(hwnd, c"Settings could not be saved. Run Nocturne from a writable folder.", c"Nocturne", 48)
+                    if app.hidden { open_studio(mut app) }
+                    feedback(mut app, "Could not save settings. Use a writable folder.")
                     report = false
                 }
                 changed = 0
