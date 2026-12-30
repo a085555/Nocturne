@@ -1,6 +1,9 @@
 namespace nocturne
 
 priv extern service Gdi {
+    fn save(dc: u64) -> i32 = "SaveDC"
+    fn restore(dc: u64, saved: i32) -> i32 = "RestoreDC"
+    fn clip(dc: u64, x: i32, y: i32, right: i32, bottom: i32) -> i32 = "IntersectClipRect"
     fn mapping(dc: u64, mode: i32) -> i32 = "SetMapMode"
     fn extent(dc: u64, w: i32, h: i32, old: u64) -> i32 = "SetWindowExtEx"
     fn viewport(dc: u64, w: i32, h: i32, old: u64) -> i32 = "SetViewportExtEx"
@@ -140,6 +143,24 @@ priv fn eye_icon(dc: u64) needs { Gdi } {
     panel(dc, 38, 28, 3, 3, 3, WHITE, WHITE)
 }
 
+priv fn draw_card(dc: u64, images: [Sheet], s: Settings, hover: i32, i: i32) needs { Gdi } {
+    let tile = images[i.to_u64()]
+    let r = card(i, images.len() == 16)
+    let selected = s.draft.scene == i
+    let edge = if selected { CORAL } else if hover == i + 100 { 0x898997 } else { EDGE }
+    panel(dc, r.x - 1, r.y - 1, r.w + 2, r.h + 2, 16, edge, edge)
+    panel(dc, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 13, PANEL, PANEL)
+    let _ = Gdi.blit(dc, r.x + 2, r.y + 2, tile.w, tile.h, tile.dc, 0, 0, 0xcc0020)
+    text_at(dc, r.x + 12, r.y + r.h - 26, 14, 600, WHITE, title(i), 0)
+    let num = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+    text_at(dc, r.x + r.w - 11, r.y + r.h - 24, 12, 400, MUTED, num, 2)
+}
+
+priv fn draw_apply(dc: u64, hover: i32) needs { Gdi } {
+    panel(dc, 774, 394, 298, 44, 15, if hover == 10 { 0xff8292 } else { CORAL }, CORAL)
+    text_at(dc, 923, 404, 16, 600, 0x10090e, "Apply wallpaper", 6)
+}
+
 priv fn gallery(dc: u64, images: [Sheet], s: Settings, anime_page: bool, hover: i32) needs { Gdi } {
     text_at(dc, 27, 479, 20, 600, WHITE, "Scenes", 0)
     let tab = if anime_page { 226i32 } else { 108 }
@@ -153,17 +174,18 @@ priv fn gallery(dc: u64, images: [Sheet], s: Settings, anime_page: bool, hover: 
     }
     for i in 0..images.len().to_i32() {
         if (i >= 10) != anime_page { continue }
-        let tile = images[i.to_u64()]
-        let r = card(i, images.len() == 16)
-        let selected = s.draft.scene == i
-        let edge = if selected { CORAL } else if hover == i + 100 { 0x898997 } else { EDGE }
-        panel(dc, r.x - 1, r.y - 1, r.w + 2, r.h + 2, 16, edge, edge)
-        panel(dc, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 13, PANEL, PANEL)
-        let _ = Gdi.blit(dc, r.x + 2, r.y + 2, tile.w, tile.h, tile.dc, 0, 0, 0xcc0020)
-        text_at(dc, r.x + 12, r.y + r.h - 26, 14, 600, WHITE, title(i), 0)
-        let num = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
-        text_at(dc, r.x + r.w - 11, r.y + r.h - 24, 12, 400, MUTED, num, 2)
+        draw_card(dc, images, s, hover, i)
     }
+}
+
+priv fn slider_area() -> Rect { Rect { x: 764, y: 158, w: 318, h: 98 } }
+
+priv fn draw_sliders(dc: u64, o: Options) needs { Gdi } {
+    let r = slider_area()
+    panel(dc, r.x, r.y, r.w, r.h, 0, PANEL, PANEL)
+    slider(dc, 192, "Character size", "${o.size}%", (o.size - 40) * 298 / 140)
+    let speed = if o.speed % 100 == 0 { "${o.speed / 100}x" } else if o.speed % 100 < 10 { "${o.speed / 100}.0${o.speed % 100}x" } else { "${o.speed / 100}.${o.speed % 100}x" }
+    slider(dc, 242, "Motion speed", speed, (o.speed - 25) * 298 / 175)
 }
 
 priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: i32) needs { Gdi } {
@@ -191,9 +213,7 @@ priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: 
         panel(dc, x - 9, 127, 18, 18, 18, c, c)
         if k == 0 { panel(dc, x - 5, 131, 10, 10, 10, 0x78d8fa, 0x78d8fa) }
     }
-    slider(dc, 192, "Character size", "${o.size}%", (o.size - 40) * 298 / 140)
-    let speed = if o.speed % 100 == 0 { "${o.speed / 100}x" } else if o.speed % 100 < 10 { "${o.speed / 100}.0${o.speed % 100}x" } else { "${o.speed / 100}.${o.speed % 100}x" }
-    slider(dc, 242, "Motion speed", speed, (o.speed - 25) * 298 / 175)
+    draw_sliders(dc, o)
     label(dc, 774, 267, "React to cursor")
     toggle(dc, 1036, 266, o.track)
     label(dc, 774, 297, "Pause in full screen")
@@ -205,8 +225,7 @@ priv fn controls(dc: u64, screens: [Screen], o: Options, on_login: bool, hover: 
     label(dc, 815, 354, display_name(screens, o.display))
     stroke(dc, 1046, 361, 1052, 367, 1, WHITE)
     stroke(dc, 1052, 367, 1058, 361, 1, WHITE)
-    panel(dc, 774, 394, 298, 44, 15, if hover == 10 { 0xff8292 } else { CORAL }, CORAL)
-    text_at(dc, 923, 404, 16, 600, 0x10090e, "Apply wallpaper", 6)
+    draw_apply(dc, hover)
 }
 
 priv fn overlay(dc: u64, s: Settings) needs { Gdi } {

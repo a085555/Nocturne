@@ -3,8 +3,8 @@ namespace nocturne
 priv struct Studio {
     hwnd: u64, bounds: Rect, full: u64, big: Screen, screens: Vec<Screen>
     state: Settings, walls: Desktop, gaze: Motion
-    anime_page: bool, on_login: bool, hidden: bool, done: bool, dirty: bool, repaint: bool
-    hover: i32, held: i32, grip: Point
+    anime_page: bool, on_login: bool, hidden: bool, done: bool, dirty: bool, sliders_dirty: bool, repaint: bool
+    hover: i32, painted_hover: i32, held: i32, grip: Point
 }
 
 priv fn bounds(s: Screen) -> Rect {
@@ -135,14 +135,15 @@ priv fn drag(mut app: Studio, cursor: Point) needs { Win } {
         let _ = Win.position(app.hwnd, 0, app.bounds.x, app.bounds.y, 0, 0, 0x15)
     } else {
         let x = std.num.clamp((cursor.x - app.bounds.x) * 1120 / app.bounds.w - 774, 0, 298)
+        let prior = app.state.draft
         if app.held == 5 { app.state.draft.size = 40 + (x * 140 + 149) / 298 }
         if app.held == 6 { app.state.draft.speed = 25 + (x * 175 + 149) / 298 }
-        app.dirty = true
+        if prior != app.state.draft { app.sliders_dirty = true }
     }
 }
 
 priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win, Login, Shell } {
-    app.dirty = true
+    if id != 5 && id != 6 && id != 20 { app.dirty = true }
     if id == 1 { close_studio(mut app) }
     else if id == 2 { let _ = Win.show(app.hwnd, 6) }
     else if id == 3 {
@@ -211,6 +212,8 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                 key(mut app, msg.wp, count(lib))
                 continue
             }
+            // Sample the latest cursor once per frame, including while dragging.
+            if msg.id == 512 { continue }
             if msg.id == 513 {
                 if !main {
                     full_screen(mut app)
@@ -223,6 +226,7 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                 continue
             }
             if msg.id == 514 {
+                if app.held == 5 || app.held == 6 { drag(mut app, Point { x: msg.x, y: msg.y }) }
                 app.held = 0
                 let _ = Win.release()
                 continue

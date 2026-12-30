@@ -11,6 +11,10 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 - **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in a new INI beside the Blood executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
+## Mouse interaction in 0.2.2
+
+Moving across the gallery redraws just the affected cards or Apply button. Dragging a slider refreshes the slider area and preview. The gallery wakes on input while paused. Cursor motion eases back to neutral past the preview edges, and the animated scenes smooth sudden pointer movement before using it to drive effects. The four scenes with drifting embers group them by opacity to reduce drawing work without changing the character grid or particle count.
+
 ## Build
 
 Use [Blood 0.0.28 for Windows x64](https://github.com/anomalyco/blood/releases/tag/v0.0.28) with LLVM, the Microsoft x64 C++ libraries and the Windows SDK. See the [Windows toolchain guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md). From a developer PowerShell prompt with Blood on PATH, run this from the repository root.

@@ -45,6 +45,7 @@ priv extern service Win {
     fn timeout(hwnd: u64, id: u32, wp: u64, lp: u64, flags: u32, wait: u32, mut result: u64) -> u64 = "SendMessageTimeoutA"
     fn post(hwnd: u64, msg: u32, wp: u64, lp: u64) -> i32 = "PostMessageA"
     fn send(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "SendMessageA"
+    fn wait_input(n: u32, handles: u64, all: i32, ms: u32, mask: u32) -> u32 = "MsgWaitForMultipleObjects"
     fn peek(mut msg: Message, hwnd: u64, first: u32, last: u32, remove: u32) -> i32 = "PeekMessageA"
     fn dispatch(msg: Message) -> u64 = "DispatchMessageA"
     fn translate(msg: Message) -> i32 = "TranslateMessage"

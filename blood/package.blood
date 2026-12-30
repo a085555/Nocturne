@@ -1,9 +1,10 @@
 Package {
     name: "nocturne"
-    version: "0.2.1"
+    version: "0.2.2"
     entry: "nocturne.main"
     ffi: Ffi {
         symbols: [
+            "SaveDC", "RestoreDC", "IntersectClipRect",
             "CreateWaitableTimerExW", "SetWaitableTimer", "SetDIBitsToDevice",
             "AppendMenuW", "BitBlt", "CloseHandle", "CreateCompatibleBitmap",
             "CreateCompatibleDC", "CreateEventA", "CreateFontA", "CreatePen",
@@ -11,6 +12,7 @@ Package {
             "DeleteObject", "DestroyMenu", "DestroyWindow", "DispatchMessageA",
             "Ellipse", "EnumDisplayDevicesA", "EnumDisplaySettingsA", "FindResourceW",
             "FindWindowA", "FindWindowExA", "GdipBitmapLockBits", "GdipBitmapUnlockBits",
+            "GdipCreatePath2", "GdipFillPath", "GdipDeletePath",
             "GdipCreateBitmapFromScan0", "GdipCreateFont", "GdipCreateFontFamilyFromName", "GdipCreatePen1",
             "GdipCreateSolidFill", "GdipDeleteBrush", "GdipDeleteFont", "GdipDeleteFontFamily",
             "GdipDeleteGraphics", "GdipDeletePen", "GdipDeleteStringFormat", "GdipDisposeImage",
@@ -25,7 +27,7 @@ Package {
             "GetWindow", "GetWindowLongA", "GetWindowRect", "IsIconic",
             "IsWindow", "IsWindowVisible", "LineTo", "LoadIconA",
             "LoadResource", "LockResource", "memcpy", "MessageBoxA",
-            "MonitorFromPoint", "MoveToEx", "PeekMessageA", "PostMessageA",
+            "MsgWaitForMultipleObjects", "MonitorFromPoint", "MoveToEx", "PeekMessageA", "PostMessageA",
             "QueryPerformanceCounter", "QueryPerformanceFrequency", "RegDeleteKeyValueW", "RegGetValueW",
             "RegSetKeyValueW", "ReleaseCapture", "ReleaseDC", "RoundRect",
             "RtlMoveMemory", "ScreenToClient", "SelectObject", "SendMessageA",

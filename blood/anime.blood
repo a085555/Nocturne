@@ -32,13 +32,41 @@ priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art 
 }
 
 priv fn ash(g: Brushwork, m: Motion, col: i32, count: i32) needs { Art } {
+    // Each ember is a flat-ended stroke. Batch similarly translucent strokes
+    // into one winding path so three views don't issue thousands of draw calls.
+    let batches: Vec<Vec<f32>> = []
+    for k in 0..64 { batches.push([]) }
+    let kinds: Vec<u8> = Vec.filled(count.to_u64() * 4, 1)
     for i in 0..count {
+        kinds[i.to_u64() * 4] = 0
+        kinds[i.to_u64() * 4 + 3] = 0x81
         let t: f64 = m.time
         let f: f64 = frac(hash(i, 71) - t * (0.078 + 0.14 * hash(i, 64)))
         let x: f64 = (hash(71, i) - 0.5) * 1770.0 + 98.0 * std.f64.sin(f * 4.0 + t * 0.81 + i.to_f64()) + m.x * 136.0 * f
         let y: f64 = 1000.0 * f - 500.0
         let a: i32 = ((235.0 * std.f64.sin(3.141592653589793 * f) * (0.5 + 0.4 * std.f64.sin(i.to_f64() + t * 1.91)))).to_i32()
-        line(g, col, 1.7 + hash(i, 73) * 5.0, x, y, x + 10.0 * std.f64.cos(4.0 * f + i.to_f64()), y - 12.0 * hash(i, 65), a)
+        let level = (a + 2) / 4
+        if level == 0 { continue }
+        let dx = 10.0 * std.f64.cos(4.0 * f + i.to_f64())
+        let dy = -12.0 * hash(i, 65)
+        let length = std.f64.sqrt(dx * dx + dy * dy)
+        if length < 0.00001 { continue }
+        let half = (1.7 + hash(i, 73) * 5.0) * 0.5 / length
+        let nx = -dy * half
+        let ny = dx * half
+        for v in [x + nx, y + ny, x - nx, y - ny, x + dx - nx, y + dy - ny, x + dx + nx, y + dy + ny] {
+            batches[level.to_u64()].push(v.to_f32())
+        }
+    }
+    for level in 1..batches.len() {
+        let n = (batches[level].len() / 2).to_i32()
+        if n == 0 { continue }
+        let path: u64 = 0
+        if Art.path(batches[level], kinds, n, 1, mut path) == 0 {
+            let _ = Art.set_fill(g.brush, argb(col, level.to_i32() * 4))
+            let _ = Art.fill_path(g.dc, g.brush, path)
+            let _ = Art.dispose_path(path)
+        }
     }
 }
 

@@ -6,18 +6,21 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
     let r = app.bounds
     let px = (cursor.x - r.x) * 1120 / r.w
     let py = (cursor.y - r.y) * 818 / r.h
-    let next_hover = hit(px, py, app.anime_page, count(lib))
-    if next_hover != app.hover { app.dirty = true }
-    app.hover = next_hover
-    if app.state.paused && !app.dirty { return }
+    app.hover = if big { 0 } else { hover_target(hit(px, py, app.anime_page, count(lib)), o.scene) }
+    if app.state.paused && !app.dirty && !app.sliders_dirty {
+        if app.hover != app.painted_hover { slot.present = true }
+        return
+    }
     let b = app.big
     let w: i32 = if big { b.w } else { 1600 }
     let h: i32 = if big { b.h } else { 900 }
     fit_job(mut slot, lib, w, h, o.size)
     if !app.state.paused {
-        let inside = px >= 28 && px <= 732 && py >= 68 && py <= 463
-        let x = if big { axis(cursor.x, b.x, b.w) } else if inside { axis(px, 28, 704) } else { 0.0 }
-        let y = if big { axis(cursor.y, b.y, b.h) } else if inside { axis(py, 68, 395) } else { 0.0 }
+        let (x, y) = if big {
+            (axis(cursor.x, b.x, b.w), axis(cursor.y, b.y, b.h))
+        } else {
+            preview_target((cursor.x - r.x).to_f64() * 1120.0 / r.w.to_f64(), (cursor.y - r.y).to_f64() * 818.0 / r.h.to_f64())
+        }
         advance(mut app.gaze, dt, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
     }
     queue(mut slot, o, app.gaze, true)
@@ -29,11 +32,18 @@ priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images
         controls(studio.dc, app.screens, app.state.draft, app.on_login, app.hover)
         gallery(studio.dc, images, app.state, app.anime_page, app.hover)
         panel(studio.dc, 27, 67, 706, 397, 0, 0, EDGE)
+    } else {
+        if app.sliders_dirty { draw_sliders(studio.dc, app.state.draft) }
+        if app.hover != app.painted_hover {
+            redraw_hover(studio.dc, images, app, app.painted_hover)
+            redraw_hover(studio.dc, images, app, app.hover)
+        }
+        if app.state.paused && !app.sliders_dirty { return }
     }
     preview(mut view, f, app.state)
 }
 
-priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet) needs { Win, Gdi } {
+priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet, personal: bool) needs { Win, Gdi } {
     if app.full != 0 {
         let dc = Win.dc(app.full)
         show_frame(dc, f, 0, 0, app.big.w, app.big.h)
@@ -46,7 +56,16 @@ priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet) n
     if app.dirty {
         let _ = Win.filter(dc, 4)
         let _ = Gdi.stretch(dc, 0, 0, r.w, r.h, studio.dc, 0, 0, 1120, 818, 0xcc0020)
+    } else if app.sliders_dirty || app.painted_hover != app.hover {
+        let _ = Win.filter(dc, 4)
+        if app.sliders_dirty { present_region(dc, studio, r, slider_area()) }
+        if app.painted_hover != app.hover {
+            present_hover(dc, studio, r, app.painted_hover, personal)
+            present_hover(dc, studio, r, app.hover, personal)
+        }
     }
+    app.sliders_dirty = false
+    app.painted_hover = app.hover
     let _ = Gdi.blit(dc, view.left, view.top, view.tile.w, view.tile.h, view.tile.dc, 0, 0, 0xcc0020)
     let _ = Win.free(app.hwnd, dc)
     app.dirty = false
@@ -91,8 +110,8 @@ priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery
     let hwnd = window(r, false)
     if hwnd == 0 { return 3 }
     let app = Studio { hwnd, bounds: r, full: 0, big: primary, screens, state, walls: desktop(), gaze: motion(),
-        anime_page: false, on_login: login(exe, false), hidden: false, done: false, dirty: true, repaint: true,
-        hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
+        anime_page: false, on_login: login(exe, false), hidden: false, done: false, dirty: true, sliders_dirty: false, repaint: true,
+        hover: 0, painted_hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
     select_scene(mut app, state.draft.scene)
     let studio = sheet(1120, 818)
     let view = viewport(r.w, r.h)
@@ -179,11 +198,12 @@ priv fn run(lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery
             deadline = next_deadline(deadline, start, std.f64.round(hz / target_rate(app)).to_u64())
             render_jobs(mut jobs, lib)
             if jobs[0].present { compose(app, jobs[0].frame, mut view, studio, images) }
-            wait_frame(timer, deadline, hz)
-            present(mut app, jobs, view, studio)
+            if !app.state.paused { wait_frame(timer, deadline, hz) }
+            present(mut app, jobs, view, studio, count(lib) == 16)
         } else {
             deadline = 0
-            Clock.sleep(50)
+            // Wake a paused gallery on input, even between maintenance polls.
+            let _ = Win.wait_input(0, 0, 0, 50, 0x04ff)
         }
         if gallery_test {
             frames += 1

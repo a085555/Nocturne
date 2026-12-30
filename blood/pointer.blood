@@ -1,0 +1,69 @@
+namespace nocturne
+
+// Only the Apply button and unselected cards actually change under the mouse.
+priv fn hover_target(id: i32, selected: i32) -> i32 {
+    if id == 10 || (id >= 100 && id != selected + 100) { id } else { 0 }
+}
+
+// Use physical mouse precision inside the preview. Ease back to neutral over
+// a margin outside it, so crossing an edge never snaps the gaze to the center.
+priv fn preview_target(x: f64, y: f64) -> (f64, f64) {
+    let u = (x - 380.0) / 352.0
+    let v = (y - 265.5) / 197.5
+    let falloff_x = ease((std.f64.abs(u) - 1.0) * 2.0)
+    let falloff_y = ease((std.f64.abs(v) - 1.0) * 1.5)
+    let gain = (1.0 - falloff_x) * (1.0 - falloff_y)
+    (std.num.clamp(u, -1.0, 1.0) * gain, std.num.clamp(v, -1.0, 1.0) * gain)
+}
+
+priv fn redraw_hover(dc: u64, images: [Sheet], app: Studio, id: i32) needs { Gdi } {
+    if id == 10 { draw_apply(dc, app.hover) }
+    if id >= 100 { draw_card(dc, images, app.state, app.hover, id - 100) }
+}
+
+priv fn present_hover(dc: u64, studio: Sheet, r: Rect, id: i32, personal: bool) needs { Gdi } {
+    if id == 0 { return }
+    let area = if id == 10 { Rect { x: 774, y: 394, w: 298, h: 44 } } else { card(id - 100, personal) }
+    present_region(dc, studio, r, area)
+}
+
+priv fn present_region(dc: u64, studio: Sheet, r: Rect, area: Rect) needs { Gdi } {
+    // Clip in destination pixels and keep the scaling transform unchanged.
+    // Resizing a cropped card separately can shift its text at fractional DPI.
+    let x = area.x - 3
+    let y = area.y - 3
+    let w = area.w + 6
+    let h = area.h + 6
+    let left = (x * r.w + 560) / 1120
+    let top = (y * r.h + 409) / 818
+    let right = ((x + w) * r.w + 560) / 1120
+    let bottom = ((y + h) * r.h + 409) / 818
+    let saved = Gdi.save(dc)
+    if saved != 0 { let _ = Gdi.clip(dc, left, top, right, bottom) }
+    let _ = Gdi.stretch(dc, 0, 0, r.w, r.h, studio.dc, 0, 0, 1120, 818, 0xcc0020)
+    if saved != 0 { let _ = Gdi.restore(dc, saved) }
+}
+
+test "only visible hover changes need a repaint" {
+    assert hover_target(3, 0) == 0
+    assert hover_target(30, 0) == 0
+    assert hover_target(100, 0) == 0
+    assert hover_target(102, 0) == 102
+    assert hover_target(10, 0) == 10
+}
+
+test "preview follows the cursor continuously across the edge" {
+    let (x, y) = preview_target(732.0, 265.5)
+    let (near, _) = preview_target(733.0, 265.5)
+    let (far, _) = preview_target(990.0, 265.5)
+    assert x == 1.0 && y == 0.0
+    assert near > 0.999 && near < x
+    assert far == 0.0
+}
+
+test "a cursor jump cannot trigger a full motion impulse" {
+    let m = motion()
+    advance(mut m, 1.0 / 55.0, 100, 1.0, 0.0)
+    assert m.x > 0.0 && m.x < 0.1
+    assert m.activity > 0.0 && m.activity < 0.1
+}

@@ -2,23 +2,28 @@ namespace nocturne
 
 @derive(Copy)
 priv struct Motion {
-    time: f64, x: f64, y: f64, activity: f64, previous_x: f64, previous_y: f64
+    time: f64, x: f64, y: f64, activity: f64, target_x: f64, target_y: f64
 }
 
 priv fn motion() -> Motion {
-    Motion { time: 1.74, x: 0.0, y: 0.0, activity: 0.0, previous_x: 0.0, previous_y: 0.0 }
+    Motion { time: 1.74, x: 0.0, y: 0.0, activity: 0.0, target_x: 0.0, target_y: 0.0 }
 }
 
 priv fn advance(mut m: Motion, elapsed: f64, speed: i32, x: f64, y: f64) {
     let dt = std.num.min(0.1, elapsed)
-    let response = 1.0 - std.f64.exp(-dt * 8.0)
-    let delta = std.f64.abs(x - m.previous_x) + std.f64.abs(y - m.previous_y)
+    // Filter pointer motion before it drives both position and reactive effects.
+    // This prevents an abrupt input change from splitting the mask in one frame.
+    let target_response = 1.0 - std.f64.exp(-dt * 26.0)
+    let response = 1.0 - std.f64.exp(-dt * 11.0)
+    m.target_x += (x - m.target_x) * target_response
+    m.target_y += (y - m.target_y) * target_response
+    let dx = (m.target_x - m.x) * response
+    let dy = (m.target_y - m.y) * response
+    let delta = std.f64.abs(dx) + std.f64.abs(dy)
     m.time += dt * speed.to_f64() * 0.01
     m.activity = sat(m.activity * std.f64.exp(-dt * 2.1) + delta * 0.75)
-    m.previous_x = x
-    m.previous_y = y
-    m.x += (x - m.x) * response
-    m.y += (y - m.y) * response
+    m.x += dx
+    m.y += dy
 }
 
 priv struct Grid {

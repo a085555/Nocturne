@@ -74,8 +74,8 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
     active
 }
 
-priv fn present(mut app: Studio, jobs: [Job], view: Viewport, studio: Sheet) needs { Win, Gdi } {
-    if jobs[0].present { show_preview(mut app, jobs[0].frame, view, studio) }
+priv fn present(mut app: Studio, jobs: [Job], view: Viewport, studio: Sheet, personal: bool) needs { Win, Gdi } {
+    if jobs[0].present { show_preview(mut app, jobs[0].frame, view, studio, personal) }
     for k in 0..app.walls.surfaces.len() {
         if jobs[k + 1].present { show_wall(mut app.walls.surfaces[k], jobs[k + 1].frame) }
     }
