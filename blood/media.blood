@@ -206,12 +206,43 @@ priv fn ascii_media(mut pixels: [u32], grid: Grid, image: Media, o: Options, fra
         else { show_source(mut pixels, grid, image, offset, cam) }
         return
     }
+    let key = if o.sample < 0 { border_ink(image) } else { o.sample }
+    let pad = (grid.height - grid.ch * grid.rows) / 2 * grid.width
+    media_rows(mut pixels, grid, image, o, offset, cam, field, key, 0, grid.rows, pad)
+}
+
+// Workers write directly to disjoint, complete glyph rows. There is one
+// shared read-only source frame, light field and set of masks per output.
+priv fn live_media(mut pixels: [u32], grid: Grid, image: Media, o: Options, frame_id: i32, m: Motion) needs { std.tasks.Tasks } {
+    let offset = image.width * image.height * frame_id
+    let cam = camera(o, m, grid.width, grid.height, image)
+    let field = make_relief(image, offset, cam, o, m)
+    let key = if o.sample < 0 { border_ink(image) } else { o.sample }
+    let pitch = (grid.width * grid.ch).to_u64()
+    let top = ((grid.height - grid.rows * grid.ch) / 2 * grid.width).to_u64()
+    let end = top + grid.rows.to_u64() * pitch
+    for p in 0..top { pixels[p] = 0 }
+    for p in end..pixels.len() { pixels[p] = 0 }
+    let rows = std.num.max(4, (grid.rows.to_u64() + 15) / 16)
+    std.tasks.par_for_chunks_mut(mut pixels[top..end], pitch * rows) { index, mut chunk =>
+        for p in 0..chunk.len() { chunk[p] = 0 }
+        let first = (index * rows).to_i32()
+        let count = (chunk.len() / pitch).to_i32()
+        media_rows(mut chunk, grid, image, o, offset, cam, field, key, first, count, 0)
+    }
+}
+
+@overflow(wrap)
+priv fn media_rows(mut pixels: [u32], grid: Grid, image: Media, o: Options, offset: i32, cam: Camera,
+    field: Relief, key: i32, first: i32, count: i32, pad: i32) {
+    let w = image.width
+    let h = image.height
     let clip_x = grid.cw.to_f64() * cam.scale * 0.25
     let clip_y = grid.ch.to_f64() * cam.scale * 0.25
-    let key = if o.sample < 0 { border_ink(image) } else { o.sample }
     let exposure = o.brightness.to_f64() * 0.01
     let contrast = o.contrast.to_f64() * 0.01
-    for j in 0..grid.rows {
+    for j in first..(first + count) {
+        let dest = pad + (j - first) * grid.ch * grid.width + (grid.width - grid.cols * grid.cw) / 2
         let cy = (j.to_f64() - (grid.rows - 1).to_f64() * 0.5) * grid.ch.to_f64()
         if std.f64.abs(cy) >= cam.half_h { continue }
         let v = cy * cam.scale + cam.dy
@@ -253,7 +284,10 @@ priv fn ascii_media(mut pixels: [u32], grid: Grid, image: Media, o: Options, fra
             let primary = grid.tint == 0 || grid.scope_id == 1 || contrasts((red << 16) | (green << 8) | blue, key) == (o.sample < 0)
             let grain = 0.25 + 0.42 * hash(i, j) + 0.24 * spot.gleam
             let ch = custom_glyph(o.crop.style, p, q, r, s, ink, grain)
-            mark_role(mut pixels, grid, i, j, ch, color, (ink * (11.0 + 14.0 * spot.gleam)).to_i32(), primary)
+            if ch != 32 && color != 0 {
+                let rgb_ink = if accented(grid, primary) { colorize(color.to_u32(), grid.tint) } else { color.to_u32() }
+                stamp_at(mut pixels, grid, (dest + i * grid.cw).to_u64(), ch, rgb_ink, (ink * (11.0 + 14.0 * spot.gleam)).to_u32())
+            }
         }
     }
 }

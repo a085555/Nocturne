@@ -68,4 +68,10 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | `--capture` | Raw 1600 × 900 BGRA reference frames. The Personal edition also captures the private scene. |
 | `--gallery-test` | Six seconds of live gallery updates with no applied wallpaper. An optional image path exercises the background importer. |
 
-The gallery and each display render into separate buffers in parallel. The main thread presents completed frames on a timer. The target cadence is close to 60 frames per second and uses a whole number of refreshes per frame on the slowest selected screen. For example, a 165 Hz display alone targets 55 FPS and a 165 Hz plus 60 Hz pair targets 60 FPS. Fine grids and demanding scenes can still miss that target. Running a second wallpaper host on the same monitors can cause uneven motion. Explorer's wallpaper host can vary between Windows releases. Use the classic version if a system does not expose a suitable background layer.
+### Frame pacing
+
+Generated wallpapers use a shared 60 Hz presentation clock. Each output draws complete bands of character rows in parallel. The bands share the source, glyphs and lighting while writing directly to separate parts of the output buffer. The renderer keeps the chosen grid and output dimensions under load, subject to the existing preview and 4K pixel budgets.
+
+The GIF timeline uses the centre of each presentation interval. This accounts for the alternating 10 and 20 ms delays common in 60 fps GIFs. **Play GIF** reuses held frames, while the other motion effects keep animating between them. At 1× speed, playback follows the original loop duration. The smoke test compares parallel and serial pixels across different aspect ratios, colours, styles and motion effects.
+
+Built-in scenes retain adaptive detail and refresh-based pacing. For example, a 165 Hz screen alone targets 55 fps and a 165 Hz plus 60 Hz pair targets 60 fps. The actual rate depends on hardware and system load. Running another wallpaper host on the same monitors can cause uneven motion.

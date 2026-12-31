@@ -128,19 +128,20 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
             log.push("effect=$k track=$track reacts=$changed\n")
             if changed && (!track || k < 2) { return false }
         }
+        let live = job(lib, 1920, 1080, 65)
         let first_motion: u64 = 0
         for j in 0i32..36 {
-            let at = frame_at(lib, choice, m.time)
             let begin = ticks()
-            artwork(mut f, lib, choice, m, 1.0, at)
+            queue(mut live, choice, m, true)
+            render_live(mut live, lib)
             let us = ((ticks() - begin).to_f64() * 1000000.0 / hz).to_u64()
             samples.push("$k,$j,$us\n")
-            if j == 0 { first_motion = signature(f.pixels) }
+            if j == 0 { first_motion = signature(live.frame.pixels) }
             if j == 35 {
-                let last_motion = signature(f.pixels)
+                let last_motion = signature(live.frame.pixels)
                 if k == 1 && last_motion != first_motion { return false }
                 if k >= 2 {
-                    if save_pixels(std.sys.utf8_to_utf16_nul("motion-$k.png"), f.pixels, 1920, 1080) != 1 { return false }
+                    if save_pixels(std.sys.utf8_to_utf16_nul("motion-$k.png"), live.frame.pixels, 1920, 1080) != 1 { return false }
                     log.push("motion=$k changed=${first_motion != last_motion}\n")
                 }
             }

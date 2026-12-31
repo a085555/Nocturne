@@ -51,6 +51,8 @@ Use **Tab** and **Shift+Tab** to move between controls, **Enter** to activate a 
 | Play GIF | The GIF plays with its own frame delays and no added motion. |
 | Still | The image stays fixed. Drag **Still frame** to freeze a particular GIF frame. |
 
+Generated wallpapers target **60 fps** across displays. Nocturne keeps your chosen character size and canvas detail under load. **Play GIF** respects the file's own timing, so a 24 fps GIF still has 24 distinct source frames per second at 1× speed. Choose **Depth**, **Pan**, **Zoom** or **Ripple** for smooth motion between those frames.
+
 **My Creations** saves edits automatically. Choose **Duplicate** before trying a variation. Each creation remembers its source and adjustments. Select × to review the thumbnail and filename, then **Remove** to delete that entry. **Cancel** or **Esc** keeps it. The original file stays on disk.
 
 Images are processed locally. Keep the source files in place. The INI stores paths, small thumbnails, settings and favourites. Keep that file private. To move a creation to another PC, take the source image along and import it from its new location.

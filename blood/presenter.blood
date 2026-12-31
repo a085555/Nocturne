@@ -55,7 +55,8 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
             preview_target(preview_rect(app), (cursor.x - r.x).to_f64() * app.ui.w.to_f64() / r.w.to_f64(),
                 (cursor.y - r.y).to_f64() * app.ui.h.to_f64() / r.h.to_f64())
         }
-        advance(mut app.gaze, dt, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
+        let elapsed = first_delta(o,app.gaze.time,dt)
+        advance(mut app.gaze, elapsed, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
     }
     queue(mut slot, o, app.gaze, rerender)
     if !rerender { slot.present = slot.redraw }

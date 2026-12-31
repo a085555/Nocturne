@@ -183,37 +183,34 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 app.dirty = true
             }
             let shown = !app.hidden && Win.minimized(hwnd) == 0
+            let generated = media_playing(app, shown)
             let key_id = load_key(app, shown)
             if key_id != app.pace.key {
                 app.pace = pace()
                 app.pace.key = key_id
                 deadline = 0
             }
-            let active = plan(mut app, mut jobs, lib, shown, cursor, dt)
+            let elapsed = if generated { media_delta(mut app.pace,deadline,start,hz) } else { dt }
+            let active = plan(mut app, mut jobs, lib, shown, cursor, elapsed)
             if active {
                 let step = std.f64.round(hz / target_rate(app)).to_u64() * (if app.pace.level == 3 { 2 } else { 1 })
-                // A GIF can wake from idle exactly at its next boundary.
-                deadline = if deadline == 0 && ((shown && app.state.draft.scene == CREATED) ||
-                    (app.state.resume && app.state.applied.scene == CREATED)) { start } else { next_deadline(deadline, start, step) }
+                // Present the first frame as soon as it is ready.
+                deadline = if deadline == 0 && generated { start } else { next_deadline(deadline, start, step) }
                 render_jobs(mut jobs, lib)
                 if jobs[0].present { compose(app, jobs[0].frame, mut view, studio, images) }
                 let render_end = ticks()
                 wait_frame(timer,deadline,hz)
                 let copy_start = ticks()
                 present(mut app, jobs, view, studio, count(lib) == 26)
-                if !app.state.paused && app.held == 0 && !app.edit.loading {
+                // The keyed pace resets on entering/leaving media. Keep the
+                // selected glyph grid, native buffers and full rate throughout.
+                if !generated && !app.state.paused && app.held == 0 && !app.edit.loading {
                     tune(mut app.pace, (render_end - start + (ticks() - copy_start)).to_f64(), step.to_f64())
                 }
             } else {
                 deadline = 0
                 // Wake a paused gallery on input, even between maintenance polls.
-                let delay: u32 = 50
-                if !app.state.paused {
-                    for k in 0..jobs.len() {
-                        if shown || k != 0 { delay = std.num.min(delay, idle_ms(jobs[k], lib)) }
-                    }
-                }
-                let _ = Win.wait_input(0, 0, 0, delay, 0x04ff)
+                let _ = Win.wait_input(0, 0, 0, 50, 0x04ff)
             }
             if app.edit.exporting {
                 app.edit.exporting = false

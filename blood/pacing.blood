@@ -16,7 +16,16 @@ priv fn frame_rate(hz: i32) -> f64 {
     sane.to_f64() / divisor.to_f64()
 }
 
+// An imported wallpaper uses one 60 Hz clock for both surfaces. Display
+// refresh divisors (e.g. 165 / 3) otherwise cap it below the requested rate.
+// A source GIF still uses its own frame delays inside that timeline.
+priv fn media_playing(app: Studio, shown: bool) -> bool {
+    (shown && app.state.draft.scene == CREATED) ||
+        (app.state.resume && app.state.applied.scene == CREATED)
+}
+
 priv fn target_rate(app: Studio) -> f64 {
+    if media_playing(app, !app.hidden) { return 60.0 }
     let hz = app.screens[0].refresh_hz
     if app.walls.surfaces.len() > 0 {
         hz = app.walls.surfaces[0].screen.refresh_hz
@@ -52,6 +61,24 @@ test "frame pacing follows common refresh rates and handles unknown rates" {
     assert frame_rate(0) == 60.0
 }
 
+test "generated walls target sixty even on mixed refresh displays" {
+    let app = check_studio(box(0,0,1232,844),96)
+    app.screens[0].refresh_hz = 165
+    assert target_rate(app) == 55.0
+    app.state.draft = creation_defaults(1)
+    assert target_rate(app) == 60.0
+    assert !media_playing(app,false)
+    app.state.applied = app.state.draft
+    app.state.draft = defaults()
+    app.hidden = true
+    app.state.resume = true
+    for s in app.screens {
+        app.walls.surfaces.push(Surface { hwnd: 0, screen: s, gaze: motion(), fresh: true })
+    }
+    assert media_playing(app,false)
+    assert target_rate(app) == 60.0
+}
+
 test "minor wake-up jitter does not move the next frame" {
     assert next_deadline(0, 500, 100) == 600
     assert next_deadline(600, 603, 100) == 700
@@ -62,8 +89,8 @@ test "minor wake-up jitter does not move the next frame" {
 // quality. Only step down after sustained misses. Restore full detail on
 // the next scene, size or output change, never oscillate during a shot.
 @derive(Copy)
-priv struct Pace { key: i64, level: i32, late: i32, samples: i32 }
-priv fn pace() -> Pace { Pace { key: -1, level: 0, late: 0, samples: 0 } }
+priv struct Pace { key: i64, level: i32, late: i32, samples: i32, fraction: f64 }
+priv fn pace() -> Pace { Pace { key: -1, level: 0, late: 0, samples: 0, fraction: 0.0 } }
 priv fn tune(mut p: Pace, cost: f64, budget: f64) {
     if p.level >= 3 { return }
     if cost > budget * 0.94 { p.late += 1 }
@@ -94,17 +121,62 @@ priv fn live_scale(w: i32, h: i32, level: i32) -> (i32, i32) {
 priv fn live_detail(size: i32, level: i32) -> i32 {
     if level == 0 { size } else { std.num.max(size, if level == 1 { 69 } else { 80 }) }
 }
-priv fn idle_ms(slot: Job, lib: Library) -> u32 {
-    let o = slot.choice
-    if o.scene != CREATED || o.effect != 0 { return 50 }
-    for item in lib.imports {
-        if item.id != o.media || item.image.duration <= 0 { continue }
-        let index = timeline(item.image.ends, item.image.duration, slot.gaze.time)
-        let now = ((slot.gaze.time * 1000.0).to_i64() % item.image.duration.to_i64()).to_i32()
-        let remaining = item.image.ends[index.to_u64()] - now
-        return std.num.clamp(remaining * 100 / o.speed, 1, 50).to_u32()
+
+// Advance media by the time between scheduled presentations. Measuring at
+// the start of each loop includes variation in the preceding desktop copy.
+// Catch up in whole ticks, carrying the fraction to the next frame. A
+// single late copy must not permanently shift the GIF sampling phase.
+priv fn media_delta(mut p: Pace, previous: u64, start: u64, hz: f64) -> f64 {
+    if previous == 0 { p.fraction = 0.0 }
+    if previous == 0 || start <= previous { return 1.0 / 60.0 }
+    let elapsed = (start - previous).to_f64() * 60.0 / hz
+    p.fraction += std.num.clamp(elapsed - 1.0, 0.0, 5.0)
+    let extra = std.f64.floor(p.fraction + 0.5)
+    p.fraction -= extra
+    (1.0 + extra) / 60.0
+}
+
+// GIF delays are quantised to 10 ms. Sampling the centre of each display
+// interval visits all frames of a 20/10/20 ms pattern at its original speed.
+priv fn first_delta(o: Options, time: f64, dt: f64) -> f64 {
+    if o.scene != CREATED || dt == 0.0 { return dt }
+    if time == 0.0 { return 0.5 / 60.0 }
+    // Explorer can block on the first copies as a new wallpaper attaches.
+    // Keep the opening frames in order instead of skipping ahead on return.
+    if time < 0.25 { return std.num.min(dt, 1.0 / 60.0) }
+    dt
+}
+
+test "GIF sampling handles both centisecond patterns across loop boundaries" {
+    let o = creation_defaults(1)
+    let p = pace()
+    for ends in [[20i32,30,50], [10i32,30,50], [20i32,40,50]] {
+        let m = motion()
+        m.time = 0.0
+        for i in 0i32..600 {
+            let dt = media_delta(mut p, 1000000, 1000000 + 1500 * (i % 7).to_u64(), 1000000.0)
+            advance(mut m, first_delta(o,m.time,dt), 100, 0.0, 0.0)
+            assert timeline(ends,50,m.time) == i % 3
+        }
     }
-    50
+    assert media_delta(mut p,100,150,1000.0) == 0.05
+}
+
+test "slow desktop attachment keeps the opening GIF frames in sequence" {
+    let o = creation_defaults(1)
+    let p = pace()
+    let m = motion()
+    m.time = 0.0
+    let i = 0i32
+    // Measured gaps between each preceding deadline and the next render,
+    // including the 52.8 ms and 28.4 ms waits on the new desktop surfaces.
+    for gap in [0u64,117212,141497,138132,528402,283802,157396,128371,124565,98675] {
+        let dt = media_delta(mut p,1000000,1000000 + gap,10000000.0)
+        let step = first_delta(o,m.time,dt)
+        advance(mut m,step,100,0.0,0.0)
+        assert timeline([20,30,50],50,m.time) == i % 3
+        i += 1
+    }
 }
 
 test "isolated stalls preserve detail and sustained overload steps down once" {

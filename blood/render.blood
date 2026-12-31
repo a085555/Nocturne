@@ -112,11 +112,15 @@ priv fn mark_role(mut pixels: [u32], grid: Grid, x: i32, y: i32, letter: u8, col
 
 @overflow(wrap)
 priv fn stamp(mut pixels: [u32], grid: Grid, x: i32, y: i32, letter: u8, color: i32, glow: i32) {
-    let ink = color.to_u32()
-    let lift = glow.to_u32()
+    let base = ((y * grid.ch + (grid.height - grid.rows * grid.ch) / 2) * grid.width + x * grid.cw + (grid.width - grid.cols * grid.cw) / 2).to_u64()
+    stamp_at(mut pixels, grid, base, letter, color.to_u32(), glow.to_u32())
+}
+
+@overflow(wrap)
+priv fn stamp_at(mut pixels: [u32], grid: Grid, start: u64, letter: u8, ink: u32, lift: u32) {
+    let base = start
     let rb = ink & 0xff00ff
     let green = ink & 0xff00
-    let base = ((y * grid.ch + (grid.height - grid.rows * grid.ch) / 2) * grid.width + x * grid.cw + (grid.width - grid.cols * grid.cw) / 2).to_u64()
     let k = letter.to_u64() * grid.cw.to_u64() * grid.ch.to_u64()
     for row in 0..grid.ch {
         for col in 0..grid.cw {
@@ -186,6 +190,11 @@ priv fn paint(mut f: Frame, lib: Library, scene: i32, m: Motion, palette: i32, z
     artwork(mut f, lib, o, m, zoom, 0)
 }
 
+priv fn set_ink(mut grid: Grid, o: Options) {
+    grid.tint = if o.palette == 7 { o.custom.to_u32() | 0x1000000 } else { tint(o.palette) }
+    grid.scope_id = o.target_area
+}
+
 priv fn artwork(mut f: Frame, lib: Library, o: Options, m: Motion, zoom: f64, frame_id: i32) needs { Art } {
     let scene = o.scene
     let fit = match scene {
@@ -198,8 +207,7 @@ priv fn artwork(mut f: Frame, lib: Library, o: Options, m: Motion, zoom: f64, fr
     if scene == 3 || scene == 5 { unit *= 0.93 }
     f.grid.sx = f.grid.cw.to_f64() / unit
     f.grid.sy = f.grid.ch.to_f64() / unit
-    f.grid.tint = if o.palette == 7 { o.custom.to_u32() | 0x1000000 } else { tint(o.palette) }
-    f.grid.scope_id = o.target_area
+    set_ink(mut f.grid, o)
     for k in 0..f.pixels.len() { f.pixels[k] = 0 }
     match scene {
         0 => eye(mut f.pixels, f.grid, m),

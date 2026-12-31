@@ -15,6 +15,37 @@ priv fn editor_failed(mut log: str, stage: str) -> bool {
     false
 }
 
+// Compare every pixel, including padding and the last partial band. Reuse
+// dirty surfaces while switching frame, style, palette and framing.
+priv fn check_media_rows(lib: Library, o: Options) -> bool needs { Art, std.tasks.Tasks } {
+    let jobs: Vec<Job> = [job(lib, 853, 479, 65), job(lib, 437, 811, 135), job(lib, 321, 257, 40)]
+    for effect in 0i32..6 {
+        for k in 0..jobs.len() {
+            let choice = o
+            choice.effect = effect
+            choice.palette = if k == 1 { 7 } else { k.to_i32() }
+            choice.target_area = k.to_i32()
+            choice.crop.style = ((effect + k.to_i32()) % 5).to_i8()
+            choice.crop.fill = effect % 2 == 0
+            let m = motion()
+            m.time = if effect % 2 == 0 { 0.018 } else { 0.09 }
+            advance(mut m, 0.016, 100, 0.8 - k.to_f64(), -0.3)
+            queue(mut jobs[k], choice, m, true)
+            for p in 0..jobs[k].frame.pixels.len() { jobs[k].frame.pixels[p] = 0xff123456 }
+        }
+        render_jobs(mut jobs,lib)
+        for j in jobs {
+            let grid = j.frame.grid
+            let expected = frame(lib, grid.width, grid.height, grid.ch)
+            let index = frame_at(lib, j.choice, j.gaze.time)
+            if !j.ready || j.cached != index { return false }
+            artwork(mut expected, lib, j.choice, j.gaze, 1.0, index)
+            if expected.pixels != j.frame.pixels { return false }
+        }
+    }
+    true
+}
+
 // Independent output jobs should respond to their own cursor at a shared
 // instant. A snapshot must match that instant, including the selected GIF frame.
 priv fn check_depth_outputs(lib: Library, o: Options) -> bool needs { Art, std.tasks.Tasks } {
@@ -76,6 +107,8 @@ priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool ne
         return editor_failed(mut log, "import")
     }
     if app.state.draft.effect != 5 || checked_hit(app,70,n) != 70 { return editor_failed(mut log, "depth default") }
+    if !check_media_rows(lib, app.state.draft) { return editor_failed(mut log, "parallel media pixels") }
+    log.push("media_rows=true\n")
     if !check_depth_outputs(lib, app.state.draft) { return editor_failed(mut log, "depth cursor or frozen export") }
     click(mut app, lib, 66, center)
     click(mut app, lib, 70, center)
@@ -122,7 +155,7 @@ priv fn editor_check(mut app: Studio, mut lib: Library, mut log: str) -> bool ne
         app.state.draft.crop.style < 0 { return editor_failed(mut log, "paused source") }
     click(mut app, lib, 74, center)
     click(mut app, lib, 12, center)
-    prepare_preview(mut app, lib, mut slots[0], 0.08, center)
+    for _ in 0..4 { prepare_preview(mut app, lib, mut slots[0], 1.0 / 60.0, center) }
     render_jobs(mut slots, lib)
     if app.state.paused || slots[0].cached != 1 || slots[0].choice.crop.style < 0 ||
         signature(slots[0].frame.pixels) == 0 { return editor_failed(mut log, "resume ASCII") }
