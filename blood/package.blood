@@ -1,6 +1,6 @@
 Package {
     name: "nocturne"
-    version: "0.5.0"
+    version: "0.5.1"
     entry: "nocturne.main"
     ffi: Ffi {
         symbols: [

@@ -76,7 +76,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | `--settings-test` | Samples the performance panel and checks GitHub release metadata through the worker without installing or changing a user profile. |
 | `--verify-signature` | Checks the running public build against its embedded version and key. Returns 9 for an invalid signature. |
 | `--check-github` | Checks stable and preview metadata and validates the current stable asset in memory. Writes `release-check.txt`. |
-| `--profile-test "image-or-animation"` | Exercises migration, a full local backup, source decoding, restore, undo and incomplete backup handling in a new scratch directory. |
+| `--profile-test "image-or-animation"` | Exercises migration, a full local backup, source decoding, updater cleanup, archived profile restore, undo and incomplete backup handling in a new scratch directory. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |
 | `--benchmark` or `--4k` | Scene render times at 1080p or 4K with 65% character size, three warm-up frames and 40 measured frames per scene. |
 | `--capture` | Raw 1600 × 900 BGRA reference frames. The Personal edition also captures the private scene. |

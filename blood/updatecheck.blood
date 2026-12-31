@@ -1,6 +1,6 @@
 namespace nocturne
 
-priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO, std.sys.Fs } fails { std.sys.IoError } {
+priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO, Win, Swap, Signature, std.sys.Fs } fails { std.sys.IoError } {
     let folder = "Nocturne-check-${ticks()}"
     if Storage.mkdir(std.sys.utf8_to_utf16_nul(folder),0) == 0 { return false }
     let path = "$folder\\Nocturne-Blood.profile.ini"
@@ -34,6 +34,13 @@ priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO,
     let clean = encode(initial())
     if !restore_profile(path,clean,"backup")? || decode(profile_text(path),25) != state { return false }
     if !restore_profile(path,backup,"undo")? || profile_text(path) != clean { return false }
+    std.sys.Fs.write_atomic("$path.before.ini",data)?
+    std.sys.Fs.write_atomic("$exe.install.exe","unrelated file")?
+    std.sys.Fs.write_atomic("$exe.pending","unrelated download")?
+    if !tidy_update(exe,path,true) || file_stamp("$path.before.ini") != 0 { return false }
+    if profile_text("$exe.install.exe") != "unrelated file" || profile_text("$exe.pending") != "unrelated download" { return false }
+    if !restore_profile(path,clean,"before")? || profile_text(path) != data { return false }
+    if !restore_profile(path,data,"undo")? || profile_text(path) != clean { return false }
     std.sys.Fs.write_atomic("$path.before.ini","Format=3\n")?
     if restore_profile(path,clean,"before")? || profile_text(path) != clean { return false }
     if archive_profile(path,data.replace(source,"$folder\\missing.png"),ticks()) ?? false { return false }
@@ -41,7 +48,8 @@ priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO,
 }
 
 priv fn update_controls(mut app: Studio,lib: Library) -> bool needs { Win, Login, Shell } {
-    let actions = [500i32,514,514,502,503,509]
+    app.hub.pending = "blood-v99.0.1"
+    let actions = [500i32,514,514,502,503,509,500,523,540,523,541,525]
     for id in actions {
         let p = centre(hub_rect(app,id))
         if hit(app,p.x,p.y,25) != id { return false }
@@ -50,6 +58,13 @@ priv fn update_controls(mut app: Studio,lib: Library) -> bool needs { Win, Login
         let _ = Win.post(app.hwnd,514,0,at)
         events(mut app,lib)
         if id == 500 && app.hub.page != 1 { return false }
+        if id == 523 && app.hub.confirm != 523 { return false }
+        if id == 540 && (app.hub.confirm != 0 || app.hub.request != 0) { return false }
+        if id == 541 {
+            if !app.hub.preparing || app.hub.request != 523 || app.hub.confirm != 0 { return false }
+            app.hub.pending = ""
+            report_restart(mut app.hub,true,"Installed")
+        }
         if id == 502 && app.hub.page != 2 { return false }
         if id == 503 && app.hub.page != 3 { return false }
     }
@@ -89,4 +104,34 @@ test "GitHub assets must match the public filename, digest, channel and state" {
         let entry = release_feed(rejected.view_of(),false) ?? no_release()
         assert entry.tag.is_empty()
     }
+}
+
+test "restart confirmation locks repeated clicks and stays visible after relaunch" {
+    let app = check_studio(box(0,0,1024,720),96)
+    app.hub.pending = "blood-v99.0.0"
+    hub_action(mut app,500)
+    hub_action(mut app,523)
+    assert app.hub.confirm == 523 && app.hub.request == 0
+    let p = centre(hub_rect(app,541))
+    assert hit(app,p.x,p.y,25) == 541
+    hub_action(mut app,541)
+    assert app.hub.preparing && app.hub.request == 523
+    assert hit(app,p.x,p.y,25) == 0
+    hub_action(mut app,520)
+    assert app.hub.request == 523
+    report_restart(mut app.hub,true,"Installed")
+    assert app.hub.receipt == 1 && app.hub.page == 1 && app.hub.timer > 60.0
+    assert hub_rect(app,525).w > 0 && hub_rect(app,523).w == 0
+    app.hub.previous = "blood-v0.4.3"
+    app.hub.cleanup = 8
+    assert hub_rect(app,524).w == 0
+    app.hub.cleanup = 0
+    assert hub_rect(app,524).w > 0
+    hub_action(mut app,525)
+    assert app.hub.receipt == 0 && app.hub.page == 0
+    app.hub.prefs.install = true
+    report_restart(mut app.hub,false,"Cannot save settings")
+    assert app.hub.receipt < 0 && !app.hub.prefs.install && app.hub.page == 1
+    assert hub_rect(app,525).w == 0 && hub_rect(app,523).w > 0
+    assert release_label("blood-v0.5.0") == "v0.5.0"
 }

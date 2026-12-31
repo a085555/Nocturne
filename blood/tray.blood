@@ -20,7 +20,7 @@ priv fn tray(hwnd: u64, action: u32) -> bool needs { Shell, Win } {
     data.push_u32_le(TRAY_EVENT)
     data.push_u32_le(0)
     data.push_u64_le(Win.icon(Win.module(0), 1))
-    data.push_str("Nocturne / Blood")
+    data.push_str("Nocturne Blood ${release_label(BLOOD_TAG)}")
     while data.len() < 104 { data.push_byte(0) }
     Shell.notify(action, data) != 0
 }

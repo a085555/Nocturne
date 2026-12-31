@@ -1,0 +1,72 @@
+namespace nocturne
+
+// The portable folder belongs to the user. Only touch exact updater names
+// alongside this executable. Never follow junctions into another directory.
+priv fn plain_folder(path: str) -> bool needs { Storage } {
+    let data: Vec<u32> = Vec.filled(9,0)
+    Storage.attributes(std.sys.utf8_to_utf16_nul(path),0,mut data) != 0 &&
+        (data[0] & 0x410) == 0x10
+}
+priv fn update_storage(file: str, create: bool) -> str needs { Storage } {
+    let root = "${folder_for(file)}Nocturne Backups"
+    let folder = "$root\\Updates"
+    if create { let _ = Storage.mkdir(std.sys.utf8_to_utf16_nul(root),0) }
+    if !plain_folder(root) { return "" }
+    if create { let _ = Storage.mkdir(std.sys.utf8_to_utf16_nul(folder),0) }
+    if !plain_folder(folder) { return "" }
+    "$folder\\${basename(file)}"
+}
+priv fn update_backup(file: str) -> str needs { Storage } {
+    if file_stamp(file) == 0 {
+        let saved = update_storage(file,false)
+        if !saved.is_empty() && file_stamp(saved) > 0 { return saved }
+    }
+    file.clone()
+}
+priv fn previous_file(exe: str) -> str needs { Storage } { update_backup("$exe.previous") }
+
+priv fn remove_artifact(path: str) -> bool needs { Swap, Win } {
+    Swap.remove(std.sys.utf8_to_utf16_nul(path)) != 0 || Win.error() == 2
+}
+priv fn store_rollback(path: str, profile: bool) -> bool needs { Storage, Swap, Signature, std.sys.Fs } {
+    let saved = update_storage(path,true)
+    if saved.is_empty() { return false }
+    if file_stamp(saved) != 0 {
+        if profile {
+            if !valid_snapshot(profile_text(saved)) { return false }
+        } else if verified_file(saved).is_empty() { return false }
+    }
+    Swap.rename(std.sys.utf8_to_utf16_nul(path),std.sys.utf8_to_utf16_nul(saved),9) != 0
+}
+
+// Run from the restarted app. Wait until the helper has finished using
+// .previous and .ready before filing the rollback copy and profile away.
+priv fn tidy_update(exe: str, path: str, keep: bool) -> bool needs { Swap, Win, Storage, Signature, std.sys.Fs } {
+    let helper = "$exe.install.exe"
+    if !verified_file(helper).is_empty() && !remove_artifact(helper) { return false }
+    let ack = profile_text("$exe.ready")
+    if (ack == BLOOD_TAG || ack == "waiting") && !remove_artifact("$exe.ready") { return false }
+    let pending = "$exe.pending"
+    let tag = verified_file(pending)
+    if !tag.is_empty() && release_number(tag,true) <= release_number(BLOOD_TAG,true) {
+        if !remove_artifact(pending) { return false }
+    }
+    let incoming = "$exe.incoming"
+    if !verified_file(incoming).is_empty() && !remove_artifact(incoming) { return false }
+    let old = "$exe.previous"
+    let prior = verified_file(old)
+    if !prior.is_empty() {
+        if !keep || prior == BLOOD_TAG {
+            if !remove_artifact(old) { return false }
+        } else if !store_rollback(old,false) { return false }
+    }
+    if !keep {
+        let saved = update_storage(old,false)
+        if !saved.is_empty() && !verified_file(saved).is_empty() && !remove_artifact(saved) { return false }
+    }
+    let before = "$path.before.ini"
+    if file_stamp(before) != 0 && valid_snapshot(profile_text(before)) {
+        if !store_rollback(before,true) { return false }
+    }
+    true
+}

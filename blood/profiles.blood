@@ -95,7 +95,8 @@ priv fn archive_profile(path: str, data: str, serial: u64) -> bool needs { std.s
 }
 
 priv fn restore_profile(path: str, current: str, which: str) -> bool needs { std.sys.Fs, Storage } fails { std.sys.IoError } {
-    let data = profile_text("$path.$which.ini")
+    let file = if which == "before" { update_backup("$path.before.ini") } else { "$path.$which.ini" }
+    let data = profile_text(file)
     if !valid_snapshot(data) { return false }
     let library = editor(data)
     for item in library.items { if file_stamp(item.path) == 0 { return false } }

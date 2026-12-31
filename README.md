@@ -38,6 +38,8 @@ Open **Settings → Updates** to check GitHub Releases, read the release notes o
 
 The app checks the SHA-256 digest and a Nocturne release signature. Windows may still show a SmartScreen prompt. The first signed version is 0.4.3. After an in-app update, **Roll back** switches to the previous signed build if you kept it. Keep a separate copy of an older unsigned build if you want to return to it manually.
 
+After you confirm **Restart & install**, Nocturne reopens **Settings → Updates** and shows the running version. If an update runs while the studio is hidden, open it from the tray to see the result. Starting with Blood 0.5.1, Nocturne cleans up completed installer files automatically. It stores the pre-update profile and, if **Keep the previous version** is enabled, one signed rollback copy in `Nocturne Backups\Updates` beside the app. A newer pending download stays in place.
+
 Use **Settings → Backups → Back up now** to copy the profile and its source files to **Nocturne Backups** beside the EXE. Keep that folder private. Restoring the latest complete snapshot uses its copies of the artwork. **Undo restore** returns to the previous profile. Updates also save a separate pre-install profile with references to your existing sources. These snapshots use local paths. Keep the folder in place and leave space for each copy.
 
 **Settings → Performance** shows render-loop frames per second, work per frame, process CPU use, working memory and each display’s refresh rate. The frame rate measures the app’s render loop, so it can differ from individual screen refresh rates.

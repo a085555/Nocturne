@@ -19,6 +19,7 @@ priv fn window(r: Rect, full: bool) -> u64 needs { Win } {
     let ex: u32 = if full { 0x80 } else { 0x40000 }
     // SS_OWNERDRAW keeps the stock STATIC control from painting the window title on a disabled client area.
     let hwnd = Win.create(ex, c"STATIC", c"Nocturne - Blood", if full { 0x8000010d } else { 0x8003010d }, r.x, r.y, r.w, r.h, 0, 0, Win.module(0), 0)
+    if !full { let _ = Win.caption(hwnd,std.sys.utf8_to_utf16_nul("Nocturne - Blood ${release_label(BLOOD_TAG)}")) }
     let _ = Win.send(hwnd, 0x80, 1, Win.icon(Win.module(0), 1))
     hwnd
 }

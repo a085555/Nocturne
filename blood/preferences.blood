@@ -13,7 +13,7 @@ priv fn hub_label(app: Studio,id: i32) -> str {
         510 => "Check automatically every six hours", 511 => "Check when Nocturne opens",
         512 => "Download verified updates", 513 => "Install while the studio is hidden",
         514 => "Include beta releases", 515 => "Keep the previous version",
-        520 => "Check now", 521 => "Release notes", 522 => "Download", 523 => "Restart & install", 524 => "Roll back",
+        520 => "Check now", 521 => "Release notes", 522 => "Download", 523 => "Restart & install", 524 => "Roll back", 525 => "Done",
         530 => "Back up now", 531 => "Restore backup", 532 => "Undo restore", 533 => "Open folder", 534 => "Restore profile",
         540 => "Cancel", 541 => if app.hub.confirm == 523 || app.hub.confirm == 524 { "Restart" } else { "Restore" },
         _ => ""
@@ -23,6 +23,7 @@ priv fn hub_rect(app: Studio,id: i32) -> Rect {
     if id == 500 { return box(app.ui.w-228,10,80,32) }
     let r = hub_bounds(app)
     let b = hub_body(app)
+    if app.hub.request == 523 || app.hub.request == 524 { return empty_box() }
     if id == 509 { return box(r.x+r.w-52,r.y+16,34,34) }
     if app.hub.confirm != 0 {
         if id == 540 || id == 541 { return box(b.x+302+(id-540)*150,b.y+188,138,38) }
@@ -33,11 +34,13 @@ priv fn hub_rect(app: Studio,id: i32) -> Rect {
     if id >= 600 && id < 700 { return play_rect(app,id,b) }
     if id >= 501 && id <= 504 { return box(r.x+14,r.y+84+46*(id-501),174,40) }
     if app.hub.page == 1 {
+        if id == 525 && app.hub.receipt == 1 { return box(b.x+b.w-136,b.y+418,136,36) }
         if id == 521 { return box(b.x,b.y+418,134,36) }
         if !app.hub.official || app.hub.busy != 0 { return empty_box() }
         if id >= 510 && id < 516 { return box(b.x,b.y+96+49*(id-510),b.w,48) }
         if id == 520 { return box(b.x+b.w-144,b.y+21,126,38) }
-        if id == 524 && !app.hub.previous.is_empty() { return box(b.x+144,b.y+418,122,36) }
+        if id == 524 && app.hub.cleanup == 0 && !app.hub.previous.is_empty() { return box(b.x+144,b.y+418,122,36) }
+        if app.hub.receipt == 1 { return empty_box() }
         if (id == 523 && !app.hub.pending.is_empty()) ||
             (id == 522 && app.hub.pending.is_empty() && !app.hub.offered.is_empty()) { return box(b.x+b.w-158,b.y+418,158,36) }
     }
@@ -61,6 +64,7 @@ priv fn hub_hit(app: Studio,x: i32,y: i32) -> i32 {
     0
 }
 priv fn hub_action(mut app: Studio,id: i32) {
+    if app.hub.request == 523 || app.hub.request == 524 { return }
     app.dirty = true
     app.ui.press = 0
     app.ui.focus = 0
@@ -69,7 +73,8 @@ priv fn hub_action(mut app: Studio,id: i32) {
         app.edit.sampling = false
         app.hub.page = 1
         app.hub.confirm = 0
-    } else if id == 509 {
+    } else if id == 509 || id == 525 {
+        if app.hub.receipt == 1 { app.hub.receipt = 0 }
         app.hub.player.layout = -1
         app.hub.page = 0
         app.hub.confirm = 0
@@ -78,6 +83,7 @@ priv fn hub_action(mut app: Studio,id: i32) {
         app.hub.confirm = 0
     } else if id == 541 {
         app.hub.request = app.hub.confirm
+        app.hub.preparing = app.hub.confirm == 523 || app.hub.confirm == 524
         app.hub.confirm = 0
     } else if (id >= 501 && id <= 504) || id == 506 {
         app.hub.page = id-500
@@ -85,7 +91,6 @@ priv fn hub_action(mut app: Studio,id: i32) {
     } else if id >= 550 && id <= 560 {
         widget_action(mut app.hub.widget,id)
         app.edit.changed = true
-        app.ui.focus = id
         app.ui.focus = id
     } else if id >= 510 && id <= 515 {
         let p = app.hub.prefs
@@ -98,6 +103,7 @@ priv fn hub_action(mut app: Studio,id: i32) {
             p.beta = !p.beta
             app.hub.offered = ""
             if release_number(app.hub.pending,p.beta) < 0 { app.hub.pending = "" }
+            app.hub.receipt = 0
             app.hub.status = "Channel changed. Check for releases."
         }
         if id == 515 { p.keep = !p.keep }
@@ -142,10 +148,19 @@ priv fn update_panel(dc: u64,app: Studio,b: Rect) needs { Art, Gdi } {
     let p = hub.prefs
     let values = [p.checks,p.startup,p.download,p.install,p.beta,p.keep]
     let next = if !hub.pending.is_empty() { hub.pending.clone() } else { hub.offered.clone() }
-    panel(dc,b.x,b.y,b.w,80,16,PANEL,EDGE)
-    let version = if next.is_empty() { "Nocturne   /   $BLOOD_TAG" } else { "Available   /   $next" }
-    text_at(dc,b.x+18,b.y+15,16,600,WHITE,version,0)
-    text_at(dc,b.x+18,b.y+42,14,400,if hub.pending.is_empty() { MUTED } else { MINT },hub.status,0)
+    let done = hub.receipt == 1
+    let error = hub.receipt < 0
+    let colour = if done { MINT } else if error { ACCENT_HOVER } else { WHITE }
+    let surface = if done { 0x152924u32 } else if error { 0x301e26u32 } else { PANEL }
+    panel(dc,b.x,b.y,b.w,80,16,surface,if done { 0x335b4d } else if error { 0x5d3341 } else { EDGE })
+    let current = release_label(BLOOD_TAG)
+    let version = if done { "Update complete" } else if error { "Update failed    ·    Running $current" }
+        else if next.is_empty() { "Installed    ·    Nocturne Blood $current" }
+        else { "$current    →    ${release_label(next)} available" }
+    let left = if done { b.x+50 } else { b.x+18 }
+    if done { glyph_icon(dc,22,b.x+26,b.y+27,MINT) }
+    text_at(dc,left,b.y+15,16,600,colour,version,0)
+    text_at(dc,left,b.y+42,14,400,if done || error { WHITE } else if hub.pending.is_empty() { MUTED } else { MINT },hub.status,0)
     for i in 0i32..6 {
         let id = 510+i
         let y = b.y+120+49*i
@@ -158,7 +173,7 @@ priv fn update_panel(dc: u64,app: Studio,b: Rect) needs { Art, Gdi } {
         panel(dc,x,y-10,38,21,21,fill,fill)
         panel(dc,x+3+(if on { 17 } else { 0 }),y-7,15,15,15,WHITE,WHITE)
     }
-    for id in 520i32..525 { hub_button(dc,app,id,id == 522 || id == 523 || (id == 520 && next.is_empty())) }
+    for id in 520i32..526 { hub_button(dc,app,id,id == 522 || id == 523 || id == 525 || (id == 520 && next.is_empty() && !done)) }
 }
 priv fn backup_panel(dc: u64,app: Studio,b: Rect) needs { Art, Gdi } {
     let titles = ["Local snapshot","Last complete backup","Before the last update"]
@@ -220,14 +235,19 @@ priv fn draw_hub(studio: Sheet,app: Studio) needs { Art,Gdi,Win } {
     }
     mono(dc,r.x+26,r.y+r.h-44,14,MUTED,BLOOD_TAG,0)
     let close = centre(hub_rect(app,509))
-    glyph_icon(dc,1,close.x,close.y,wash(app,509,MUTED,WHITE))
+    let changing = app.hub.request == 523 || app.hub.request == 524
+    if !changing { glyph_icon(dc,1,close.x,close.y,wash(app,509,MUTED,WHITE)) }
     let title = if app.hub.confirm != 0 { hub_label(app,app.hub.confirm) } else { hub_label(app,500+app.hub.page) }
     text_at(dc,b.x,r.y+23,23,600,WHITE,title,0)
-    if app.hub.confirm != 0 {
+    if changing {
+        let next = if app.hub.request == 523 { app.hub.pending.clone() } else { app.hub.previous.clone() }
+        text_at(dc,b.x,b.y+44,18,600,WHITE,"Restarting with Nocturne Blood ${release_label(next)}…",0)
+        text_at(dc,b.x,b.y+84,15,400,MUTED,"Saving your profile and verifying the app. Nocturne will reopen here.",0)
+    } else if app.hub.confirm != 0 {
         let restart = app.hub.confirm == 523 || app.hub.confirm == 524
         let tag = if app.hub.confirm == 523 { app.hub.pending.clone() } else { app.hub.previous.clone() }
-        let one = if restart { "Restart Nocturne to switch to $tag?" } else { "Replace this profile and reload your library?" }
-        let two = if restart { "Your profile will be saved before restarting." } else { "You can undo this restore. Your original images will stay on disk." }
+        let one = if restart { "Restart Nocturne to switch to ${release_label(tag)}?" } else { "Replace this profile and reload your library?" }
+        let two = if restart { "Your profile will be saved. Nocturne will reopen here with the result." } else { "You can undo this restore. Your original images will stay on disk." }
         text_at(dc,b.x,b.y+44,18,600,WHITE,one,0)
         text_at(dc,b.x,b.y+84,15,400,MUTED,two,0)
         hub_button(dc,app,540,false)

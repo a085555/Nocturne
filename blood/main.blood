@@ -58,7 +58,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             result = provide { std.tasks.PoolTasks } {
                 run(mut lib, mode == "--sign-in" || mode == "--updated-hidden", mode, smoke, mode == "--shell-test", mode == "--gallery-test" || mode == "--settings-test", signal, fixture)?
             }
-            if result == 42 { lib = library() }
+            if result == 42 { lib = library()
+                mode = "" }
         }
         if signal != 0 { let _ = Win.close(signal) }
         result

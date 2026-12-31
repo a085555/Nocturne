@@ -20,6 +20,7 @@ priv fn read_policy(data: str) -> Policy {
 
 priv struct Hub {
     widget: Widget, player: PlayUI
+    receipt: i32, preparing: bool, cleanup: i32
     page: i32, confirm: i32, request: i32, busy: i32, official: bool, reload: bool
     prefs: Policy, status: str, storage: str, pending: str, offered: str, previous: str
     timer: f64, since: f64, backup: bool, undo: bool, before: bool
@@ -27,7 +28,7 @@ priv struct Hub {
 }
 priv fn new_hub(data: str) -> Hub {
     let prefs = read_policy(data)
-    Hub { widget: widget(data), player: play_ui(), page: 0, confirm: 0, request: 0, busy: 0, official: true, reload: false,
+    Hub { widget: widget(data), player: play_ui(), receipt: 0, preparing: false, cleanup: 0, page: 0, confirm: 0, request: 0, busy: 0, official: true, reload: false,
         prefs, status: "Ready to check GitHub", storage: "", pending: "", offered: "", previous: "",
         timer: if prefs.startup { 5.0 } else { 21600.0 }, since: -1.0, backup: false, undo: false, before: false,
         elapsed: 0.0, cpu_time: 0, cpu: 0, ram: 0, frames: 0, fps: 0, cost: 0.0, average: 0 }
@@ -71,7 +72,7 @@ priv fn initialize_hub(mut hub: Hub, exe: str, path: str, public: bool) needs { 
     hub.official = public && verified_file(exe) == BLOOD_TAG
     if !hub.official { hub.status = "Updates require a signed public build." }
     if hub.official {
-        hub.previous = verified_file("$exe.previous")
+        hub.previous = verified_file(previous_file(exe))
         if hub.previous == BLOOD_TAG { hub.previous = "" }
         let tag = verified_file("$exe.pending")
         if release_number(tag,hub.prefs.beta) > release_number(BLOOD_TAG,true) {
@@ -81,7 +82,23 @@ priv fn initialize_hub(mut hub: Hub, exe: str, path: str, public: bool) needs { 
     }
     hub.backup = file_stamp("$path.backup.ini") > 0
     hub.undo = file_stamp("$path.undo.ini") > 0
-    hub.before = file_stamp("$path.before.ini") > 0
+    hub.before = file_stamp(update_backup("$path.before.ini")) > 0
+}
+
+priv fn release_label(tag: str) -> str {
+    if tag.starts_with("blood-v") { tag[6..tag.len()].clone() } else { tag.clone() }
+}
+
+priv fn report_restart(mut hub: Hub, success: bool, message: str) {
+    hub.page = 1
+    hub.request = 0
+    hub.confirm = 0
+    hub.preparing = false
+    hub.receipt = if success { 1 } else { -1 }
+    hub.status = message.clone()
+    // Keep the receipt visible until the user dismisses it or checks again.
+    hub.timer = 21600.0
+    if !success { hub.prefs.install = false }
 }
 
 priv fn service_hub(mut app: Studio, jobs: std.sync.Channel<Maintenance>, results: std.sync.Channel<Outcome>, exe: str, path: str, now: u64, dt: f64) needs { Win, Clock, MediaIO, Swap, Storage, Signature, std.sys.Fs } {
@@ -95,6 +112,7 @@ priv fn service_hub(mut app: Studio, jobs: std.sync.Channel<Maintenance>, result
             app.hub.storage = result.message.clone()
             if result.code == 4 { app.hub.backup = true }
         } else {
+            app.hub.receipt = 0
             app.hub.status = result.message.clone()
             if result.code > 0 { app.hub.since = 0.0 }
             if result.code == 2 || result.code == 3 {
@@ -125,6 +143,7 @@ priv fn service_hub(mut app: Studio, jobs: std.sync.Channel<Maintenance>, result
             if task == 530 { app.hub.storage = "Copying sources and settings…" }
             else {
                 app.hub.timer = 21600.0
+                app.hub.receipt = 0
                 app.hub.status = "Contacting GitHub…"
             }
         }
@@ -139,15 +158,21 @@ priv fn service_hub(mut app: Studio, jobs: std.sync.Channel<Maintenance>, result
         let tag = if rollback { app.hub.previous.clone() } else { app.hub.pending.clone() }
         let data = app_data(app)
         if rollback { app.hub.prefs.install = false }
-        if !tag.is_empty() && (rollback || release_number(tag,prefs.beta) > release_number(BLOOD_TAG,true)) &&
-            (durable("$path.before.ini",data) ?? false) && (durable(path,app_data(app)) ?? false) &&
-            (begin_install(exe,tag,rollback,prefs.keep,app.hidden) ?? false) {
+        if tag.is_empty() || (!rollback && release_number(tag,prefs.beta) <= release_number(BLOOD_TAG,true)) {
+            report_restart(mut app.hub,false,"Check for updates to refresh the download.")
+        } else if !(durable("$path.before.ini",data) ?? false) || !(durable(path,app_data(app)) ?? false) {
+            report_restart(mut app.hub,false,"Could not save your profile. Check space and permissions.")
+        } else if begin_install(exe,tag,rollback,prefs.keep,app.hidden) ?? false {
             app.done = true
+            return
         } else {
-            app.hub.prefs.install = false
-            app.hub.status = "Install blocked. Check the file and folder permissions."
-            app.edit.changed = true
+            let file = if rollback { previous_file(exe) } else { "$exe.pending" }
+            if verified_file(file) != tag {
+                if rollback { app.hub.previous = "" } else { app.hub.pending = "" }
+                report_restart(mut app.hub,false,"File missing or invalid. Check for updates again.")
+            } else { report_restart(mut app.hub,false,"Windows could not start the installer. Check permissions.") }
         }
+        app.edit.changed = true
     }
 }
 
