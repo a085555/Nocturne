@@ -1,0 +1,114 @@
+namespace nocturne
+
+priv extern service Swap {
+    fn launch(@ptr app: [u16], @ptr mut cmd: [u16], process: u64, thread: u64, inherit: i32, flags: u32, env: u64, dir: u64, @ptr startup: [u32], @ptr mut out: [u64]) -> i32 = "CreateProcessW"
+    fn current() -> u32 = "GetCurrentProcessId"
+    fn parent(access: u32, inherit: i32, id: u32) -> u64 = "OpenProcess"
+    fn rename(@ptr from: [u16], @ptr to: [u16], flags: u32) -> i32 = "MoveFileExW"
+    fn remove(@ptr path: [u16]) -> i32 = "DeleteFileW"
+}
+
+// Hold a read-only, non-delete-sharing handle from verification until
+// CreateProcess has opened the same image. Pass a full application path.
+priv fn launch_verified(path: str, tag: str, args: str) -> u64 needs { Swap, MediaIO, Signature, Win } {
+    if tag.is_empty() { return 0 }
+    let name = std.sys.utf8_to_utf16_nul(path)
+    let fd = MediaIO.open(name,0x80000000,1,0,3,0x00200000,0)
+    if fd == std.u64.MAX { return 0 }
+    defer MediaIO.close(fd)
+    let len: u64 = 0
+    if MediaIO.size(fd,mut len) == 0 || len < 1024 || len > UPDATE_LIMIT { return 0 }
+    let data: Vec<u8> = Vec.filled(len,0)
+    let n: u32 = 0
+    if MediaIO.read(fd,mut data,len.to_u32(),mut n,0) == 0 || n.to_u64() != len || signed_tag(data) != tag { return 0 }
+    let cmd = std.sys.utf8_to_utf16_nul("\"$path\" $args")
+    let si: Vec<u32> = Vec.filled(26,0)
+    si[0] = 104
+    let pi: Vec<u64> = Vec.filled(3,0)
+    if Swap.launch(name,mut cmd,0,0,0,0,0,0,si,mut pi) == 0 { return 0 }
+    let _ = Win.close(pi[1])
+    pi[0]
+}
+
+priv fn begin_install(exe: str, tag: str, rollback: bool, keep: bool, hidden: bool) -> bool needs { Swap, Win, MediaIO, std.sys.Fs, Signature } fails { std.sys.IoError } {
+    if verified_file(exe) != BLOOD_TAG || release_number(tag,true) < 0 { return false }
+    let suffix = if rollback { "previous" } else { "pending" }
+    let source = std.sys.Fs.read_regular_bounded_nofollow("$exe.$suffix", UPDATE_LIMIT)?
+    if signed_tag(source.view_of()) != tag || (!rollback && release_number(tag,true) <= release_number(BLOOD_TAG,true)) { return false }
+    let helper = "$exe.install.exe"
+    std.sys.Fs.write_atomic(helper,source.view_of())?
+    let mode = if rollback { "--revert" } else { "--replace" }
+    let child = launch_verified(helper,tag,"$mode ${Swap.current()} ${flag(keep)} ${flag(hidden)}")
+    if child == 0 { return false }
+    let _ = Win.close(child)
+    true
+}
+
+priv fn switch_binary(live: str, data: [u8]) -> bool needs { Swap, Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let temp = "$live.incoming"
+    std.sys.Fs.write_atomic(temp,data)?
+    let staged = std.sys.utf8_to_utf16_nul(temp)
+    let name = std.sys.utf8_to_utf16_nul(live)
+    for _ in 0i32..80 {
+        if Swap.rename(staged,name,9) != 0 { return true }
+        Clock.sleep(100)
+    }
+    false
+}
+
+// A signed copy runs from a fixed sibling path. Neither the destination
+// nor the launch command is ever read from release metadata or an INI.
+priv fn replace_build(helper: str, rollback: bool, pid: u32, keep: bool, hidden: bool) -> u8 needs { Swap, Win, MediaIO, Signature, Clock, std.sys.Fs } fails { std.sys.IoError } {
+    if !helper.ends_with(".install.exe") || pid == 0 || pid == Swap.current() { return 7 }
+    let exe = helper[0..(helper.len()-12)].clone()
+    let parent = Swap.parent(0x100000,0,pid)
+    if parent != 0 {
+        let result = Win.wait(parent,30000)
+        let _ = Win.close(parent)
+        if result != 0 { return 8 }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(helper,UPDATE_LIMIT)?
+    let old = std.sys.Fs.read_regular_bounded_nofollow(exe,UPDATE_LIMIT)?
+    let tag = signed_tag(old.view_of())
+    if tag.is_empty() || signed_tag(bytes.view_of()) != BLOOD_TAG { return 9 }
+    if !rollback && release_number(tag,true) >= release_number(BLOOD_TAG,true) { return 10 }
+    if rollback && verified_file("$exe.previous") != BLOOD_TAG { return 11 }
+    let ack = "$exe.ready"
+    let _ = Swap.remove(std.sys.utf8_to_utf16_nul(ack))
+    let prepared = prepare_swap(exe,old.view_of(),bytes.view_of()) ?? false
+    let ok = false
+    if prepared {
+        let mode = if hidden { "--updated-hidden" } else { "--updated" }
+        let child = launch_verified(exe,BLOOD_TAG,mode)
+        if child != 0 {
+            for _ in 0..300 {
+                if Win.wait(child,100) == 0 { break }
+                if profile_text(ack) == BLOOD_TAG && Win.wait(child,1400) == 258 {
+                    ok = true
+                    break
+                }
+            }
+            if !ok && Win.wait(child,0) == 258 {
+                // Never terminate a live desktop or replace a locked image.
+                let _ = Win.close(child)
+                return 12
+            }
+            let _ = Win.close(child)
+        }
+    }
+    let _ = Swap.remove(std.sys.utf8_to_utf16_nul(ack))
+    if ok {
+        if !keep { let _ = Swap.remove(std.sys.utf8_to_utf16_nul("$exe.previous")) }
+        if !rollback { let _ = Swap.remove(std.sys.utf8_to_utf16_nul("$exe.pending")) }
+        return 0
+    }
+    if prepared && !switch_binary(exe,old.view_of())? { return 13 }
+    let process = launch_verified(exe,tag,"--recovered")
+    if process != 0 { let _ = Win.close(process) }
+    14
+}
+
+priv fn prepare_swap(exe: str, old: [u8], next: [u8]) -> bool needs { Swap, Clock, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("$exe.previous",old)?
+    switch_binary(exe,next)?
+}

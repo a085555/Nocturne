@@ -97,10 +97,12 @@ priv fn mouse_down(mut app: Studio, lib: Library, msg: Message) needs { Win, She
     let y = (cursor.y-app.bounds.y)*app.ui.h/app.bounds.h
     if app.ui.edit_value != 0 { commit_number(mut app) }
     let id = hit(app,x,y,count(lib))
-    if app.edit.removing != 0 {
+    if app.edit.removing != 0 || app.hub.page != 0 {
         // Never pass a backdrop click through to a control underneath.
         if id == 0 {
-            if !in_box(removal_bounds(app),x,y) { finish_removal(mut app,false) }
+            if app.hub.page != 0 {
+                if !in_box(hub_bounds(app),x,y) { hub_action(mut app,509) }
+            } else if !in_box(removal_bounds(app),x,y) { finish_removal(mut app,false) }
         } else {
             app.ui.focus = id
             app.ui.press = id
@@ -158,12 +160,12 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                 continue
             }
             if msg.id == 256 {
-                if app.edit.removing != 0 && (msg.lp & 0x40000000) != 0 { continue }
+                if (app.edit.removing != 0 || app.hub.page != 0) && (msg.lp & 0x40000000) != 0 { continue }
                 keyboard(mut app,lib,msg.wp)
                 continue
             }
             if msg.id == 522 && main {
-                if app.edit.removing != 0 { continue }
+                if app.edit.removing != 0 || app.hub.page != 0 { continue }
                 let way = if ((msg.wp >> 16) & 32768) == 0 { -1 } else { 1 }
                 if app.ui.menu { monitor_step(mut app,way) }
                 else if !app.edit.picker && !app.edit.canvas.open && page_count(app.edit,count(lib)) > 1 {
@@ -187,11 +189,11 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
             }
             if msg.id == 533 || msg.id == 31 {
                 app.held = 0
-                if app.edit.removing != 0 { app.ui.press = 0
+                if app.edit.removing != 0 || app.hub.page != 0 { app.ui.press = 0
                     app.dirty = true }
             }
             if msg.id == 514 {
-                if app.edit.removing != 0 {
+                if app.edit.removing != 0 || app.hub.page != 0 {
                     let x = (msg.lp & 65535).to_i32()*app.ui.w/app.bounds.w
                     let y = ((msg.lp >> 16) & 65535).to_i32()*app.ui.h/app.bounds.h
                     let id = hit(app,x,y,count(lib))

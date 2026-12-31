@@ -1,0 +1,108 @@
+namespace nocturne
+
+priv shareable extern service Storage {
+    fn attributes(@ptr path: [u16], level: i32, @ptr mut data: [u32]) -> i32 = "GetFileAttributesExW"
+    fn mkdir(@ptr path: [u16], security: u64) -> i32 = "CreateDirectoryW"
+    fn open(hwnd: u64, verb: u64, @ptr target: [u16], args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+}
+
+priv fn folder_for(exe: str) -> str { exe[0..(exe.len()-basename(exe).len())].clone() }
+priv fn profile_name(exe: str, personal: bool) -> str {
+    if personal { "${exe[0..(exe.len()-4)]}.ini" } else { "${folder_for(exe)}Nocturne-Blood.profile.ini" }
+}
+
+priv fn file_stamp(path: str) -> u64 needs { Storage } {
+    let data: Vec<u32> = Vec.filled(9,0)
+    if Storage.attributes(std.sys.utf8_to_utf16_nul(path),0,mut data) == 0 { return 0 }
+    (data[6].to_u64() << 32) | data[5].to_u64()
+}
+
+// Only consider the public edition. Never rename or change a legacy INI.
+priv fn legacy_name(exe: str) -> str needs { Storage } {
+    let exact = "${exe[0..(exe.len()-4)]}.ini"
+    if file_stamp(exact) > 0 { return exact }
+    let root = folder_for(exe)
+    let best = "${root}Nocturne-Blood.ini"
+    let time = file_stamp(best)
+    for i in 1i32..100 {
+        let candidate = "${root}Nocturne-Blood ($i).ini"
+        let stamp = file_stamp(candidate)
+        if stamp > time {
+            time = stamp
+            best = candidate.clone()
+        }
+    }
+    best
+}
+
+priv fn profile_text(path: str) -> str needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_regular_bounded(path,33554432) ?? std.bytes.Bytes.new()
+    data.to_str() ?? ""
+}
+
+priv fn durable(path: str, data: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if data.is_empty() || data.len() > 33554432 { return false }
+    std.sys.Fs.write_atomic(path,data)?
+    true
+}
+
+priv fn valid_snapshot(text: str) -> bool {
+    if !text.starts_with("Format=3\n") || !text.ends_with("\n") || !text.contains("\nScene=") ||
+        !text.contains("\nPaused=") || !text.contains("\nResume=") { return false }
+    let s = decode(text,25)
+    let e = editor(text)
+    let rows: u64 = 0
+    for line in text.lines() { if line.starts_with("Art\t") { rows += 1 } }
+    rows == e.items.len() && (s.draft.scene != CREATED || find_art(e,s.draft.media) >= 0) &&
+        (!s.resume || s.applied.scene != CREATED || find_art(e,s.applied.media) >= 0)
+}
+
+// The pointer to a new snapshot is published only once every source is
+// copied. Previous and interrupted copies are never used as scratch space.
+priv fn archive_profile(path: str, data: str, serial: u64) -> bool needs { std.sys.Fs, Storage } fails { std.sys.IoError } {
+    if !valid_snapshot(data) { return false }
+    let root = "${folder_for(path)}Nocturne Backups"
+    let _ = Storage.mkdir(std.sys.utf8_to_utf16_nul(root),0)
+    let folder = "$root\\Snapshot-$serial"
+    if Storage.mkdir(std.sys.utf8_to_utf16_nul(folder),0) == 0 { return false }
+    let backup = ""
+    for line in data.lines() {
+        if !line.starts_with("Art\t") {
+            backup.push("$line\n")
+            continue
+        }
+        let cells = line.split("\t")
+        if cells.len() < 15 { return false }
+        let source = cells[13]
+        let name = basename(source)
+        if name.is_empty() || name.contains(":") || name == "." || name == ".." { return false }
+        let id = number(cells[1],0,0,1000000000)
+        let dest = "$folder\\$id-$name"
+        let bytes = std.sys.Fs.read_regular_bounded(source,67108864)?
+        if bytes.len() == 0 { return false }
+        std.sys.Fs.write_atomic(dest,bytes.view_of())?
+        for k in 0..cells.len() {
+            if k > 0 { backup.push("\t") }
+            if k == 13 { backup.push(dest) } else { backup.push(cells[k]) }
+        }
+        backup.push("\n")
+    }
+    if !valid_snapshot(backup) || !durable("$folder\\profile.ini",backup)? { return false }
+    durable("$path.backup.ini",backup)?
+}
+
+priv fn restore_profile(path: str, current: str, which: str) -> bool needs { std.sys.Fs, Storage } fails { std.sys.IoError } {
+    let data = profile_text("$path.$which.ini")
+    if !valid_snapshot(data) { return false }
+    let library = editor(data)
+    for item in library.items { if file_stamp(item.path) == 0 { return false } }
+    if !durable("$path.undo.ini",current)? { return false }
+    durable(path,data)?
+}
+
+test "a numbered download shares the profile but Personal is isolated" {
+    assert profile_name("C:\\Nocturne-Blood (12).exe",false) == profile_name("C:\\Nocturne-Blood.exe",false)
+    assert profile_name("C:\\Nocturne-Blood-Personal.exe",true) != profile_name("C:\\Nocturne-Blood.exe",false)
+    assert valid_snapshot(encode(initial()))
+    assert !valid_snapshot("Format=3\nScene=0\n")
+}

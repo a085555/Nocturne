@@ -35,7 +35,7 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
     let resized = ow != slot.frame.grid.width || oh != slot.frame.grid.height || prev_ch != slot.frame.grid.ch
     // Hold the preview for confirmation. The independent wallpaper jobs
     // keep playing, and a stationary dialog needs no continuous repaint.
-    let moving = !app.state.paused && app.edit.removing == 0
+    let moving = !app.state.paused && app.edit.removing == 0 && (app.hub.page == 0 || app.hub.page == 3)
     let rerender = !slot.ready || resized || slot.choice != o || slot.gaze.time != app.gaze.time || moving
     let switched = slot.choice.scene != o.scene || (o.scene == CREATED && slot.choice.media != o.media)
     if switched && slot.ready && !app.ui.reduced && !big { slot.fade_until = app.ui.elapsed + SCENE_FADE }
@@ -181,7 +181,9 @@ priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images
         view.mix = []
         return
     }
-    let chrome = app.dirty || app.sliders_dirty || app.edit.removing != 0
+    // Sample the renderer behind Performance without repainting a stationary dialog.
+    if app.hub.page == 3 && !app.dirty && !app.repaint { return }
+    let chrome = app.dirty || app.sliders_dirty || app.edit.removing != 0 || app.hub.page != 0
     if chrome { draw_workspace(studio, images, app) }
     fit_view(mut view, app, f)
     mix_preview(mut view, app, f)
@@ -197,6 +199,7 @@ priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images
     }
     if chrome { merge_preview(studio, view) }
     if app.edit.removing != 0 { removal_prompt(studio, app) }
+    if app.hub.page != 0 { draw_hub(studio,app) }
 }
 
 priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet, _personal: bool) needs { Win, Gdi } {
@@ -217,7 +220,7 @@ priv fn show_preview(mut app: Studio, f: Frame, view: Viewport, studio: Sheet, _
         let _ = Win.free(app.full, dc)
     } else {
         let dc = Win.dc(app.hwnd)
-        if app.dirty || app.sliders_dirty || app.edit.removing != 0 {
+        if app.dirty || app.sliders_dirty || app.edit.removing != 0 || app.hub.page != 0 {
             let _ = Gdi.blit(dc, 0, 0, studio.w, studio.h, studio.dc, 0, 0, 0xcc0020)
         } else {
             let _ = Gdi.blit(dc, view.left, view.top, view.tile.w, view.tile.h, view.tile.dc, 0, 0, 0xcc0020)

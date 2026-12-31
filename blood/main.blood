@@ -1,7 +1,7 @@
 namespace nocturne
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, Art, Assets, Clock, Win, Gdi, Login, Shell, MediaIO, PickerIO, ExportIO } {
+    provide { std.sys.Host, Art, Assets, Clock, Win, Gdi, Login, Shell, MediaIO, PickerIO, ExportIO, Storage, Signature, ReleaseHttp, Swap, Activity } {
         let _ = Win.dpi(-4)
         let token: u64 = 0
         let cfg = GdiInput { version: 1, debug_fn: 0, no_thread: 0, no_codecs: 0 }
@@ -9,10 +9,29 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         defer Art.finish(token)
         let args = std.os.args()
         let mode = if args.len() > 0 { args[0].clone() } else { "" }
+        if mode == "--replace" || mode == "--revert" {
+            if args.len() != 4 { return 7 }
+            return replace_build(executable(),mode == "--revert",number(args[1],0,0,2147483647).to_u32(),args[2] == "True",args[3] == "True")?
+        }
+        if mode == "--verify-signature" { return if verified_file(executable()) == BLOOD_TAG { 0 } else { 9 } }
+        if mode == "--profile-test" {
+            if args.len() != 2 { return 16 }
+            return if profile_probe(args[1])? { 0 } else { 16 }
+        }
+        if mode == "--check-github" {
+            let info = github(false)
+            let preview = github(true)
+            if info.tag.is_empty() || preview.tag.is_empty() { return 15 }
+            let bytes = fetch_release("/a085555/Nocturne/releases/download/${info.tag}/Nocturne-Blood.exe",true)
+            if bytes.len() != info.size || std.enc.hex_32(std.crypto.sha256(bytes.view_of())) != info.hash { return 17 }
+            if release_number(info.tag,false) >= release_number("blood-v0.4.3",false) && signed_tag(bytes.view_of()) != info.tag { return 18 }
+            std.sys.Fs.write_atomic("release-check.txt","stable=${info.tag}\npreview=${preview.tag}\ndigest=${info.hash}\n")?
+            return 0
+        }
         let smoke = mode == "--smoke" || mode == "--shell-test"
         let bench = mode == "--capture" || mode == "--4k" || mode == "--benchmark"
         let signal: u64 = 0
-        if !bench && !smoke && mode != "--gallery-test" && mode != "--verify" && mode != "--outputs" {
+        if !bench && !smoke && mode != "--gallery-test" && mode != "--settings-test" && mode != "--verify" && mode != "--outputs" {
             signal = Win.event(0, 0, 0, c"Local\\Nocturne-Blood")
             if signal != 0 && Win.error() == 183 {
                 let _ = Win.signal(signal)
@@ -33,8 +52,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             measure(lib, mode == "--capture", mode == "--4k")?
             return 0
         }
-        let result = provide { std.tasks.PoolTasks } {
-            run(move lib, mode == "--sign-in", smoke, mode == "--shell-test", mode == "--gallery-test", signal, if (smoke || mode == "--gallery-test") && args.len() > 1 { args[1].clone() } else { "" })?
+        let fixture = if (smoke || mode == "--gallery-test") && args.len() > 1 { args[1].clone() } else { "" }
+        let result: u8 = 42
+        while result == 42 {
+            result = provide { std.tasks.PoolTasks } {
+                run(mut lib, mode == "--sign-in" || mode == "--updated-hidden", mode, smoke, mode == "--shell-test", mode == "--gallery-test" || mode == "--settings-test", signal, fixture)?
+            }
+            if result == 42 { lib = library() }
         }
         if signal != 0 { let _ = Win.close(signal) }
         result

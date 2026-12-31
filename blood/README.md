@@ -8,7 +8,7 @@ Keep `Nocturne-Blood.exe` in a writable directory. Open it, choose a scene and m
 
 - Use **F11** for a full-screen preview, **Esc** to return and **Space** to pause or resume. Arrow keys cycle through scenes. Number keys select a card on the current page.
 - Close the gallery while a wallpaper is applied to keep it running. Click the eye in the notification area to reopen it. Right-click for scene selection, pause, stop and exit.
-- **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in `Nocturne-Blood.ini` beside the executable. The classic app keeps its own settings.
+- **Exit** preserves the last applied wallpaper. **Stop wallpaper** prevents it from returning next time. Preview and applied settings are stored separately in `Nocturne-Blood.profile.ini` beside the executable. The classic app keeps its own settings.
 - **Start with Windows** is optional. It registers the current executable with the current user's Run key as `Nocturne Blood` and passes `--sign-in`. Turn it off before moving the file. With a saved wallpaper the app starts in the tray, otherwise the gallery opens.
 
 ## Workspace
@@ -53,6 +53,14 @@ The output is `dist\Nocturne-Blood.exe`. The build script compiles the Blood pac
 
 The optional `-Clip` parameter uses FFmpeg at build time to read a local clip. The packer takes the first 94 silent frames at 30 fps, separates luminance from red detail and embeds the compressed result in a separate Personal executable. The additional scene is tuned for a specific eye animation. Keep the source clip, local frame data and Personal build private.
 
+## Public release signatures
+
+Ordinary source builds stay unsigned and do not auto-update. The maintainer runs `tools/Sign-Release.ps1` on the freshly packaged public build, then tests those exact bytes. This requires the existing non-exportable Windows user key for the public key pinned in `trust.blood`. Losing the key requires a manual distribution of a new trust root.
+
+The PE overlay contains the 16-byte ASCII marker `Nocturne:Blood:1`, a 32-byte space-padded release tag and a 64-byte ECDSA P-256 signature (P1363) over the SHA-256 hash of everything before the signature. The app checks the GitHub asset digest over the entire EXE separately. This provides app-level verification. The EXE has no Authenticode certificate.
+
+Signed builds use WinHTTP and GitHub Releases. The application and wallpaper work offline. See [updates and recovery](../README.md#updates-and-recovery) for settings and local files.
+
 ## Verification
 
 Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and check the exit code. The modes write their output to the working directory.
@@ -63,6 +71,9 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | `--smoke` | Checks native input, toolbar, gallery, inspector, keyboard traversal, monitor selection and the creator. Writes `smoke.txt`, a 1232 × 844 `studio.bgra` and five offscreen workspace captures at 100%, 125%, 150%, 175% and 200%. Physical sizes are in the log. |
 | `--smoke "image-or-animation"` | Adds a local fixture, checks iris isolation, playback, cursor response at a fixed timestamp and saved recipes. Captures the editor and removal prompt, PNG exports, animation samples and render timings. Use an empty scratch folder. |
 | `--outputs` | Measures a moving cursor across three simultaneous render jobs, including preview resampling. Writes `outputs.csv`. |
+| `--verify-signature` | Checks the running public build against its embedded version and key. Returns 9 for an invalid signature. |
+| `--check-github` | Checks stable and preview metadata and validates the current stable asset in memory. Writes `release-check.txt`. |
+| `--profile-test "image-or-animation"` | Exercises migration, a full local backup, source decoding, restore, undo and incomplete backup handling in a new scratch directory. |
 | `--shell-test` | Adds a short-lived one-pixel window on each display and checks the notification icon. Leaves sign-in unchanged. |
 | `--benchmark` or `--4k` | Scene render times at 1080p or 4K with 65% character size, three warm-up frames and 40 measured frames per scene. |
 | `--capture` | Raw 1600 × 900 BGRA reference frames. The Personal edition also captures the private scene. |

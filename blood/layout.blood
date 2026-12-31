@@ -102,10 +102,11 @@ priv fn action_rect(app: Studio,id: i32,scenes: i32) -> Rect {
         if app.edit.removing == 0 { return empty_box() }
         return removal_button(app, id)
     }
+    if id == 500 { return hub_rect(app,id) }
     if id == 1 { return box(w-46,1,45,TOOLBAR-2) }
     if id == 29 { return box(w-92,1,46,TOOLBAR-2) }
     if id == 2 { return box(w-138,1,46,TOOLBAR-2) }
-    if id == 15 && app.state.resume { return box(w-260,10,106,32) }
+    if id == 15 && app.state.resume { return box(w-342,10,106,32) }
     if id == 11 || id == 12 { return player_rect(app,id) }
     if id == 13 || id == 14 || id == 16 || id == 17 { return strip_rect(app,id) }
     if id == 18 || id == 19 {
@@ -132,10 +133,11 @@ priv fn hit(app: Studio, x: i32, y: i32, scenes: i32) -> i32 {
         if in_box(removal_button(app, CONFIRM_REMOVAL), x, y) { return CONFIRM_REMOVAL }
         return 0
     }
+    if app.hub.page != 0 { return hub_hit(app,x,y) }
     let edge = resize_handle(x,y,app.ui.w,app.ui.h)
     if edge != 0 && !app.ui.maximized { return edge }
     if y < TOOLBAR {
-        for id in [1i32,29,2,15] { if in_box(action_rect(app,id,scenes),x,y) { return id } }
+        for id in [1i32,29,2,15,500] { if in_box(action_rect(app,id,scenes),x,y) { return id } }
         return 20
     }
     if x >= rail(app) {

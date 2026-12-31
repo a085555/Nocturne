@@ -17,6 +17,7 @@ priv fn next_focus(app: Studio, scenes: i32, back: bool) -> i32 {
     }
     for id in [4i32,30,31,32,33,34,35,36,38,58,5,59,6,7,8,3,9,77,10] { ids.push(id) }
     if app.state.resume { ids.push(15) }
+    ids.push(500)
     ids.push(2)
     ids.push(29)
     ids.push(1)
@@ -87,6 +88,8 @@ priv fn adjustable(id: i32) -> bool {
 }
 priv fn keyboard(mut app: Studio,lib: Library,code: u64) needs { Win, Login, Shell } {
     let id = app.ui.focus
+    if app.hub.page != 0 { hub_keyboard(mut app,code,Win.pressed(16)<0)
+        return }
     if app.edit.removing != 0 { removal_key(mut app, code)
         return }
     let grip = app.grip
@@ -154,6 +157,7 @@ priv fn keyboard(mut app: Studio,lib: Library,code: u64) needs { Win, Login, She
 // a named Windows focus target so keyboard users receive its accessible name.
 priv fn accessible_name(app: Studio,id: i32) -> str {
     let o = app.state.draft
+    if id >= 500 { return hub_label(app,id) }
     if id == CANCEL_REMOVAL || id == CONFIRM_REMOVAL { return removal_label(app, id) }
     if id == 5 || id == 58 { return "Character size, ${o.size} percent" }
     if id == 6 || id == 59 { return "Motion speed, ${o.speed} percent" }

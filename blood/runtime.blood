@@ -31,11 +31,26 @@ priv fn capture_sheet(s: Sheet, name: str) needs { Gdi, std.sys.Fs } fails { std
     dump_pixels(name, buf)?
 }
 
-priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64, fixture: str) -> u8 needs { Win, Art, MediaIO, PickerIO, ExportIO, Clock, Login, Shell, Gdi, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64, fixture: str) -> u8 needs { Storage, Swap, Signature, ReleaseHttp, Activity, Win, Art, MediaIO, PickerIO, ExportIO, Clock, Login, Shell, Gdi, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let exe = executable()
     if exe.len() < 5 { return 2 }
-    let path = "${exe[0..(exe.len() - 4)]}.ini"
-    let data = if smoke || gallery_test { "" } else { std.sys.Fs.read_text(path) ?? "" }
+    let probe = mode == "--settings-test"
+    let normal = !smoke && !gallery_test
+    let public = count(lib) == 25
+    let path = profile_name(exe,!public)
+    let fresh = normal && file_stamp(path) == 0
+    let source = if fresh && public { legacy_name(exe) } else { path.clone() }
+    let data = if normal { profile_text(source) } else { "" }
+    let writable = !normal || file_stamp(source) == 0 || !data.is_empty()
+    let hub = new_hub(data)
+    if normal {
+        initialize_hub(mut hub,exe,path,public)
+        if mode == "--recovered" { hub.prefs.install = false }
+        if hub.official && mode != "--updated" && mode != "--updated-hidden" {
+            let helper = "$exe.install.exe"
+            if !verified_file(helper).is_empty() { let _ = Swap.remove(std.sys.utf8_to_utf16_nul(helper)) }
+        }
+    }
     let state = decode(data, count(lib))
     let edit = editor(data)
     if state.resume && !restore_image(mut lib, edit, state.applied, 0) {
@@ -52,12 +67,18 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
     let hwnd = window(r, false)
     if hwnd == 0 { return 3 }
     let ui = workspace(r,if smoke { 96 } else { primary.dpi },smoke || reduced_motion())
-    let app = Studio { ui, hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
+    let app = Studio { hub, ui, hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
         pace: pace(), edit, on_login: !smoke && !gallery_test && login(exe, false), hidden: false, done: false, dirty: true, sliders_dirty: false, repaint: true,
         hover: 0, painted_hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
     if !smoke { app.ui.proxy = Win.create(0,c"BUTTON",c"Nocturne",0x5001000b,0,0,0,0,hwnd,0,Win.module(0),0) }
     select_scene(mut app, state.draft.scene)
     if !app.edit.notice.is_empty() { app.edit.tab = 2 }
+    if normal {
+        if !writable { feedback(mut app,"Cannot read this profile. Saving is disabled.") }
+        else if mode == "--recovered" { feedback(mut app,"Restart failed. Restored the previous build.") }
+        else if fresh && !data.is_empty() { feedback(mut app,"Imported your previous profile.") }
+        if fresh || mode == "--recovered" { app.edit.changed = true }
+    }
     let studio = sheet(r.w,r.h)
     let view = viewport(r.w, r.h)
     let images = thumbnails(lib)
@@ -69,6 +90,16 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
         compose(app, jobs[0].frame, mut view, studio, images)
         merge_preview(studio,view)
         capture_sheet(studio, "studio.bgra")?
+        if !update_controls(mut app,lib) { return 19 }
+        app.edit.changed = false
+        hub_action(mut app,500)
+        for i in 1i32..4 {
+            hub_action(mut app,500+i)
+            app.ui.zones = 7
+            compose(app,jobs[0].frame,mut view,studio,images)
+            capture_sheet(studio,"settings-$i.bgra")?
+        }
+        hub_action(mut app,509)
         let log = "scenes=${count(lib)}\nscreens=${app.screens.len()}\n"
         for s in app.screens { log.push("${display_name(app.screens, s.id)}  (${s.x},${s.y})\n") }
         let workspace_ok = workspace_check(mut app,lib,images,mut log)? && inspect_commands(lib,mut log)
@@ -112,10 +143,16 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
             let applied = activate(mut app, state.applied, true)
             app.hidden = applied && sign_in
         }
-        if gallery_test { let _ = Win.show(app.hwnd, 8) }
+        if probe {
+            app.hub.page = 3
+            app.hub.request = 520
+            app.hub.prefs.download = false
+            app.hub.prefs.checks = false
+        } else if gallery_test { let _ = Win.show(app.hwnd, 8) }
         else if !app.hidden { open_studio(mut app) }
     }
     let saved = state
+    let acknowledge = mode == "--updated" || mode == "--updated-hidden"
     let changed: u64 = 0
     let last = ticks()
     let begin = last
@@ -128,7 +165,15 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
     let results = std.sync.Channel.new<Loaded>(1)
     defer std.sync.Channel.release(move requests)
     defer std.sync.Channel.release(move results)
+    let tasks = std.sync.Channel.new<Maintenance>(1)
+    let reports = std.sync.Channel.new<Outcome>(1)
+    defer std.sync.Channel.release(move tasks)
+    defer std.sync.Channel.release(move reports)
     scope {
+        let updates = fork { maintenance(tasks,reports) }
+        defer std.tasks.Task.join_ok(move updates)
+        defer std.sync.Channel.close(tasks)
+        defer std.sync.Channel.close(reports)
         let worker = fork { loader(requests, results) }
         defer std.tasks.Task.join_ok(move worker)
         defer std.sync.Channel.close(requests)
@@ -169,6 +214,13 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
             let start = ticks()
             let dt = (start - last).to_f64() / hz
             last = start
+            if (normal && writable) || probe {
+                service_hub(mut app,tasks,reports,exe,path,start,dt)
+                if app.done { break }
+            }
+            let refresh_stats = app.hub.elapsed + dt >= 1.0
+            monitor_cost(mut app.hub,dt)
+            if refresh_stats && app.hub.page != 0 { app.dirty = true }
             if (start - check).to_f64() > hz * 2.0 {
                 refresh(mut app)
                 app.ui.reduced = reduced_motion()
@@ -202,6 +254,8 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 wait_frame(timer,deadline,hz)
                 let copy_start = ticks()
                 present(mut app, jobs, view, studio, count(lib) == 26)
+                app.hub.frames += 1
+                app.hub.cost += (render_end - start + (ticks() - copy_start)).to_f64()/hz
                 // The keyed pace resets on entering/leaving media. Keep the
                 // selected glyph grid, native buffers and full rate throughout.
                 if !generated && !app.state.paused && app.held == 0 && !app.edit.loading {
@@ -211,6 +265,10 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 deadline = 0
                 // Wake a paused gallery on input, even between maintenance polls.
                 let _ = Win.wait_input(0, 0, 0, 50, 0x04ff)
+            }
+            if acknowledge {
+                acknowledge = false
+                let _ = durable("$exe.ready",BLOOD_TAG) ?? false
             }
             if app.edit.exporting {
                 app.edit.exporting = false
@@ -233,6 +291,11 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 frames += 1
                 if (start - begin).to_f64() >= 6.0 * hz {
                     if !fixture.is_empty() && app.state.draft.scene != CREATED { return 5 }
+                    if probe {
+                        capture_sheet(studio,"activity.bgra")?
+                        std.sys.Fs.write_atomic("activity.txt","fps=${app.hub.fps} cpu=${app.hub.cpu} ram=${app.hub.ram} width=${studio.w} height=${studio.h}\n${app.hub.status}\n")?
+                        if app.hub.ram <= 0 || app.hub.fps <= 0 || app.hub.since < 0.0 { return 20 }
+                    }
                     std.sys.Fs.write_atomic("blood-gallery.txt", "$frames")?
                     break
                 }
@@ -243,8 +306,8 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
                 changed = start
                 saved = snapshot(app.state)
             }
-            if changed != 0 && (start - changed).to_f64() > hz * 0.4 {
-                if persist(path, saved, app.edit.items) ?? false {
+            if writable && changed != 0 && (start - changed).to_f64() > hz * 0.4 {
+                if durable(path,app_data(app)) ?? false {
                     app.ui.saved = 1.6
                     app.dirty = true
                 } else if report {
@@ -257,9 +320,9 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
         }
     }
     if timer != 0 { let _ = Win.close(timer) }
-    if !smoke && !gallery_test && (changed != 0 || saved != app.state || app.edit.changed) {
+    if writable && !app.hub.reload && !smoke && !gallery_test && (changed != 0 || saved != app.state || app.edit.changed) {
         update_recipe(mut app)
-        let _ = persist(path, app.state, app.edit.items) ?? false
+        let _ = durable(path,app_data(app)) ?? false
     }
     close_desktop(mut app.walls)
     if app.state.resume { let _ = tray(hwnd, 2) }
@@ -268,5 +331,5 @@ priv fn run(move lib: Library, sign_in: bool, smoke: bool, check_shell: bool, ga
     for image in images { dispose(image) }
     dispose_view(view)
     dispose(studio)
-    0
+    if app.hub.reload { 42 } else { 0 }
 }

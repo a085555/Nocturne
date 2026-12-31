@@ -1,0 +1,157 @@
+namespace nocturne
+
+@derive(Copy, Eq)
+priv struct Policy {
+    checks: bool, startup: bool, download: bool, install: bool, beta: bool, keep: bool
+}
+priv fn policy_line(p: Policy) -> str {
+    "Updates=${flag(p.checks)},${flag(p.startup)},${flag(p.download)},${flag(p.install)},${flag(p.beta)},${flag(p.keep)}\n"
+}
+priv fn read_policy(data: str) -> Policy {
+    for line in data.lines() {
+        if !line.starts_with("Updates=") { continue }
+        let v = line[8..line.len()].clone().split(",")
+        if v.len() == 6 {
+            return Policy { checks: v[0] == "True", startup: v[1] == "True", download: v[2] == "True", install: v[3] == "True", beta: v[4] == "True", keep: v[5] != "False" }
+        }
+    }
+    Policy { checks: true, startup: true, download: true, install: false, beta: false, keep: true }
+}
+
+priv struct Hub {
+    page: i32, confirm: i32, request: i32, busy: i32, official: bool, reload: bool
+    prefs: Policy, status: str, storage: str, pending: str, offered: str, previous: str
+    timer: f64, since: f64, backup: bool, undo: bool, before: bool
+    elapsed: f64, cpu_time: u64, cpu: i32, ram: i32, frames: i32, fps: i32, cost: f64, average: i32
+}
+priv fn new_hub(data: str) -> Hub {
+    let prefs = read_policy(data)
+    Hub { page: 0, confirm: 0, request: 0, busy: 0, official: true, reload: false,
+        prefs, status: "Ready to check GitHub", storage: "", pending: "", offered: "", previous: "",
+        timer: if prefs.startup { 5.0 } else { 21600.0 }, since: -1.0, backup: false, undo: false, before: false,
+        elapsed: 0.0, cpu_time: 0, cpu: 0, ram: 0, frames: 0, fps: 0, cost: 0.0, average: 0 }
+}
+priv struct Maintenance { task: i32, path: str, exe: str, prefs: Policy, data: str, serial: u64 }
+priv struct Outcome { code: i32, message: str, tag: str }
+priv fn result_note(code: i32, message: str, tag: str) -> Outcome {
+    Outcome { code, message: message.clone(), tag: tag.clone() }
+}
+priv fn perform(job: Maintenance) -> Outcome needs { ReleaseHttp, Clock, Storage, std.sys.Fs, Signature } {
+    if job.task == 530 {
+        if archive_profile(job.path,job.data,job.serial) ?? false {
+            return result_note(4,"Backup complete, including all local source files.","")
+        }
+        return result_note(-1,"Backup incomplete. Check the source files and free space.","")
+    }
+    let item = github(job.prefs.beta)
+    if item.tag.is_empty() { return result_note(0,"Could not check GitHub. Try again later.","") }
+    if release_number(item.tag,true) <= release_number(BLOOD_TAG,true) { return result_note(1,"You’re up to date.","") }
+    if !job.prefs.download && job.task != 522 { return result_note(2,"A newer release is available.",item.tag) }
+    if !(stage_release(item,"${job.exe}.pending") ?? false) { return result_note(0,"Download or verification failed. Nothing changed.","") }
+    result_note(3,"Signature verified. Ready to restart.",item.tag)
+}
+priv fn maintenance(requests: std.sync.Channel<Maintenance>, results: std.sync.Channel<Outcome>) needs { ReleaseHttp, Clock, Storage, std.sys.Fs, Signature } {
+    while true {
+        let .Ok(job) = try requests.recv() else { return }
+        if requests.is_closed() { return }
+        let result = perform(job)
+        if results.send(move result).is_err() { return }
+    }
+}
+priv fn app_data(app: Studio) -> str {
+    let data = encode(app.state)
+    data.push(policy_line(app.hub.prefs))
+    for item in app.edit.items { data.push(creation_line(item)) }
+    data
+}
+priv fn initialize_hub(mut hub: Hub, exe: str, path: str, public: bool) needs { Storage, Signature, std.sys.Fs } {
+    hub.official = public && verified_file(exe) == BLOOD_TAG
+    if !hub.official { hub.status = "Updates require a signed public build." }
+    if hub.official {
+        hub.previous = verified_file("$exe.previous")
+        if hub.previous == BLOOD_TAG { hub.previous = "" }
+        let tag = verified_file("$exe.pending")
+        if release_number(tag,hub.prefs.beta) > release_number(BLOOD_TAG,true) {
+            hub.pending = tag.clone()
+            hub.status = "Signature verified. Ready to restart."
+        }
+    }
+    hub.backup = file_stamp("$path.backup.ini") > 0
+    hub.undo = file_stamp("$path.undo.ini") > 0
+    hub.before = file_stamp("$path.before.ini") > 0
+}
+
+priv fn service_hub(mut app: Studio, jobs: std.sync.Channel<Maintenance>, results: std.sync.Channel<Outcome>, exe: str, path: str, now: u64, dt: f64) needs { Win, Clock, MediaIO, Swap, Storage, Signature, std.sys.Fs } {
+    if app.hub.since >= 0.0 { app.hub.since += dt }
+    let prefs = app.hub.prefs
+    if app.hub.busy != 0 {
+        let .Ok(result) = results.try_recv() else { return }
+        app.hub.busy = 0
+        app.dirty = true
+        if result.code == 4 || result.code < 0 {
+            app.hub.storage = result.message.clone()
+            if result.code == 4 { app.hub.backup = true }
+        } else {
+            app.hub.status = result.message.clone()
+            if result.code > 0 { app.hub.since = 0.0 }
+            if result.code == 2 || result.code == 3 {
+                app.hub.offered = result.tag.clone()
+                if result.code == 3 { app.hub.pending = result.tag.clone() }
+                feedback(mut app,"A Nocturne update is available in Settings.")
+            }
+        }
+    }
+    if app.edit.loading || app.edit.removing != 0 || app.full != 0 || app.held != 0 || app.edit.exporting { return }
+    if prefs.checks && app.hub.official {
+        app.hub.timer -= dt
+        if app.hub.request == 0 && app.hub.timer <= 0.0 { app.hub.request = 520 }
+        if app.hidden && prefs.install && !app.hub.pending.is_empty() && app.hub.request == 0 { app.hub.request = 523 }
+    }
+    let task = app.hub.request
+    if task == 0 { return }
+    app.hub.request = 0
+    app.dirty = true
+    update_recipe(mut app)
+    if task == 521 || task == 533 {
+        let target = if task == 521 { "https://github.com/a085555/Nocturne/releases" } else { folder_for(exe) }
+        let _ = Storage.open(0,0,std.sys.utf8_to_utf16_nul(target),0,0,1)
+    } else if task == 530 || ((task == 520 || task == 522) && app.hub.official) {
+        let data = if task == 530 { app_data(app) } else { "" }
+        if jobs.try_send(Maintenance { task, path: path.clone(), exe: exe.clone(), prefs, data, serial: now }).is_ok() {
+            app.hub.busy = task
+            if task == 530 { app.hub.storage = "Copying sources and settings…" }
+            else {
+                app.hub.timer = 21600.0
+                app.hub.status = "Contacting GitHub…"
+            }
+        }
+    } else if task == 531 || task == 532 || task == 534 {
+        let which = if task == 531 { "backup" } else if task == 532 { "undo" } else { "before" }
+        if restore_profile(path,app_data(app),which) ?? false {
+            app.hub.reload = true
+            app.done = true
+        } else { app.hub.storage = "Restore failed. Check the snapshot and its source files." }
+    } else if (task == 523 || task == 524) && app.hub.official {
+        let rollback = task == 524
+        let tag = if rollback { app.hub.previous.clone() } else { app.hub.pending.clone() }
+        let data = app_data(app)
+        if rollback { app.hub.prefs.install = false }
+        if !tag.is_empty() && (rollback || release_number(tag,prefs.beta) > release_number(BLOOD_TAG,true)) &&
+            (durable("$path.before.ini",data) ?? false) && (durable(path,app_data(app)) ?? false) &&
+            (begin_install(exe,tag,rollback,prefs.keep,app.hidden) ?? false) {
+            app.done = true
+        } else {
+            app.hub.prefs.install = false
+            app.hub.status = "Install blocked. Check the file and folder permissions."
+            app.edit.changed = true
+        }
+    }
+}
+
+test "quiet defaults never install releases or opt into beta builds" {
+    let p = read_policy("")
+    assert p.checks && p.download && p.keep && p.startup && !p.beta && !p.install
+    p.startup = false
+    p.beta = true
+    assert read_policy(policy_line(p)) == p
+}

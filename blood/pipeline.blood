@@ -97,7 +97,7 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
         let redraw = jobs[0].redraw
         reuse_media(mut jobs[0], lib, redraw)
     }
-    let active = jobs[0].present || (shown && !app.state.paused && app.edit.removing == 0 && gif_clock(jobs[0].choice,lib))
+    let active = jobs[0].present || (shown && !app.state.paused && app.edit.removing == 0 && app.hub.page == 0 && gif_clock(jobs[0].choice,lib))
     let o = app.state.applied
     for k in 0..n {
         let fresh = app.walls.surfaces[k].fresh

@@ -1,7 +1,7 @@
 namespace nocturne
 
 priv struct Studio {
-    ui: Workspace, hwnd: u64, bounds: Rect, full: u64, big: Screen, screens: Vec<Screen>
+    hub: Hub, ui: Workspace, hwnd: u64, bounds: Rect, full: u64, big: Screen, screens: Vec<Screen>
     state: Settings, walls: Desktop, gaze: Motion
     pace: Pace, edit: Editor, on_login: bool, hidden: bool, done: bool, dirty: bool, sliders_dirty: bool, repaint: bool
     hover: i32, painted_hover: i32, held: i32, grip: Point
@@ -49,7 +49,8 @@ priv fn full_screen(mut app: Studio) needs { Win } {
 }
 
 priv fn close_studio(mut app: Studio) needs { Win } {
-    if app.edit.removing != 0 { finish_removal(mut app, false) }
+    if app.hub.page != 0 { hub_action(mut app,509) }
+    else if app.edit.removing != 0 { finish_removal(mut app, false) }
     else if app.full != 0 { full_screen(mut app) }
     else if app.walls.surfaces.len() > 0 {
         let _ = Win.show(app.hwnd, 0)
@@ -160,6 +161,8 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
         if id == CANCEL_REMOVAL || id == CONFIRM_REMOVAL { finish_removal(mut app, id == CONFIRM_REMOVAL) }
         return
     }
+    if id == 500 || app.hub.page != 0 { hub_action(mut app,id)
+        return }
     if id == 0 || id == 21 { return }
     update_recipe(mut app)
     if id != 5 && id != 6 && id != 20 { app.dirty = true }

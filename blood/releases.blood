@@ -1,0 +1,92 @@
+namespace nocturne
+
+// All transport and hashing runs on the maintenance worker. Never execute
+// URLs or commands from a response, even for an opted-in preview release.
+priv shareable extern service ReleaseHttp {
+    fn open(@ptr ua: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn timeout(handle: u64, resolve: i32, connect: i32, send: i32, read: i32) -> i32 = "WinHttpSetTimeouts"
+    fn connect(client: u64, @ptr server: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect"
+    fn request(server: u64, verb: u64, @ptr path: [u16], ver: u64, referer: u64, types: u64, flags: u32) -> u64 = "WinHttpOpenRequest"
+    fn send(req: u64, headers: u64, len: u32, data: u64, n: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest"
+    fn receive(req: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse"
+    fn status(req: u64, flags: u32, name: u64, mut code: u32, mut size: u32, index: u64) -> i32 = "WinHttpQueryHeaders"
+    fn read(req: u64, @ptr mut data: [u8], size: u32, mut count: u32) -> i32 = "WinHttpReadData"
+    fn close(handle: u64) -> i32 = "WinHttpCloseHandle"
+}
+
+priv fn fetch_release(path: str, asset: bool) -> std.bytes.Bytes needs { ReleaseHttp, Clock } {
+    let client = ReleaseHttp.open(std.sys.utf8_to_utf16_nul("Nocturne/$BLOOD_TAG"),4,0,0,0)
+    if client == 0 { return std.bytes.Bytes.new() }
+    defer ReleaseHttp.close(client)
+    let _ = ReleaseHttp.timeout(client,3500,4500,4500,6500)
+    let host = if asset { "github.com" } else { "api.github.com" }
+    let server = ReleaseHttp.connect(client,std.sys.utf8_to_utf16_nul(host),443,0)
+    if server == 0 { return std.bytes.Bytes.new() }
+    defer ReleaseHttp.close(server)
+    let req = ReleaseHttp.request(server,0,std.sys.utf8_to_utf16_nul(path),0,0,0,0x00800100)
+    if req == 0 { return std.bytes.Bytes.new() }
+    defer ReleaseHttp.close(req)
+    let status: u32 = 0
+    let length: u32 = 4
+    if ReleaseHttp.send(req,0,0,0,0,0,0) == 0 || ReleaseHttp.receive(req,0) == 0 ||
+        ReleaseHttp.status(req,0x20000013,0,mut status,mut length,0) == 0 || status != 200 { return std.bytes.Bytes.new() }
+    let limit: u64 = if asset { UPDATE_LIMIT } else { 2097152 }
+    let buf: Vec<u8> = Vec.filled(65536,0)
+    let data = std.bytes.Bytes.new()
+    let begin = ticks()
+    let timeout = frequency()*35.0
+    while (ticks()-begin).to_f64() < timeout {
+        let n: u32 = 0
+        if ReleaseHttp.read(req,mut buf,65536,mut n) == 0 || data.len()+n.to_u64() > limit { break }
+        if n == 0 { return data }
+        data.push_bytes(buf[0..n.to_u64()])
+    }
+    std.bytes.Bytes.new()
+}
+
+priv struct ReleaseInfo { tag: str, hash: str, size: u64 }
+priv fn no_release() -> ReleaseInfo { ReleaseInfo { tag: "", hash: "", size: 0 } }
+
+priv fn release_info(doc: std.json.Cursor, preview: bool) -> ReleaseInfo fails { std.json.Bad } {
+    let tag = doc.field("tag_name")?.as_str()?
+    let beta = doc.field("prerelease")?.as_bool()?
+    if doc.field("draft")?.as_bool()? || release_number(tag,preview) < 0 ||
+        beta != (release_number(tag,false) < 0) { return no_release() }
+    let assets = doc.field("assets")?
+    while true {
+        let .Some(asset) = assets.next_elem()? else { break }
+        if asset.field("name")?.as_str()? != "Nocturne-Blood.exe" || asset.field("state")?.as_str()? != "uploaded" { continue }
+        let size = asset.field("size")?.as_u64()?
+        let hash = asset.opt_str("digest")? ?? ""
+        if !hash.starts_with("sha256:") || hash.len() != 71 || size < 1024 || size > UPDATE_LIMIT { continue }
+        return ReleaseInfo { tag, hash: hash[7..71].clone(), size }
+    }
+    no_release()
+}
+
+priv fn release_feed(bytes: [u8], preview: bool) -> ReleaseInfo fails { std.json.Bad } {
+    let doc = std.json.Cursor.new(bytes)
+    if !preview { return release_info(doc,false)? }
+    let best = no_release()
+    while true {
+        let .Some(entry) = doc.next_elem()? else { break }
+        let candidate = release_info(entry,true)?
+        if release_number(candidate.tag,true) > release_number(best.tag,true) { best = move candidate }
+    }
+    best
+}
+
+priv fn github(preview: bool) -> ReleaseInfo needs { ReleaseHttp, Clock } {
+    let endpoint = if preview { "?per_page=30" } else { "/latest" }
+    let data = fetch_release("/repos/a085555/Nocturne/releases$endpoint",false)
+    release_feed(data.view_of(),preview) ?? no_release()
+}
+
+priv fn stage_release(item: ReleaseInfo, path: str) -> bool needs { ReleaseHttp, Signature, Clock, std.sys.Fs } fails { std.sys.IoError } {
+    if release_number(item.tag,true) <= release_number(BLOOD_TAG,true) { return false }
+    let data = fetch_release("/a085555/Nocturne/releases/download/${item.tag}/Nocturne-Blood.exe",true)
+    if data.len() != item.size || std.enc.hex_32(std.crypto.sha256(data.view_of())) != item.hash ||
+        signed_tag(data.view_of()) != item.tag { return false }
+    std.sys.Fs.write_atomic(path,data.view_of())?
+    true
+}

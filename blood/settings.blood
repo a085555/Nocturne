@@ -83,12 +83,6 @@ priv fn encode(s: Settings) -> str {
     if s.resume { text.push(lines(s.applied, "Applied.")) }
     text
 }
-priv fn persist(path: str, s: Settings, items: [Creation]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let data = encode(s)
-    for item in items { data.push(creation_line(item)) }
-    std.sys.Fs.write_atomic(path, data)?
-    true
-}
 
 // Per-user Run entry. Only a click on the sign-in toggle writes to this key.
 priv extern service Login {

@@ -17,7 +17,7 @@ Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Expl
 3. Choose a display or **All displays**, then select **Apply wallpaper**. Each screen gets its own fitted view.
 4. Close the gallery to keep the wallpaper running. Click the eye in the notification area to reopen it, or right-click to change scenes, pause, stop or exit.
 
-The gallery and applied wallpaper have separate settings in `Nocturne-Blood.ini` beside the executable. **Exit** keeps the last wallpaper for your next launch. **Stop wallpaper** clears that choice until you apply a scene again.
+The gallery and applied wallpaper have separate settings in `Nocturne-Blood.profile.ini` beside the executable. **Exit** keeps the last wallpaper for your next launch. **Stop wallpaper** clears that choice until you apply a scene again.
 
 ### Workspace controls
 
@@ -29,8 +29,18 @@ Use **Tab** and **Shift+Tab** to move between controls, **Enter** to activate a 
 
 ### Updating or switching from classic
 
-- **Already using Blood?** Exit from the tray menu and replace the executable in the same folder. Keep your INI file. Existing palettes keep their full-scene appearance after upgrading.
+- **Moving from 0.4.2 or earlier?** Exit from the tray menu and replace the EXE in the same folder. Keep the old INI. On first launch Blood imports the matching INI or the most recently modified standard or numbered Blood INI in that folder. The old file stays in place. Future downloads in the same folder share one profile.
 - **Using classic C#?** Turn off **Start with Windows** in classic if enabled, then exit it before applying a Blood wallpaper. Blood keeps its own settings. Choose your scene and sign-in preference once in Blood.
+
+### Updates and recovery
+
+Open **Settings → Updates** to check GitHub Releases, read the release notes or restart with a verified download. The public build checks at launch and every six hours, and downloads new releases in the background. You can turn those options off. Beta releases and installation while hidden are opt-in. An offline check leaves the wallpaper running. No artwork or profile data goes to GitHub.
+
+The app checks the SHA-256 digest and a Nocturne release signature. Windows may still show a SmartScreen prompt. The first signed version is 0.4.3. After an in-app update, **Roll back** switches to the previous signed build if you kept it. Keep a separate copy of an older unsigned build if you want to return to it manually.
+
+Use **Settings → Backups → Back up now** to copy the profile and its source files to **Nocturne Backups** beside the EXE. Keep that folder private. Restoring the latest complete snapshot uses its copies of the artwork. **Undo restore** returns to the previous profile. Updates also save a separate pre-install profile with references to your existing sources. These snapshots use local paths. Keep the folder in place and leave space for each copy.
+
+**Settings → Performance** shows render-loop frames per second, work per frame, process CPU use, working memory and each display’s refresh rate. The frame rate measures the app’s render loop, so it can differ from individual screen refresh rates.
 
 ## Make a wallpaper
 
@@ -108,7 +118,7 @@ Use the page arrows for the remaining Originals. Number keys select scenes on th
 
 At the default **65%** character size, the grid fits 480 columns at 1920 × 1080 and 512 at 2560 × 1440. Move the slider toward **40%** for finer detail or **100%** for larger characters. Fine grids use more CPU. Select **Apply wallpaper** to update the desktop.
 
-Nocturne reads monitor bounds, offsets, scaling and refresh rates. A custom canvas can be 128–8192 pixels per side, up to 33,554,432 pixels total. A fixed canvas retains its proportions on other displays. PNG exports use the selected dimensions. Live rendering is capped at 4K pixel count and can reduce working resolution, grid density or frame rate under sustained load. **Pause in fullscreen** suspends wallpaper rendering on a covered display. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The executable is unsigned.
+Nocturne reads monitor bounds, offsets, scaling and refresh rates. A custom canvas can be 128–8192 pixels per side, up to 33,554,432 pixels total. A fixed canvas retains its proportions on other displays. PNG exports use the selected dimensions. Live rendering is capped at 4K pixel count and can reduce working resolution, grid density or frame rate under sustained load. **Pause in fullscreen** suspends wallpaper rendering on a covered display. Windows Explorer provides the desktop layer, so alternative shells and shell updates can affect compatibility. The public EXE carries an app-level signature. It has no Authenticode certificate.
 
 ## Build from source
 

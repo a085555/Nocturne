@@ -1,0 +1,35 @@
+namespace nocturne
+
+priv extern service Activity {
+    fn process() -> u64 = "GetCurrentProcess"
+    fn times(handle: u64, mut created: u64, mut ended: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes"
+    fn memory(handle: u64, @ptr mut counters: [u64], size: u32) -> i32 = "K32GetProcessMemoryInfo"
+    fn processors(group: u16) -> u32 = "GetActiveProcessorCount"
+}
+
+// Sample once a second, outside the render worker. Times are 100 ns units.
+priv fn monitor_cost(mut hub: Hub, dt: f64) needs { Activity } {
+    hub.elapsed += dt
+    if hub.elapsed < 1.0 { return }
+    let handle = Activity.process()
+    let created: u64 = 0
+    let ended: u64 = 0
+    let kernel: u64 = 0
+    let user: u64 = 0
+    if Activity.times(handle,mut created,mut ended,mut kernel,mut user) != 0 {
+        let total = kernel + user
+        let workers = std.num.max(1u32,Activity.processors(65535))
+        if hub.cpu_time > 0 && total >= hub.cpu_time {
+            hub.cpu = std.f64.round((total - hub.cpu_time).to_f64() / (hub.elapsed*100000.0*workers.to_f64())).to_i32()
+        }
+        hub.cpu_time = total
+    }
+    let mem: Vec<u64> = Vec.filled(10,0)
+    mem[0] = 80
+    if Activity.memory(handle,mut mem,80) != 0 { hub.ram = (mem[2] / 1048576).to_i32() }
+    hub.fps = std.f64.round(hub.frames.to_f64()/hub.elapsed).to_i32()
+    hub.average = std.f64.round(hub.cost*10000.0/std.num.max(1,hub.frames).to_f64()).to_i32()
+    hub.cost = 0.0
+    hub.frames = 0
+    hub.elapsed = 0.0
+}

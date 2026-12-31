@@ -1,6 +1,6 @@
 namespace nocturne
 
-priv extern service Clock {
+priv shareable extern service Clock {
     fn ticks(mut result: u64) -> i32 = "QueryPerformanceCounter"
     fn frequency(mut result: u64) -> i32 = "QueryPerformanceFrequency"
     fn timer(attr: u64, name: u64, flags: u32, access: u32) -> u64 = "CreateWaitableTimerExW"

@@ -1,0 +1,228 @@
+namespace nocturne
+
+priv fn hub_bounds(app: Studio) -> Rect { box((app.ui.w-850)/2,(app.ui.h-586)/2,850,586) }
+priv fn hub_body(app: Studio) -> Rect {
+    let r = hub_bounds(app)
+    box(r.x+230,r.y+84,590,460)
+}
+priv fn hub_label(app: Studio,id: i32) -> str {
+    match id {
+        500 => "Settings", 501 => "Updates", 502 => "Backups", 503 => "Performance", 509 => "Close settings",
+        510 => "Check automatically every six hours", 511 => "Check when Nocturne opens",
+        512 => "Download verified updates", 513 => "Install while the studio is hidden",
+        514 => "Include beta releases", 515 => "Keep the previous version",
+        520 => "Check now", 521 => "Release notes", 522 => "Download", 523 => "Restart & install", 524 => "Roll back",
+        530 => "Back up now", 531 => "Restore backup", 532 => "Undo restore", 533 => "Open folder", 534 => "Restore profile",
+        540 => "Cancel", 541 => if app.hub.confirm == 523 || app.hub.confirm == 524 { "Restart" } else { "Restore" },
+        _ => ""
+    }
+}
+priv fn hub_rect(app: Studio,id: i32) -> Rect {
+    if id == 500 { return box(app.ui.w-228,10,80,32) }
+    let r = hub_bounds(app)
+    let b = hub_body(app)
+    if id == 509 { return box(r.x+r.w-52,r.y+16,34,34) }
+    if app.hub.confirm != 0 {
+        if id == 540 || id == 541 { return box(b.x+302+(id-540)*150,b.y+188,138,38) }
+        return empty_box()
+    }
+    if id >= 501 && id <= 503 { return box(r.x+14,r.y+84+46*(id-501),174,40) }
+    if app.hub.page == 1 {
+        if id == 521 { return box(b.x,b.y+418,134,36) }
+        if !app.hub.official || app.hub.busy != 0 { return empty_box() }
+        if id >= 510 && id < 516 { return box(b.x,b.y+96+49*(id-510),b.w,48) }
+        if id == 520 { return box(b.x+b.w-144,b.y+21,126,38) }
+        if id == 524 && !app.hub.previous.is_empty() { return box(b.x+144,b.y+418,122,36) }
+        if (id == 523 && !app.hub.pending.is_empty()) ||
+            (id == 522 && app.hub.pending.is_empty() && !app.hub.offered.is_empty()) { return box(b.x+b.w-158,b.y+418,158,36) }
+    }
+    if app.hub.page == 2 {
+        if id == 533 { return box(b.x,b.y+418,134,36) }
+        if app.hub.busy != 0 { return empty_box() }
+        if id == 530 || (id == 531 && app.hub.backup) || (id == 534 && app.hub.before) {
+            let pos = if id == 530 { 0 } else if id == 531 { 1 } else { 2 }
+            return box(b.x+b.w-158,b.y+32+116*pos,140,38)
+        }
+        if id == 532 && app.hub.undo { return box(b.x+b.w-136,b.y+418,136,36) }
+    }
+    empty_box()
+}
+priv fn hub_hit(app: Studio,x: i32,y: i32) -> i32 {
+    for id in 501i32..542 { if in_box(hub_rect(app,id),x,y) { return id } }
+    0
+}
+priv fn hub_action(mut app: Studio,id: i32) {
+    app.dirty = true
+    app.ui.press = 0
+    app.ui.focus = 0
+    if id == 500 {
+        hide_popovers(mut app)
+        app.edit.sampling = false
+        app.hub.page = 1
+        app.hub.confirm = 0
+    } else if id == 509 {
+        app.hub.page = 0
+        app.hub.confirm = 0
+        app.repaint = true
+    } else if id == 540 {
+        app.hub.confirm = 0
+    } else if id == 541 {
+        app.hub.request = app.hub.confirm
+        app.hub.confirm = 0
+    } else if id >= 501 && id <= 503 {
+        app.hub.page = id-500
+    } else if id >= 510 && id <= 515 {
+        let p = app.hub.prefs
+        if id == 510 { p.checks = !p.checks
+            if !p.checks { p.startup = false } }
+        if id == 511 { p.startup = !p.startup }
+        if id == 512 { p.download = !p.download }
+        if id == 513 { p.install = !p.install }
+        if id == 514 {
+            p.beta = !p.beta
+            app.hub.offered = ""
+            if release_number(app.hub.pending,p.beta) < 0 { app.hub.pending = "" }
+            app.hub.status = "Channel changed. Check for releases."
+        }
+        if id == 515 { p.keep = !p.keep }
+        if (id == 510 || id == 512) && (!p.checks || !p.download) { p.install = false }
+        if p.install { p.checks = true
+            p.download = true }
+        if p.startup && id == 511 { p.checks = true }
+        app.hub.prefs = p
+        app.edit.changed = true
+        app.ui.focus = id
+    } else if id == 523 || id == 524 || id == 531 || id == 532 || id == 534 {
+        app.hub.confirm = id
+        app.ui.focus = 540
+    } else if id >= 520 && id <= 534 { app.hub.request = id }
+}
+priv fn hub_keyboard(mut app: Studio,code: u64,back: bool) {
+    if code == 27 {
+        let id = if app.hub.confirm == 0 { 509 } else { 540 }
+        hub_action(mut app,id)
+    } else if code == 9 || code == 38 || code == 40 {
+        let ids: Vec<i32> = []
+        for id in 501i32..542 { if hub_rect(app,id).w > 0 { ids.push(id) } }
+        app.ui.focus = pop_next(ids,app.ui.focus,back || code == 38)
+        app.dirty = true
+    } else if code == 13 || code == 32 {
+        let id = app.ui.focus
+        if hub_rect(app,id).w > 0 { hub_action(mut app,id) }
+    }
+}
+priv fn hub_button(dc: u64,app: Studio,id: i32,primary: bool) needs { Art, Gdi } {
+    let r = hub_rect(app,id)
+    if r.w == 0 { return }
+    let fill = if primary { wash(app,id,CORAL,ACCENT_HOVER) } else { wash(app,id,HOT,0x393b46) }
+    panel(dc,r.x,r.y,r.w,r.h,12,fill,fill)
+    text_at(dc,centre(r).x,centre(r).y-10,14,600,if primary { BG } else { WHITE },hub_label(app,id),6)
+}
+priv fn update_panel(dc: u64,app: Studio,b: Rect) needs { Art, Gdi } {
+    let hub = app.hub
+    let p = hub.prefs
+    let values = [p.checks,p.startup,p.download,p.install,p.beta,p.keep]
+    let next = if !hub.pending.is_empty() { hub.pending.clone() } else { hub.offered.clone() }
+    panel(dc,b.x,b.y,b.w,80,16,PANEL,EDGE)
+    let version = if next.is_empty() { "Nocturne   /   $BLOOD_TAG" } else { "Available   /   $next" }
+    text_at(dc,b.x+18,b.y+15,16,600,WHITE,version,0)
+    text_at(dc,b.x+18,b.y+42,14,400,if hub.pending.is_empty() { MUTED } else { MINT },hub.status,0)
+    for i in 0i32..6 {
+        let id = 510+i
+        let y = b.y+120+49*i
+        let enabled = hub_rect(app,id).w != 0
+        let on = values[i.to_u64()]
+        let fill = if !enabled { EDGE } else if on { wash(app,id,CORAL,ACCENT_HOVER) } else { wash(app,id,0x444653,0x636675) }
+        if i != 0 { stroke(dc,b.x,y-24,b.x+b.w,y-24,1,EDGE) }
+        text_at(dc,b.x+3,y-10,15,400,if enabled { wash(app,id,0xe0e0e8,WHITE) } else { MUTED },hub_label(app,id),0)
+        let x = b.x+b.w-42
+        panel(dc,x,y-10,38,21,21,fill,fill)
+        panel(dc,x+3+(if on { 17 } else { 0 }),y-7,15,15,15,WHITE,WHITE)
+    }
+    for id in 520i32..525 { hub_button(dc,app,id,id == 522 || id == 523 || (id == 520 && next.is_empty())) }
+}
+priv fn backup_panel(dc: u64,app: Studio,b: Rect) needs { Art, Gdi } {
+    let titles = ["Local snapshot","Last complete backup","Before the last update"]
+    let details = ["Settings, recipes and source files",
+        if app.hub.backup { "Restores files from the snapshot folder" } else { "Create a backup to enable restore" },
+        if app.hub.before { "Restores settings and original file references" } else { "Saved automatically before an install" }]
+    for i in 0i32..3 {
+        let y = b.y+116*i
+        panel(dc,b.x,y,b.w,102,16,PANEL,EDGE)
+        text_at(dc,b.x+20,y+22,16,600,WHITE,titles[i.to_u64()],0)
+        text_at(dc,b.x+20,y+52,14,400,MUTED,details[i.to_u64()],0)
+    }
+    let status = if app.hub.storage.is_empty() { "Keep the Nocturne Backups folder beside the app." } else { app.hub.storage.clone() }
+    text_at(dc,b.x,b.y+362,14,400,MUTED,status,0)
+    for id in 530i32..535 { hub_button(dc,app,id,id == 530) }
+}
+priv fn performance_panel(dc: u64,app: Studio,b: Rect) needs { Art,Gdi } {
+    let h = app.hub
+    let values = ["${h.fps} fps","${h.average/10}.${h.average%10} ms","${h.cpu}%","${h.ram} MiB"]
+    let labels = ["Frame rate","Work per frame","Process CPU","Working set"]
+    for i in 0i32..4 {
+        let x = b.x+(i%2)*302
+        let y = b.y+(i/2)*126
+        panel(dc,x,y,288,112,16,PANEL,EDGE)
+        text_at(dc,x+20,y+17,15,400,MUTED,labels[i.to_u64()],0)
+        mono(dc,x+20,y+47,32,if i == 0 { MINT } else { WHITE },values[i.to_u64()],0)
+    }
+    text_at(dc,b.x,b.y+268,16,600,WHITE,"Displays",0)
+    for i in 0..std.num.min(app.screens.len(),4u64) {
+        let s = app.screens[i]
+        let y = b.y+300+i.to_i32()*32
+        label(dc,b.x,y,display_name(app.screens,s.id))
+        mono(dc,b.x+b.w,y,15,MUTED,"${s.refresh_hz} Hz",2)
+    }
+    text_at(dc,b.x,b.y+440,13,400,MUTED,"Studio and wallpaper frames combined in one render loop. Refreshed every second.",0)
+}
+
+priv fn draw_hub(studio: Sheet,app: Studio) needs { Art,Gdi,Win } {
+    let dc = studio.dc
+    let shade = sheet(1,1)
+    let _ = Win.black(shade.dc,0,0,1,1,0x42)
+    let _ = Gdi.alpha(dc,0,0,studio.w,studio.h,shade.dc,0,0,1,1,158<<16)
+    dispose(shade)
+    let saved = map_sheet(studio,app.ui.w,app.ui.h)
+    let r = hub_bounds(app)
+    let b = hub_body(app)
+    panel(dc,r.x,r.y,r.w,r.h,24,0x18191f,0x41434f)
+    stroke(dc,r.x+202,r.y+1,r.x+202,r.y+r.h-1,1,EDGE)
+    glyph_icon(dc,0,r.x+36,r.y+40,CORAL)
+    text_at(dc,r.x+60,r.y+25,21,600,WHITE,"Settings",0)
+    for i in 1i32..4 {
+        let y = r.y+84+(i-1)*46
+        let active = app.hub.page == i
+        let fill = if active { 0x36232c } else { wash(app,500+i,0x18191f,HOT) }
+        panel(dc,r.x+14,y,174,40,12,fill,fill)
+        let color = if active { ACCENT_HOVER } else { 0xbfc1cf }
+        glyph_icon(dc,if i == 1 { 28 } else if i == 2 { 29 } else { 6 },r.x+36,y+20,color)
+        text_at(dc,r.x+55,y+9,15,600,color,hub_label(app,500+i),0)
+    }
+    mono(dc,r.x+26,r.y+r.h-44,14,MUTED,BLOOD_TAG,0)
+    let close = centre(hub_rect(app,509))
+    glyph_icon(dc,1,close.x,close.y,wash(app,509,MUTED,WHITE))
+    let title = if app.hub.confirm != 0 { hub_label(app,app.hub.confirm) } else { hub_label(app,500+app.hub.page) }
+    text_at(dc,b.x,r.y+23,23,600,WHITE,title,0)
+    if app.hub.confirm != 0 {
+        let restart = app.hub.confirm == 523 || app.hub.confirm == 524
+        let tag = if app.hub.confirm == 523 { app.hub.pending.clone() } else { app.hub.previous.clone() }
+        let one = if restart { "Restart Nocturne to switch to $tag?" } else { "Replace this profile and reload your library?" }
+        let two = if restart { "Your profile will be saved before restarting." } else { "You can undo this restore. Your original images will stay on disk." }
+        text_at(dc,b.x,b.y+44,18,600,WHITE,one,0)
+        text_at(dc,b.x,b.y+84,15,400,MUTED,two,0)
+        hub_button(dc,app,540,false)
+        hub_button(dc,app,541,true)
+    } else if app.hub.page == 1 {
+        update_panel(dc,app,b)
+        if app.hub.since >= 0.0 {
+            let mins = (app.hub.since/60.0).to_i32()
+            let note = if mins == 0 { "Checked just now" } else { "Checked $mins min ago" }
+            text_at(dc,b.x+b.w-32,r.y+31,13,400,MUTED,note,2)
+        }
+    } else if app.hub.page == 2 { backup_panel(dc,app,b) }
+    else { performance_panel(dc,app,b) }
+    let focus = hub_rect(app,app.ui.focus)
+    if focus.w > 0 { outline(dc,inset(focus,-2),12,0xffffffff,0xff9cae,1.2) }
+    let _ = Gdi.restore(dc,saved)
+}

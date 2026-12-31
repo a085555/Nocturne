@@ -1,0 +1,88 @@
+namespace nocturne
+
+priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO, std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "Nocturne-check-${ticks()}"
+    if Storage.mkdir(std.sys.utf8_to_utf16_nul(folder),0) == 0 { return false }
+    let path = "$folder\\Nocturne-Blood.profile.ini"
+    let original = "$folder\\Nocturne-Blood (4).ini"
+    let exe = "$folder\\Nocturne-Blood (5).exe"
+    let image = load_media(source)
+    if image.width <= 0 { return false }
+    let state = initial()
+    state.draft.media = 1
+    state.draft.scene = CREATED
+    state.draft.effect = 5
+    state.draft.contrast = 127
+    state.applied = state.draft
+    state.resume = true
+    let item = Creation { path: source.clone(), thumb: small_art(image), frames: 1, opts: state.draft }
+    let data = encode(state)
+    data.push(policy_line(read_policy("")))
+    data.push(creation_line(item))
+    std.sys.Fs.write_atomic(original,data)?
+    if legacy_name(exe) != original || profile_text(original) != data { return false }
+    if !archive_profile(path,data,ticks())? { return false }
+    let backup = profile_text("$path.backup.ini")
+    let other = editor(backup)
+    if other.items.len() != 1 || other.items[0].path == source || other.items[0].opts != state.draft { return false }
+    let copy = load_media(other.items[0].path)
+    if copy.width != image.width || copy.height != image.height || copy.pixels != image.pixels { return false }
+    let clean = encode(initial())
+    if !restore_profile(path,clean,"backup")? || decode(profile_text(path),25) != state { return false }
+    if !restore_profile(path,backup,"undo")? || profile_text(path) != clean { return false }
+    std.sys.Fs.write_atomic("$path.before.ini","Format=3\n")?
+    if restore_profile(path,clean,"before")? || profile_text(path) != clean { return false }
+    if archive_profile(path,data.replace(source,"$folder\\missing.png"),ticks()) ?? false { return false }
+    profile_text("$path.backup.ini") == backup && profile_text(original) == data
+}
+
+priv fn update_controls(mut app: Studio,lib: Library) -> bool needs { Win, Login, Shell } {
+    let actions = [500i32,514,514,502,503,509]
+    for id in actions {
+        let p = centre(hub_rect(app,id))
+        if hit(app,p.x,p.y,25) != id { return false }
+        let at = p.x.to_u64() | (p.y.to_u64()<<16)
+        let _ = Win.post(app.hwnd,513,1,at)
+        let _ = Win.post(app.hwnd,514,0,at)
+        events(mut app,lib)
+        if id == 500 && app.hub.page != 1 { return false }
+        if id == 502 && app.hub.page != 2 { return false }
+        if id == 503 && app.hub.page != 3 { return false }
+    }
+    app.hub.page == 0 && !app.hub.prefs.beta && app.edit.changed
+}
+
+test "settings hit targets stay inside the studio and respect modal confirmation" {
+    for dpi in [96i32,120,144,192] {
+        let app = check_studio(box(0,0,1024,720),dpi)
+        hub_action(mut app,500)
+        app.hub.previous = "blood-v0.4.1"
+        app.hub.backup = true
+        for id in [501i32,502,503,509,510,511,512,513,514,515,520,521,524] {
+            let p = centre(hub_rect(app,id))
+            assert hit(app,p.x,p.y,25) == id
+        }
+        hub_action(mut app,502)
+        hub_action(mut app,531)
+        assert app.hub.request == 0 && app.ui.focus == 540
+        assert hit(app,20,20,25) == 0
+        hub_keyboard(mut app,27,false)
+        assert app.hub.confirm == 0 && app.hub.page == 2
+        hub_keyboard(mut app,27,false)
+        assert app.hub.page == 0
+    }
+}
+
+test "GitHub assets must match the public filename, digest, channel and state" {
+    let sample = r#"{"tag_name":"blood-v1.0.2","draft":false,"prerelease":false,"assets":[{"name":"Nocturne-Blood.exe","state":"uploaded","size":55555,"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}]}"#
+    let buf = std.bytes.Bytes.new()
+    buf.push_str(sample)
+    let release = release_feed(buf.view_of(),false) ?? no_release()
+    assert release.tag == "blood-v1.0.2"
+    for bad in [sample.replace("uploaded","new"),sample.replace("55555","999999999"),sample.replace("Blood.exe","Personal.exe"),sample.replace("sha256","md5"),sample.replace("1.0.2","1.0.2-beta.3")] {
+        let rejected = std.bytes.Bytes.new()
+        rejected.push_str(bad)
+        let entry = release_feed(rejected.view_of(),false) ?? no_release()
+        assert entry.tag.is_empty()
+    }
+}

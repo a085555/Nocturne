@@ -1,0 +1,71 @@
+namespace nocturne
+
+priv const BLOOD_TAG: str = "blood-v0.4.3"
+priv const RELEASE_KEY: str = "45435331200000002D145B5643B1393FD8E0BEE1BFE991C5F319EA5030445A3C3A5E3B07C91B4BDEEB39216B8F143912E62E9578744C94EB2CCE01F6F0A288C989C11147531060E5"
+priv const UPDATE_LIMIT: u64 = 33554432
+
+priv shareable extern service Signature {
+    fn open(mut alg: u64, @ptr name: [u16], provider: u64, flags: u32) -> i32 = "BCryptOpenAlgorithmProvider"
+    fn close(alg: u64, flags: u32) -> i32 = "BCryptCloseAlgorithmProvider"
+    fn load(alg: u64, source: u64, @ptr kind: [u16], mut key: u64, @ptr bytes: [u8], n: u32, flags: u32) -> i32 = "BCryptImportKeyPair"
+    fn verify(key: u64, pad: u64, @ptr hash: [u8], n: u32, @ptr signature: [u8], length: u32, flags: u32) -> i32 = "BCryptVerifySignature"
+    fn free(key: u64) -> i32 = "BCryptDestroyKey"
+}
+
+// Accept canonical Blood tags only. Stable builds sort above betas of the
+// same version. A tag can never contribute arbitrary characters to a URL.
+priv fn release_number(tag: str, preview: bool) -> i64 {
+    if !tag.starts_with("blood-v") || tag.len() > 32 { return -1 }
+    let parts = tag[7..tag.len()].clone().split("-beta.")
+    if parts.len() > 2 || parts.len() == 0 || (!preview && parts.len() != 1) { return -1 }
+    let fields = parts[0].split(".")
+    if fields.len() != 3 { return -1 }
+    let value: i64 = 0
+    for field in fields {
+        let n = std.num.parse_i64(field) ?? -1
+        if n < 0 || n > 9999 || "$n" != field { return -1 }
+        value = value * 10000 + n
+    }
+    let beta: i64 = 10000
+    if parts.len() == 2 {
+        beta = std.num.parse_i64(parts[1]) ?? -1
+        if beta < 1 || beta >= 10000 || "$beta" != parts[1] { return -1 }
+    }
+    value * 10001 + beta
+}
+
+priv fn signed_tag(bytes: [u8]) -> str needs { Signature } {
+    let n = bytes.len()
+    if n < 1024 || n > UPDATE_LIMIT || bytes[0] != 77 || bytes[1] != 90 { return "" }
+    let stamp = std.bytes.Bytes.new()
+    stamp.push_bytes(bytes[(n - 112)..(n - 64)])
+    let raw = stamp.to_str_ascii() ?? ""
+    if !raw.starts_with("Nocturne:Blood:1") { return "" }
+    let tag = raw[16..48].trim()
+    if release_number(tag, true) < 0 { return "" }
+    let public = std.enc.hex_decode_vec(RELEASE_KEY) ?? []
+    if public.len() != 72 { return "" }
+    let digest = std.crypto.sha256(bytes[0..(n - 64)])
+    let alg: u64 = 0
+    let key: u64 = 0
+    if Signature.open(mut alg,std.sys.utf8_to_utf16_nul("ECDSA_P256"),0,0) != 0 { return "" }
+    defer Signature.close(alg,0)
+    if Signature.load(alg,0,std.sys.utf8_to_utf16_nul("ECCPUBLICBLOB"),mut key,public,72,0) != 0 { return "" }
+    defer Signature.free(key)
+    if Signature.verify(key,0,digest,32,bytes[(n - 64)..n],64,0) != 0 { return "" }
+    tag.clone()
+}
+
+priv fn verified_file(file: str) -> str needs { std.sys.Fs, Signature } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, UPDATE_LIMIT) ?? std.bytes.Bytes.new()
+    signed_tag(bytes.view_of())
+}
+
+test "only canonical Nocturne versions can advance a release" {
+    assert release_number("blood-v0.10.0",false) > release_number("blood-v0.9.99",true)
+    assert release_number("blood-v1.0.1-beta.2",true) < release_number("blood-v1.0.1",true)
+    assert release_number("blood-v1.0.1-beta.2",false) == -1
+    for tag in ["blood-v0.1", "blood-v0.0.00", "blood-v0.1.2/", "blood-v0.1.2-beta.0", "v9.9.9", "blood-v0.0.1/../x"] {
+        assert release_number(tag,true) == -1
+    }
+}
