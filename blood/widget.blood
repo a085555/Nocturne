@@ -1,0 +1,152 @@
+namespace nocturne
+
+// Render this small desktop layer only when its contents change. The cached
+// image is composited after the wallpaper, never into an export or recipe.
+@derive(Copy)
+priv struct Widget {
+    clock: bool, stats: bool, corner: i32, accent: i32, twelve: bool
+    tile: Sheet, changed: bool, last: i32
+}
+
+priv fn widget(data: str) -> Widget {
+    let w = Widget { clock: false, stats: false, corner: 1, accent: 0, twelve: false,
+        tile: Sheet { dc: 0, bitmap: 0, old: 0, w: 0, h: 0 }, changed: true, last: -1 }
+    for line in data.lines() {
+        if !line.starts_with("Widget=") { continue }
+        let c = line[7..line.len()].clone().split(",")
+        if c.len() != 5 { continue }
+        w.clock = c[0] == "True"
+        w.stats = c[1] == "True"
+        w.corner = number(c[2],1,0,3)
+        w.accent = number(c[3],0,0,3)
+        w.twelve = c[4] == "True"
+    }
+    w
+}
+priv fn widget_line(w: Widget) -> str {
+    "Widget=${flag(w.clock)},${flag(w.stats)},${w.corner},${w.accent},${flag(w.twelve)}\n"
+}
+priv fn digit_row(d: i32,y: i32) -> str {
+    let digits = [31599i32,11415,29671,29647,23497,31183,31215,29257,31727,31695,1040]
+    let row = (digits[d.to_u64()] >> ((4-y)*3)) & 7
+    let shapes = ["   ","  #"," # "," ##","#  ","# #","## ","###"]
+    shapes[row.to_u64()].clone()
+}
+priv fn widget_ink(id: i32) -> u32 {
+    let palette = [WHITE,CORAL,MINT,0x9eb5ff]
+    palette[id.to_u64()]
+}
+priv fn cache_widget(mut app: Studio, sample: bool) needs { Win, Art, Gdi } {
+    let watch = app.hub.page == 6
+    let visible = app.hub.widget.stats || app.hub.widget.clock
+    let changed = app.hub.widget.changed
+    if changed {
+        app.repaint = true
+        app.hub.widget.changed = false
+    }
+    if !visible && !watch { return }
+    if !sample && !changed && app.hub.widget.tile.dc != 0 { return }
+    let time = LocalClock { year: 0, month: 0, weekday: 0, day: 0, hour: 0, minute: 0, second: 0, millis: 0 }
+    Win.local_time(mut time)
+    let local = time.hour.to_i32()*60+time.minute.to_i32()
+    if !changed && local == app.hub.widget.last && !app.hub.widget.stats { return }
+    app.hub.widget.last = local
+    if visible { app.repaint = true }
+    let clock = app.hub.widget.clock || !visible
+    let stats = app.hub.widget.stats
+    let height = (if clock { 84 } else { 12 }) + (if stats { 36 } else { 10 })
+    if app.hub.widget.tile.h != height {
+        if app.hub.widget.tile.dc != 0 { dispose(app.hub.widget.tile) }
+        app.hub.widget.tile = sheet(288,height)
+    }
+    let dc = app.hub.widget.tile.dc
+    let c = widget_ink(app.hub.widget.accent)
+    panel(dc,0,0,288,height,0,0x111217,EDGE)
+    panel(dc,0,0,3,height,0,c,c)
+    if clock {
+        let hour = if app.hub.widget.twelve { (local/60+11)%12+1 } else { local/60 }
+        let parts = [hour/10,hour%10,10,local%60/10,local%10]
+        for y in 0i32..5 {
+            let line = ""
+            for d in parts {
+                line.push(digit_row(d,y))
+                line.push(" ")
+            }
+            mono(dc,24,14+y*13,14,c,line,0)
+        }
+        let days = ["SUN","MON","TUE","WED","THU","FRI","SAT"]
+        let months = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"]
+        let am = if !app.hub.widget.twelve { "" } else if local < 720 { " AM" } else { " PM" }
+        mono(dc,266,26,15,MUTED,"${days[time.weekday.to_u64()]}$am",2)
+        mono(dc,266,49,16,WHITE,"${time.day} ${months[time.month.to_u64()-1]}",2)
+    }
+    if stats {
+        mono(dc,144,height-30,14,c,"${app.hub.fps} FPS   ${app.hub.cpu}% CPU   ${app.hub.ram} MiB",6)
+    }
+}
+priv fn show_widget(dc: u64, s: Screen, w: Widget) needs { Gdi } {
+    if (!w.stats && !w.clock) || w.tile.dc == 0 || s.w < 360 || s.h < 200 { return }
+    let width = std.num.min(s.w-48,w.tile.w*s.dpi/96)
+    let height = width*w.tile.h/w.tile.w
+    let x = if w.corner%2 == 0 { 24 } else { s.w-24-width }
+    let y = if w.corner < 2 { 24 } else { s.h-height-24-std.num.max(0,s.y+s.h-s.top-s.work_h) }
+    let _ = Gdi.alpha(dc,x,y,width,height,w.tile.dc,0,0,w.tile.w,w.tile.h,222<<16)
+}
+
+priv fn widget_title(id: i32) -> str {
+    match id {
+        506 => "Desktop",
+        550 => "ASCII clock and date", 551 => "Nocturne performance", 552 => "12-hour clock",
+        553 => "Top left", 554 => "Top right", 555 => "Bottom left", 556 => "Bottom right",
+        557 => "White", 558 => "Coral", 559 => "Mint", 560 => "Blue", _ => ""
+    }
+}
+priv fn widget_rect(b: Rect,id: i32) -> Rect {
+    if id >= 550 && id <= 552 { return box(b.x,b.y+156+44*(id-550),b.w,40) }
+    if id >= 553 && id <= 560 { return box(b.x+150*((id-553)%4),b.y+322+85*((id-553)/4),140,34) }
+    empty_box()
+}
+priv fn widget_action(mut w: Widget, id: i32) {
+    if id == 550 { w.clock = !w.clock }
+    if id == 551 { w.stats = !w.stats }
+    if id == 552 { w.twelve = !w.twelve }
+    if id >= 553 && id <= 556 { w.corner = id-553 }
+    if id >= 557 && id <= 560 { w.accent = id-557 }
+    w.changed = true
+}
+priv fn widget_panel(dc: u64,app: Studio,b: Rect) needs { Art,Gdi } {
+    let w = app.hub.widget
+    panel(dc,b.x,b.y,b.w,142,14,0x101115,EDGE)
+    if w.tile.dc != 0 {
+        let _ = Gdi.blit(dc,b.x+151,b.y+(142-w.tile.h)/2,w.tile.w,w.tile.h,w.tile.dc,0,0,0xcc0020)
+    }
+    if !w.stats && !w.clock { mono(dc,b.x+14,b.y+12,12,MUTED,"PREVIEW",0) }
+    let selected = [w.clock,w.stats,w.twelve]
+    for id in 550i32..561 {
+        let r = widget_rect(b,id)
+        if id <= 552 {
+            let on = selected[(id-550).to_u64()]
+            let fill = if on { wash(app,id,CORAL,ACCENT_HOVER) } else { wash(app,id,0x424550,0x565b67) }
+            text_at(dc,r.x+2,r.y+8,15,400,WHITE,widget_title(id),0)
+            panel(dc,r.x+r.w-42,r.y+9,38,21,21,fill,fill)
+            panel(dc,r.x+r.w-39+(if on { 17 } else { 0 }),r.y+12,15,15,15,WHITE,WHITE)
+        } else {
+            let c = if id >= 557 { widget_ink(id-557) } else { WHITE }
+            let active = if id >= 557 { id == 557+w.accent } else { id == 553+w.corner }
+            panel(dc,r.x,r.y,r.w,r.h,10,wash(app,id,PANEL,HOT),if active { CORAL } else { EDGE })
+            text_at(dc,centre(r).x,r.y+7,14,600,c,widget_title(id),6)
+        }
+    }
+    mono(dc,b.x,b.y+298,13,MUTED,"POSITION",0)
+    mono(dc,b.x,b.y+384,13,MUTED,"COLOUR",0)
+}
+
+test "desktop widgets are optional and round trip independently" {
+    let w = widget("")
+    assert !w.stats && !w.clock
+    widget_action(mut w,550)
+    widget_action(mut w,556)
+    widget_action(mut w,559)
+    let saved = widget(widget_line(w))
+    assert saved.clock && !saved.stats && saved.corner == 3 && saved.accent == 2
+}

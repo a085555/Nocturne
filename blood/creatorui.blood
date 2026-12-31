@@ -29,7 +29,7 @@ priv fn creator_layout(app: Studio, slot: i32) -> Workbench {
 }
 
 priv fn creator_off(app: Studio, id: i32) -> bool {
-    app.edit.loading && (id == 60 || id == 73 || id == 75 || (id >= 80 && id < 96))
+    app.edit.loading && (id == 60 || id == 73 || id == 75 || id == 78 || (id >= 80 && id < 96))
 }
 
 priv fn creator_item(area: Rect, k: i32) -> Rect {
@@ -46,8 +46,8 @@ priv fn creator_item(area: Rect, k: i32) -> Rect {
 priv fn creator_strip(b: Workbench, id: i32) -> Rect {
     let extra = std.num.clamp((b.area.w - 680) / 24, 0, 14)
     let x = b.area.x + b.area.w
-    for action in [75i32, 72, 74, 73, 60] {
-        let w = extra + match action { 75 => 114, 72 => 108, 74 => 85, 73 => 81, _ => 78 }
+    for action in [75i32, 78, 72, 74, 73, 60] {
+        let w = extra + match action { 75 => 110, 78 => 80, 72 => 102, 74 => 84, 73 => 79, _ => 74 }
         x -= w
         if action == id { return Rect { x, y: b.area.y + (b.header - 34) / 2, w, h: 34 } }
         x -= 4
@@ -65,7 +65,7 @@ priv fn creator_row(r: Rect, k: i32) -> Rect {
 }
 
 priv fn creator_tool(b: Workbench, advanced: bool, id: i32) -> Rect {
-    if id == 60 || (id >= 72 && id <= 75) { return creator_strip(b, id) }
+    if id == 60 || id == 78 || (id >= 72 && id <= 75) { return creator_strip(b, id) }
     let r = b.right
     if advanced {
         if id >= 200 && id <= 202 { return creator_segment(creator_row(b.left, 0), id - 200, 3) }
@@ -121,7 +121,7 @@ priv fn creator_hit(app: Studio, x: i32, y: i32) -> i32 {
         }
         return 0
     }
-    for id in [60i32, 73, 74, 72, 75, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 76,
+    for id in [60i32, 73, 74, 72, 78, 75, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 76,
         200, 201, 202, 203, 210, 211, 212, 213, 214] {
         if !creator_off(app, id) && in_box(creator_area(app, b, id), x, y) { return id }
     }
@@ -160,11 +160,11 @@ priv fn creator_tip(id: i32) -> str {
     if id >= 80 && id <= 85 { return "Open in Create" }
     if id >= 90 && id <= 95 { return "Remove from My Creations and keep the source file" }
     match id {
-        60 => "Import a local PNG, JPEG or GIF up to 64 MiB",
+        60 => "Import media or a .nocturne wallpaper",
         61 => "Adjust image brightness", 62 => "Adjust image contrast",
         63 => "Pick a colour in the preview to replace",
         64 => "Use the image border to separate the subject from its background",
-        65 => "Play the GIF with its original timing", 66 => "Hold a single frame",
+        65 => "Play the animation at its original speed", 66 => "Hold a single frame",
         67 => "Pan across the image with optional cursor tracking",
         68 => "Zoom toward the cursor", 69 => "Send ripples through the image as you move",
         70 => "Move the cursor to shift perspective and light across the subject",
@@ -172,6 +172,7 @@ priv fn creator_tip(id: i32) -> str {
         73 => "Make an independently editable copy", 74 => "Switch between the source image and ASCII",
         75 => "Save the current ASCII frame as a PNG at the canvas size",
         76 => "Drag to choose and hold a frame",
+        78 => "Open motion studio for animations, layers, audio and character tools",
         200 => "Fit the entire image inside the canvas", 201 => "Fill the canvas and crop the edges",
         202 => "Centre the image and reset zoom", 203 => "Zoom in on the source image",
         204 => "Drag to reposition the source image",
@@ -228,6 +229,9 @@ priv fn creator_action(dc: u64, app: Studio, r: Rect, id: i32, name: str, select
     } else if id == 75 {
         creator_icon(dc, 75, x - 41, y, color)
         shift = 11
+    } else if id == 78 {
+        glyph_icon(dc, 6, x - 24, y, if off { MUTED } else { CORAL })
+        shift = 10
     } else if id == 63 {
         if app.state.draft.sample >= 0 && !app.edit.sampling {
             let g = vector_pen(dc, x - 52, y)
@@ -307,13 +311,15 @@ priv fn creator_bar(dc: u64, app: Studio, b: Workbench, a: Creation) needs { Gdi
     if icon_width > 0 { creator_source(dc, a.thumb, x, y, icon_width) }
     let tx = x + (if icon_width > 0 { 64 } else { 0 })
     creator_filename(dc, a.path, tx, y - 18, r.x - tx - 10)
-    let tag = if b.frames > 1 { "GIF · ${b.frames} frames" } else { "Still image" }
-    let detail = if r.x - tx < 230 && a.opts.media > 999 { tag.clone() } else { "$tag  /  #${a.opts.media}" }
+    let tag = if b.frames > 1 { "Loop · ${b.frames} frames" } else { "Still image" }
+    let detail = if r.x - tx < 158 && b.frames > 1 { "${b.frames} frames" }
+        else if r.x - tx < 210 { tag.clone() } else { "$tag  /  #${a.opts.media}" }
     mono(dc, tx, y + 3, 13, MUTED, detail, 0)
     creator_action(dc, app, r, 60, "Import", false)
     creator_action(dc, app, creator_strip(b, 73), 73, "Duplicate", false)
     creator_action(dc, app, creator_strip(b, 74), 74, if app.edit.compare { "Show ASCII" } else { "Compare" }, app.edit.compare)
     creator_action(dc, app, creator_strip(b, 72), 72, if app.edit.advanced { "Adjust" } else { "Crop & type" }, app.edit.advanced)
+    creator_action(dc, app, creator_strip(b, 78), 78, "Studio", app.fxui.open)
     creator_action(dc, app, creator_strip(b, 75), 75, "Export PNG", false)
     stroke(dc, b.area.x, b.area.y + b.header, b.area.x + b.area.w, b.area.y + b.header, 1, EDGE)
     let seam = (b.left.x + b.left.w + b.right.x) / 2
@@ -387,7 +393,7 @@ priv fn creator_library(dc: u64, app: Studio, b: Workbench) needs { Gdi, Win, Ar
         if index < 0 { break }
         let a = app.edit.items[index.to_u64()]
         let current = app.state.draft.scene == CREATED && app.state.draft.media == a.opts.media
-        let live = app.state.resume && app.state.applied.scene == CREATED && app.state.applied.media == a.opts.media
+        let live = app.state.resume && in_use(app,a.opts.media)
         let pending = app.edit.loading && app.edit.pending == a.opts.media
         let r = creator_item(b.area, k)
         let remove = creator_area(app, b, 90 + k)
@@ -407,7 +413,7 @@ priv fn creator_library(dc: u64, app: Studio, b: Workbench) needs { Gdi, Win, Ar
         } else if pending {
             text_at(dc, tx, y + 1, 13, 400, CORAL, "Opening…", 0)
         } else {
-            let format = if a.frames > 1 { "GIF" } else { "Image" }
+            let format = if a.frames > 1 { "Loop" } else { "Image" }
             let hint = if a.frames > 1 && room >= 178 && a.opts.media < 10000 {
                 "$format · ${a.frames} frames · #${a.opts.media}"
             } else { "$format · #${a.opts.media}" }
@@ -434,14 +440,14 @@ priv fn creator_empty(dc: u64, app: Studio, b: Workbench) needs { Art, Gdi } {
     mono(dc, x - 242, y + 10, 13, MUTED, "++:- ", 0)
     text_at(dc, x - 180, y - 25, 18, 600, WHITE,
         if app.edit.tab == 3 { "No creations yet" } else { "Create an ASCII wallpaper" }, 0)
-    text_at(dc, x - 180, y + 5, 14, 400, MUTED, "PNG, JPEG or GIF  ·  Up to 64 MiB", 0)
+    text_at(dc, x - 180, y + 5, 14, 400, MUTED, "Images, GIFs, videos and .nocturne files", 0)
     let r = creator_area(app, b, 60)
     let off = app.edit.loading
     let fill = if off { PANEL } else if app.ui.press == 60 { EDGE } else { wash(app, 60, PANEL, HOT) }
     panel(dc, r.x, r.y, r.w, r.h, 14, fill, fill)
     if !off { glyph_icon(dc, 23, r.x + 20, y, CORAL) }
     text_at(dc, r.x + r.w / 2 + (if off { 0 } else { 9 }), y - 9, 14, 600,
-        if off { MUTED } else { WHITE }, if off { "Opening…" } else { "Choose image or GIF" }, 6)
+        if off { MUTED } else { WHITE }, if off { "Opening…" } else { "Choose a file" }, 6)
 }
 
 priv fn creation_panel(dc: u64, app: Studio) needs { Gdi, Art, Win } {
@@ -465,7 +471,7 @@ test "creator controls stay inside the dock and do not overlap at compact and wi
             for frames in [1i32, 2048] {
                 let b = workbench(area, frames)
                 let visible: Vec<Rect> = []
-                for id in [60i32,73,74,72,75,61,62,63,64,65,66,67,68,69,70,76,200,201,202,203,210,211,212,213,214] {
+                for id in [60i32,73,74,72,78,75,61,62,63,64,65,66,67,68,69,70,76,200,201,202,203,210,211,212,213,214] {
                     let r = creator_tool(b, advanced, id)
                     if r.w == 0 { continue }
                     assert r.w >= 48 && r.h >= 30

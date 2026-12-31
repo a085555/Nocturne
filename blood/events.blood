@@ -1,8 +1,9 @@
 namespace nocturne
 
 priv struct Studio {
+    fxui: FxUI
     hub: Hub, ui: Workspace, hwnd: u64, bounds: Rect, full: u64, big: Screen, screens: Vec<Screen>
-    state: Settings, walls: Desktop, gaze: Motion
+    state: Settings, play: Playback, walls: Desktop, gaze: Motion
     pace: Pace, edit: Editor, on_login: bool, hidden: bool, done: bool, dirty: bool, sliders_dirty: bool, repaint: bool
     hover: i32, painted_hover: i32, held: i32, grip: Point
 }
@@ -59,6 +60,7 @@ priv fn close_studio(mut app: Studio) needs { Win } {
 }
 
 priv fn select_scene(mut app: Studio, id: i32) {
+    if app.fxui.open { fx_close(mut app) }
     update_recipe(mut app)
     if id != CREATED && app.state.draft.scene == CREATED {
         let display = app.state.draft.display
@@ -86,8 +88,12 @@ priv fn select_scene(mut app: Studio, id: i32) {
     app.dirty = true
 }
 
-priv fn activate(mut app: Studio, o: Options, silent: bool) -> bool needs { Win, Shell } {
-    if !apply(mut app.walls, app.screens, o) {
+priv fn activate(mut app: Studio, selection: Options, silent: bool) -> bool needs { Win, Shell } {
+    let o = selection
+    let mode = app.play.mode
+    if !silent && mode == 1 && o.display == 0 { o.display = play_monitor(app).id }
+    if mode == 2 { o.display = 0 }
+    if !playback_apply(mut app.walls, app.screens, o, mode) {
         if !silent {
             if app.hidden { open_studio(mut app) }
             feedback(mut app, "Could not apply wallpaper. Check the selected display.")
@@ -100,6 +106,7 @@ priv fn activate(mut app: Studio, o: Options, silent: bool) -> bool needs { Win,
         feedback(mut app, "Tray unavailable. Try again when Explorer is ready.")
         return false
     }
+    if !silent { accept_wallpaper(mut app, o) }
     app.state.applied = o
     app.state.resume = true
     if !silent { feedback(mut app, "Wallpaper applied")
@@ -113,6 +120,7 @@ priv fn command(mut app: Studio, lib: Library, id: i32) needs { Win, Shell } {
     if id == 1 { open_studio(mut app) }
     if id == 2 { app.state.paused = !app.state.paused }
     if id == 3 {
+        stop_rotation(mut app)
         close_desktop(mut app.walls)
         app.state.resume = false
         feedback(mut app, "Wallpaper stopped")
@@ -130,7 +138,7 @@ priv fn command(mut app: Studio, lib: Library, id: i32) needs { Win, Shell } {
 }
 
 priv fn drag(mut app: Studio, cursor: Point) needs { Win } {
-    if app.held == 20 || app.held >= 400 {
+    if app.held == 20 || (app.held >= 400 && app.held < 500) {
         drag_window(mut app,cursor)
         return
     }
@@ -161,8 +169,30 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
         if id == CANCEL_REMOVAL || id == CONFIRM_REMOVAL { finish_removal(mut app, id == CONFIRM_REMOVAL) }
         return
     }
+    if app.hub.page != 0 && id >= 600 && id < 700 { play_action(mut app,id)
+        return }
     if id == 500 || app.hub.page != 0 { hub_action(mut app,id)
         return }
+    if id != 740 { app.fxui.typing = false }
+    if id == 78 {
+        if app.fxui.open { fx_close(mut app) } else { fx_open(mut app) }
+        return
+    }
+    if id >= 700 && id <= 799 {
+        let x = (cursor.x-app.bounds.x)*app.ui.w/app.bounds.w
+        let y = (cursor.y-app.bounds.y)*app.ui.h/app.bounds.h
+        fx_click(mut app,lib,id,x,y)
+        if app.held >= 700 && app.held <= 799 { let _ = Win.capture(app.hwnd) }
+        return
+    }
+    if id == 21 && app.state.draft.scene == CREATED && app.state.draft.fx.ripples && app.state.draft.track && !app.state.paused {
+        let x = (cursor.x-app.bounds.x)*app.ui.w/app.bounds.w
+        let y = (cursor.y-app.bounds.y)*app.ui.h/app.bounds.h
+        let r = preview_rect(app)
+        if in_box(r,x,y) { fx_splash(mut app.gaze,r,x,y) }
+    }
+    if app.fxui.open && ((id >= 13 && id <= 17) || id == 60 || id == 63 || id == 64 || id == 73) { fx_close(mut app) }
+    if id == 75 && app.fxui.open && app.fxui.page == 3 { app.fxui.show = false }
     if id == 0 || id == 21 { return }
     update_recipe(mut app)
     if id != 5 && id != 6 && id != 20 { app.dirty = true }
@@ -208,12 +238,15 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
     } else if id >= 350 && id < 358 {
         let i = app.ui.first+id-350
         if i <= app.screens.len().to_i32() { app.state.draft.display = if i == 0 { 0 } else { app.screens[(i-1).to_u64()].id } }
+        app.hub.player.display = app.state.draft.display
         app.ui.menu = false
         app.ui.focus = 9
     }
     else if id == 10 {
         let o = app.state.draft
-        let _ = activate(mut app, o, false)
+        let mode = app.play.mode
+        if (mode == 1 && o.display == 0) || (mode == 2 && o.display != 0) { app.play.mode = 0 }
+        if !activate(mut app, o, false) { app.play.mode = mode }
     } else if id == 11 { full_screen(mut app) }
     else if id == 12 { app.state.paused = !app.state.paused }
     else if id == 13 || id == 14 || id == 16 || id == 17 {
@@ -271,6 +304,12 @@ priv fn click(mut app: Studio, lib: Library, id: i32, cursor: Point) needs { Win
     } else if id >= 300 && id < 350 { canvas_action(mut app,id) }
     else if id == 75 && !app.edit.loading { app.edit.exporting = true
         app.edit.compare = false }
+    else if id == 79 && !app.edit.loading && !app.edit.exporting && app.state.draft.scene != PERSONAL {
+        app.edit.pending = -3
+        app.edit.loading = true
+        app.edit.notice = ""
+        app.edit.sampling = false
+    }
     else if id == 200 || id == 201 { app.state.draft.crop.fill = id == 201 }
     else if id == 202 { app.state.draft.crop.x = 0
         app.state.draft.crop.y = 0

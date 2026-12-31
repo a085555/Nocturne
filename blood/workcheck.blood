@@ -7,7 +7,7 @@ priv fn check_studio(r: Rect, dpi: i32) -> Studio {
         work_w: 2560, work_h: 1400, dpi, refresh_hz: 120 }
     let portrait = Screen { id: 2, x: -1080, y: 0, w: 1080, h: 1920, left: -1080, top: 0,
         work_w: 1080, work_h: 1880, dpi: 96, refresh_hz: 60 }
-    Studio { hub: new_hub(""), ui: workspace(r, dpi, true), hwnd: 0, bounds: r, full: 0, big: primary,
+    Studio { fxui: fx_ui(), play: playback(), hub: new_hub(""), ui: workspace(r, dpi, true), hwnd: 0, bounds: r, full: 0, big: primary,
         screens: [primary, portrait], state: initial(), walls: desktop(), gaze: motion(),
         pace: pace(), edit: editor(""), on_login: false, hidden: false, done: false,
         dirty: true, sliders_dirty: false, repaint: true, hover: 0, painted_hover: 0,

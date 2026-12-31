@@ -20,11 +20,19 @@ priv fn frame_rate(hz: i32) -> f64 {
 // refresh divisors (e.g. 165 / 3) otherwise cap it below the requested rate.
 // A source GIF still uses its own frame delays inside that timeline.
 priv fn media_playing(app: Studio, shown: bool) -> bool {
-    (shown && app.state.draft.scene == CREATED) ||
-        (app.state.resume && app.state.applied.scene == CREATED)
+    if shown && app.state.draft.scene == CREATED { return true }
+    if !app.state.resume || rotation_scene(app.play) >= 0 { return false }
+    if app.play.mode == 1 && !app.walls.surfaces.is_empty() {
+        for s in app.walls.surfaces {
+            if output_options(app, s.screen.id).scene == CREATED { return true }
+        }
+        return false
+    }
+    app.state.applied.scene == CREATED
 }
 
 priv fn target_rate(app: Studio) -> f64 {
+    if app.play.fps >= 15 && app.play.fps <= 240 { return app.play.fps.to_f64() }
     if media_playing(app, !app.hidden) { return 60.0 }
     let hz = app.screens[0].refresh_hz
     if app.walls.surfaces.len() > 0 {
@@ -107,9 +115,11 @@ priv fn load_key(app: Studio, shown: bool) -> i64 {
     let primary = if shown { 1 + a.scene * 200 + a.size } else { 0 }
     let wall = if app.state.resume { 1 + b.scene * 200 + b.size } else { 0 }
     primary.to_i64() + (wall.to_i64() << 16) + (app.walls.surfaces.len().to_i64() << 32) +
-        (if app.full != 0 { 1i64 << 48 } else { 0 }) +
+        (app.play.fps.to_i64() << 40) + (if app.full != 0 { 1i64 << 48 } else { 0 }) +
         (if shown && a.scene == CREATED { a.effect.to_i64() << 49 } else { 0 }) +
-        (if app.state.resume && b.scene == CREATED { b.effect.to_i64() << 52 } else { 0 })
+        (if app.state.resume && b.scene == CREATED { b.effect.to_i64() << 52 } else { 0 }) +
+        (app.play.mode.to_i64() << 55) + ((1 + rotation_scene(app.play)).to_i64() << 57) +
+        (if media_playing(app, shown) { 1i64 << 62 } else { 0 })
 }
 
 priv fn live_scale(w: i32, h: i32, level: i32) -> (i32, i32) {
@@ -127,23 +137,29 @@ priv fn live_detail(size: i32, level: i32) -> i32 {
 // Catch up in whole ticks, carrying the fraction to the next frame. A
 // single late copy must not permanently shift the GIF sampling phase.
 priv fn media_delta(mut p: Pace, previous: u64, start: u64, hz: f64) -> f64 {
+    media_delta_at(mut p, previous, start, hz, 60.0)
+}
+priv fn media_delta_at(mut p: Pace, previous: u64, start: u64, hz: f64, rate: f64) -> f64 {
     if previous == 0 { p.fraction = 0.0 }
-    if previous == 0 || start <= previous { return 1.0 / 60.0 }
-    let elapsed = (start - previous).to_f64() * 60.0 / hz
+    if previous == 0 || start <= previous { return 1.0 / rate }
+    let elapsed = (start - previous).to_f64() * rate / hz
     p.fraction += std.num.clamp(elapsed - 1.0, 0.0, 5.0)
     let extra = std.f64.floor(p.fraction + 0.5)
     p.fraction -= extra
-    (1.0 + extra) / 60.0
+    (1.0 + extra) / rate
 }
 
 // GIF delays are quantised to 10 ms. Sampling the centre of each display
 // interval visits all frames of a 20/10/20 ms pattern at its original speed.
 priv fn first_delta(o: Options, time: f64, dt: f64) -> f64 {
+    first_delta_at(o, time, dt, 60.0)
+}
+priv fn first_delta_at(o: Options, time: f64, dt: f64, rate: f64) -> f64 {
     if o.scene != CREATED || dt == 0.0 { return dt }
-    if time == 0.0 { return 0.5 / 60.0 }
+    if time == 0.0 { return 0.5 / rate }
     // Explorer can block on the first copies as a new wallpaper attaches.
     // Keep the opening frames in order instead of skipping ahead on return.
-    if time < 0.25 { return std.num.min(dt, 1.0 / 60.0) }
+    if time < 0.25 { return std.num.min(dt, 1.0 / rate) }
     dt
 }
 
@@ -188,4 +204,23 @@ test "isolated stalls preserve detail and sustained overload steps down once" {
     assert p.level == 1
     assert live_scale(3840, 2160, 1) == (2560, 1440)
     assert live_scale(1920, 1080, 2) == (1920, 1080)
+}
+
+test "playback custom rates preserve presentation time and reset the pacer" {
+    let app = check_studio(box(0, 0, 1024, 720), 96)
+    app.state.draft = creation_defaults(1)
+    let old = load_key(app, true)
+    for rate in [15i32, 24, 30, 60, 90, 120, 144, 165, 240] {
+        app.play.fps = rate
+        assert load_key(app, true) != old
+        let fps = target_rate(app)
+        assert fps == rate.to_f64()
+        let p = pace()
+        let time = 0.0f64
+        for _ in 0i32..rate {
+            let dt = media_delta_at(mut p, 1000, 1001, 1000000.0, fps)
+            time += first_delta_at(app.state.draft, time, dt, fps)
+        }
+        assert std.f64.abs(time - (1.0 - 0.5 / fps)) < 0.0000001
+    }
 }

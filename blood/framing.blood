@@ -53,7 +53,7 @@ priv fn duplicate_art(mut app: Studio, lib: Library) {
     let a = app.edit.items[k.to_u64()]
     let o = app.state.draft
     o.media = app.edit.serial
-    let copy = Creation { path: a.path.clone(), thumb: a.thumb.view_of().to_vec(), frames: a.frames, opts: o }
+    let copy = Creation { mask: a.mask.view_of().to_vec(), path: a.path.clone(), thumb: a.thumb.view_of().to_vec(), frames: a.frames, opts: o }
     app.edit.items.push(move copy)
     app.edit.changed = true
     let pos = app.edit.items.len().to_i32() - 1

@@ -1,0 +1,573 @@
+namespace nocturne
+
+// A recipe stores only controls and printable bytes. Paint lives on the
+// imported source so every screen samples the same regions at any crop.
+@derive(Copy, Eq)
+priv struct Effects {
+    weather: u8, force: u8, amount: u8, camera: u8, focus: u8, glitch: u8, morph: u8, audio: u8
+    ripples: bool, cutout: bool, chars: [u8; 16]
+}
+
+priv fn effects() -> Effects {
+    Effects { weather: 0, force: 0, amount: 65, camera: 0, focus: 0, glitch: 0, morph: 0, audio: 0,
+        ripples: false, cutout: false, chars: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] }
+}
+
+// Numeric glyphs allow punctuation and spaces without changing the grammar
+// of either the line-based settings or the tab-delimited project library.
+priv fn effects_line(fx: Effects) -> str {
+    let line = "${fx.weather},${fx.force},${fx.amount},${fx.camera},${fx.focus},${fx.glitch},${fx.morph},${fx.audio},${flag(fx.ripples)},${flag(fx.cutout)}"
+    for c in fx.chars {
+        if c < 32 || c > 126 { break }
+        line.push(",$c")
+    }
+    line
+}
+priv fn read_effects(v: str) -> Effects {
+    let parts = v.split(",")
+    let fx = effects()
+    if parts.len() < 10 { return fx }
+    fx.weather = number(parts[0], 0, 0, 6).to_u8()
+    fx.force = number(parts[1], 0, 0, 3).to_u8()
+    fx.amount = number(parts[2], 65, 0, 100).to_u8()
+    fx.camera = number(parts[3], 0, 0, 3).to_u8()
+    fx.focus = number(parts[4], 0, 0, 100).to_u8()
+    fx.glitch = number(parts[5], 0, 0, 100).to_u8()
+    fx.morph = number(parts[6], 0, 0, 100).to_u8()
+    fx.audio = number(parts[7], 0, 0, 100).to_u8()
+    fx.ripples = parts[8] == "True"
+    fx.cutout = parts[9] == "True"
+    for i in 10..std.num.min(parts.len(), 26) {
+        let c = number(parts[i], 0, 0, 127)
+        if c < 32 || c > 126 { break }
+        fx.chars[i - 10] = c.to_u8()
+    }
+    fx
+}
+
+priv fn fx_active(o: Options, image: Media) -> bool {
+    let fx = o.fx
+    fx.weather != 0 || fx.camera != 0 || fx.audio != 0 || fx.glitch != 0 || fx.morph != 0 ||
+        (o.track && (fx.force != 0 || fx.ripples || fx.focus != 0)) || image.mask.len() == 16384
+}
+
+test "effect recipes preserve printable glyphs and reject invalid bytes" {
+    let fx = effects()
+    fx.chars[0] = 32
+    fx.chars[1] = 44
+    fx.chars[2] = 61
+    fx.chars[3] = 124
+    fx.weather = 6
+    fx.force = 2
+    fx.ripples = true
+    assert read_effects(effects_line(fx)) == fx
+    assert read_effects("0,0,0,0,0,0,0,0,True,False,9").chars[0] == 0
+    assert read_effects("") == effects()
+}
+
+// Each byte packs independent source-space brush channels, left to right
+// and top to bottom. The same coordinates work on stills and GIF frames.
+priv fn paint_index(u: f64, v: f64) -> u64 {
+    let x = std.num.clamp((u * 128.0).to_i32(), 0, 127)
+    let y = std.num.clamp((v * 128.0).to_i32(), 0, 127)
+    (y * 128 + x).to_u64()
+}
+
+priv fn brush_uv(image: Media, o: Options, m: Motion, x: i32, y: i32, rect: Rect) -> (f64, f64) {
+    if rect.w < 1 || rect.h < 1 || image.width < 1 || image.height < 1 { return (-1.0, -1.0) }
+    let cam = camera(o, m, rect.w, rect.h, image)
+    let xx = (x - rect.x).to_f64() - rect.w.to_f64() * 0.5
+    let yy = (y - rect.y).to_f64() - rect.h.to_f64() * 0.5
+    if std.f64.abs(xx) > cam.half_w || std.f64.abs(yy) > cam.half_h { return (-1.0, -1.0) }
+    let u = cam.dx + xx * cam.scale + sidestep(cam, (y - rect.y).to_f64(), rect.h)
+    let v = cam.dy + yy * cam.scale
+    if u < 0.0 || u >= image.width.to_f64() || v < 0.0 || v >= image.height.to_f64() { return (-1.0, -1.0) }
+    if o.crop.style == -2 { return (u / image.width.to_f64(), v / image.height.to_f64()) }
+    let frame = if o.effect == 1 { std.num.clamp(o.still.to_i32(), 0, image.ends.len().to_i32() - 1) }
+        else { timeline(image.ends, image.duration, m.time) }
+    let field = make_relief(image, frame * image.width * image.height, cam, o, m)
+    let spot = relief_at(field, u, v)
+    (spot.u / image.width.to_f64(), spot.v / image.height.to_f64())
+}
+
+// Remove connected background only. A patch of the same colour enclosed
+// by a contrasting contour survives. Manual keep and erase take precedence.
+priv fn cutout_mask(image: Media, base: i32) -> Vec<u8> {
+    let marks: Vec<u8> = Vec.filled(16384, 0)
+    let edge = frame_border(image, base)
+    let last = base + image.width * image.height - 1
+    let a = on_black(image.pixels[base.to_u64()])
+    let b = on_black(image.pixels[(base + image.width - 1).to_u64()])
+    let c = on_black(image.pixels[(last + 1 - image.width).to_u64()])
+    let d = on_black(image.pixels[last.to_u64()])
+    let todo: Vec<i32> = []
+    let painted = image.mask.len() == 16384
+    for y in 0i32..128 {
+        let row = base + ((y * 2 + 1) * image.height / 256) * image.width
+        for x in 0i32..128 {
+            let k = y * 128 + x
+            let bits = if painted { image.mask[k.to_u64()] } else { 0u8 }
+            if (bits & 96) != 0 { continue }
+            let raw = image.pixels[(row + (x * 2 + 1) * image.width / 256).to_u64()]
+            let col = on_black(raw)
+            let clear = (bits & 144) != 0 || raw >> 24 < 24
+            if !clear && contrasts(col, edge) && contrasts(col, a) && contrasts(col, b) && contrasts(col, c) && contrasts(col, d) { continue }
+            if clear || x == 0 || y == 0 || x == 127 || y == 127 {
+                marks[k.to_u64()] = 2
+                todo.push(k)
+            } else { marks[k.to_u64()] = 1 }
+        }
+    }
+    let next: u64 = 0
+    while next < todo.len() {
+        let k = todo[next]
+        next += 1
+        for delta in [-128i32, -1, 1, 128] {
+            let j = k + delta
+            if j < 0 || j >= 16384 || (delta == 1 && k % 128 == 127) || (delta == -1 && k % 128 == 0) { continue }
+            if marks[j.to_u64()] == 1 {
+                marks[j.to_u64()] = 2
+                todo.push(j)
+            }
+        }
+    }
+    marks
+}
+
+priv fn warp_enabled(o: Options, tags: u8) -> bool {
+    let fx = o.fx
+    (o.track && (fx.force != 0 || fx.ripples || (tags & 32) != 0)) ||
+        (tags & 199) != 0 || (o.effect == 5 && (tags & 8) != 0) || fx.focus != 0 ||
+        fx.glitch != 0 || fx.morph != 0 || fx.audio != 0
+}
+
+// Use the short side as the distance unit to keep the ripple circular
+// on portrait, landscape and ultrawide projections.
+priv fn touch_field(fx: Effects, gaze: Motion, x: f64, y: f64, ax: f64, ay: f64) -> (f64, f64, f64) {
+    let dx = (x - 0.76 * gaze.x - 0.24 * gaze.target_x) * ax
+    let dy = (y - 0.76 * gaze.y - 0.24 * gaze.target_y) * ay
+    let reach = sat(1.0 - 2.32 * (dx * dx + dy * dy))
+    let strength = fx.amount.to_f64() * 0.01
+    let k = reach * reach * strength * (0.66 + 0.27 * gaze.activity)
+    let u: f64 = 0.0
+    let v: f64 = 0.0
+    let glow: f64 = 0.0
+    if fx.force != 0 {
+        if fx.force == 1 { u = -dx * k; v = -dy * k }
+        else if fx.force == 2 { u = dx * k; v = dy * k }
+        else {
+            let angle = k * (1.82 + 0.43 * std.f64.sin(1.26 * gaze.time))
+            let cs = std.f64.cos(angle) - 1.0
+            let sn = std.f64.sin(angle)
+            u = cs * dx - sn * dy
+            v = cs * dy + sn * dx
+        }
+        glow = k * 0.35
+    }
+    if fx.ripples && gaze.pulse > 0.0 {
+        let rx = (x - gaze.click_x) * ax
+        let ry = (y - gaze.click_y) * ay
+        let r = std.f64.sqrt(rx * rx + ry * ry)
+        let q = (r - 1.86 * (1.0 - gaze.pulse)) * 8.0
+        if q > -3.0 && q < 3.0 {
+            let crest = bell(q)
+            let pulse = gaze.pulse * (0.31 + 0.69 * strength)
+            let wave = 0.115 * (crest - 0.65 * bell(q + 1.34)) * pulse / (r + 0.05)
+            u += rx * wave
+            v += ry * wave
+            glow += crest * pulse * 0.66
+        }
+    }
+    (u / ax, v / ay, glow)
+}
+
+priv fn fx_beat(fx: Effects, m: Motion) -> f64 { fx.audio.to_f64() * 0.01 * sat(m.beat) }
+
+priv fn fx_camera(fx: Effects, m: Motion) -> (f64, f64, f64) {
+    let t = m.time
+    let zoom = 1.0 + 0.035 * fx_beat(fx, m)
+    let k = fx.amount.to_f64() * 0.01
+    if fx.camera == 1 {
+        return (zoom + 0.129 * k, 0.055 * k * std.f64.sin(t * 0.52), 0.04 * k * std.f64.cos(t * 0.52))
+    }
+    if fx.camera == 2 || fx.camera == 3 {
+        let push = if fx.camera == 2 { 1.0 } else { -1.0 }
+        let z = 0.5 - 0.5 * push * std.f64.cos(t * 0.29)
+        return (zoom + 0.26 * k * z, 0.038 * k * z * std.f64.sin(t * 0.22), -push * k * 0.036 * z)
+    }
+    (zoom, 0.0, 0.0)
+}
+
+// Estimate paint thickness near the brush boundary. Small, narrow pupils
+// can move only a fraction of their width, while broad regions travel more.
+priv fn paint_weight(mask: [u8], i: u64, bits: u8) -> f64 {
+    let category = bits & 239
+    if category == 0 || i < 384 || i >= 16000 || i % 128 < 3 || i % 128 > 124 { return 1.0 }
+    if (mask[i - 1] & 239) != category || (mask[i + 1] & 239) != category ||
+        (mask[i - 128] & 239) != category || (mask[i + 128] & 239) != category { return 0.24 }
+    if (mask[i - 3] & 239) != category || (mask[i + 3] & 239) != category ||
+        (mask[i - 384] & 239) != category || (mask[i + 384] & 239) != category { return 0.62 }
+    1.0
+}
+
+priv struct Projection {
+    fx: Effects, gaze: Motion, beat: f64, directional: bool, masked: bool, strength: f64
+    view_x: f64, view_y: f64, ax: f64, ay: f64, reach_x: f64, reach_y: f64, width: f64, height: f64
+}
+priv fn projection(o: Options, m: Motion, cam: Camera, w: f64, h: f64, tags: u8) -> Projection {
+    let vx = cam.half_w * cam.scale
+    let vy = cam.half_h * cam.scale
+    let unit = std.num.min(vx, vy)
+    Projection { fx: o.fx, gaze: media_motion(o, m), beat: fx_beat(o.fx, m), directional: o.track, masked: (tags & 1) != 0,
+        strength: o.fx.amount.to_f64() * 0.01, view_x: vx, view_y: vy, ax: vx / unit, ay: vy / unit, reach_x: std.num.min(w, vx * 2.0),
+        reach_y: std.num.min(h, vy * 2.0), width: w, height: h }
+}
+
+// All geometry is evaluated once at mesh vertices. Render workers only
+// interpolate those vertices, so brush complexity never scales with pixels.
+priv fn warp_point(proj: Projection, mask: [u8], point: ReliefPoint, u: f64, v: f64, x: f64, y: f64, z: f64, vx: f64, vy: f64) -> ReliefPoint {
+    let p = point
+    let t = proj.gaze.time
+    let fx = proj.fx
+    let strength = proj.strength
+    let at = paint_index(u / proj.width, v / proj.height)
+    let bits = if mask.len() == 16384 { mask[at] } else { 0u8 }
+    let paint = if bits != 0 { paint_weight(mask, at, bits) } else { 0.0 }
+    if (bits & 8) != 0 || (proj.masked && (bits & 231) == 0) {
+        return ReliefPoint { u, v, light: 0.0, gleam: 0.0, blur: 0.0, shift: 0.0 }
+    }
+    if proj.masked {
+        p.u = u + (p.u - u) * paint
+        p.v = v + (p.v - v) * paint
+        p.light *= paint
+        p.gleam *= paint
+    }
+    let du: f64 = 0.0
+    let dv: f64 = 0.0
+    if (bits & 1) != 0 {
+        let wind = 1.61 * t + 5.0 * y - 2.3 * x
+        du += 0.021 * std.f64.sin(wind)
+        dv += 0.014 * std.f64.cos(0.71 * wind + 3.2 * x)
+        p.light += 0.13 * strength * paint * std.f64.sin(wind + z)
+    }
+    // Depth paint and independent foreground/background layers shift in
+    // opposite directions. A foreground layer also occludes the weather.
+    if (bits & 198) != 0 {
+        let depth = if (bits & 2) != 0 { 1.0 } else if (bits & 4) != 0 { -0.64 } else { 0.0 }
+        let layer = if (bits & 64) != 0 { 1.0 } else if (bits & 128) != 0 { -0.52 } else { 0.0 }
+        du += depth * (0.012 * std.f64.sin(t * 0.61) + 0.026 * proj.gaze.x)
+        dv += depth * (0.009 * std.f64.cos(t * 0.43) + 0.022 * proj.gaze.y)
+        du += layer * (0.021 * std.f64.cos(t * 0.52) + 0.024 * proj.gaze.x)
+        dv += layer * (0.015 * std.f64.sin(t * 0.49) + 0.019 * proj.gaze.y)
+        p.light += paint * strength * (depth + layer) * 0.078
+    }
+    if (bits & 32) != 0 && proj.directional {
+        du += 0.032 * (0.83 * proj.gaze.x + 0.17 * proj.gaze.target_x)
+        dv += 0.026 * (0.83 * proj.gaze.y + 0.17 * proj.gaze.target_y)
+        p.gleam += 0.42 * paint * proj.gaze.activity
+    }
+    du *= paint * strength
+    dv *= paint * strength
+    if proj.directional && (fx.force != 0 || fx.ripples) {
+        let (hu, hv, light) = touch_field(fx, proj.gaze, x, y, proj.ax, proj.ay)
+        du += std.num.clamp(hu * proj.view_x / proj.reach_x, -0.09, 0.09)
+        dv += std.num.clamp(hv * proj.view_y / proj.reach_y, -0.09, 0.09)
+        p.gleam += light
+        p.light += light * 0.59
+    }
+    if fx.glitch != 0 {
+        // Whole contiguous scanline bands tear in brief, faded pulses.
+        let phase = t * 5.4
+        let tick = std.f64.floor(phase).to_i32()
+        let lane = std.f64.floor(v * 23.0 / proj.height).to_i32()
+        let amp = fx.glitch.to_f64() * 0.01
+        let hit = hash(lane, tick)
+        if hit > 0.955 - amp * 0.17 {
+            let surge = amp * std.f64.sin(frac(phase) * 3.14159265)
+            du += 0.165 * surge * (hash(tick, lane + 74) - 0.5)
+            p.light += 0.22 * surge
+            p.shift += 0.19 * surge * (hash(tick, lane) - 0.42)
+        }
+    }
+    if fx.morph != 0 {
+        let phase = 2.41 * t - 6.2 * x + 2.3 * y + 1.42 * z
+        let morph = fx.morph.to_f64() * 0.01
+        p.shift += 0.165 * morph * std.f64.sin(phase + 1.4 * std.f64.sin(phase * 0.63))
+        p.gleam += 0.23 * morph * (0.5 + 0.5 * std.f64.cos(phase))
+    }
+    if fx.focus != 0 {
+        let distance = square(x - proj.gaze.x) + square(y - proj.gaze.y)
+        let dz = if (bits & 98) != 0 { 0.0 } else if (bits & 132) != 0 { 1.0 } else { 1.0 - z }
+        p.blur = fx.focus.to_f64() * 0.01 * ease(distance * 1.75) * (0.48 + 0.52 * dz)
+        p.light -= 0.17 * p.blur
+    }
+    p.light += proj.beat * (0.12 + 0.24 * z)
+    p.gleam = sat(p.gleam + proj.beat * 0.56 * z)
+    p.u -= vx * proj.reach_x * du
+    p.v -= vy * proj.reach_y * dv
+    p
+}
+
+// A second, wider footprint attenuates high frequencies before glyph
+// selection, keeping the in-focus characters at their original sharpness.
+priv fn lens_sample(image: Media, offset: i32, spot: ReliefPoint, dx: f64, dy: f64) -> u32 {
+    let radius = 1.9 + 2.6 * spot.blur
+    let left = media_axis(spot.u - dx * radius, image.width, 1)
+    let right = media_axis(spot.u + dx * radius, image.width, 1)
+    let top = media_axis(spot.v - dy * radius, image.height, image.width)
+    let bottom = media_axis(spot.v + dy * radius, image.height, image.width)
+    let p = smooth_sample(image.pixels, offset, left, top).to_u32()
+    let q = smooth_sample(image.pixels, offset, right, top).to_u32()
+    let r = smooth_sample(image.pixels, offset, left, bottom).to_u32()
+    let s = smooth_sample(image.pixels, offset, right, bottom).to_u32()
+    mix_ink(mix_ink(p, q, 128), mix_ink(r, s, 128), 128)
+}
+
+// Atmospheric glyphs are positioned at pixel precision, after the parallel
+// rows join. Screen blending preserves highlights beneath a passing spark.
+@overflow(wrap)
+priv fn sky_glyph(mut dst: [u32], grid: Grid, image: Media, cam: Camera, field: Relief,
+    x: f64, y: f64, ch: u8, color: i32) {
+    if color == 0 || x < 0.0 || x >= 1.0 || y < 0.0 || y >= 1.0 { return }
+    let sx = (x * 2.0 - 1.0) * cam.half_w
+    let sy = (y * 2.0 - 1.0) * cam.half_h
+    let bx = std.f64.round(sx + (grid.width - grid.cw).to_f64() * 0.5).to_i32()
+    let by = std.f64.round(sy + (grid.height - grid.ch).to_f64() * 0.5).to_i32()
+    if bx < 0 || by < 0 || bx + grid.cw > grid.width || by + grid.ch > grid.height { return }
+    let u = cam.dx + sx * cam.scale + sidestep(cam, sy + grid.height.to_f64() * 0.5, grid.height)
+    let v = cam.dy + sy * cam.scale
+    if u < 0.0 || v < 0.0 || u >= image.width.to_f64() || v >= image.height.to_f64() { return }
+    if image.mask.len() == 16384 {
+        let src = relief_at(field, u, v)
+        let k = paint_index(src.u / image.width.to_f64(), src.v / image.height.to_f64())
+        if (image.mask[k] & 120) != 0 { return }
+    }
+    let ink = if grid.tint != 0 && grid.scope_id == 1 { colorize(color.to_u32(), grid.tint) } else { color.to_u32() }
+    let red = ink >> 16
+    let green = (ink >> 8) & 255
+    let blue = ink & 255
+    let pos = (by * grid.width + bx).to_u64()
+    let idx = ch.to_u64() * grid.cw.to_u64() * grid.ch.to_u64()
+    for row in 0..grid.ch {
+        for col in 0..grid.cw {
+            let a = grid.masks[idx]
+            idx += 1
+            if a == 0 { continue }
+            let address = pos + col.to_u64()
+            let prev = dst[address]
+            let r = prev >> 16
+            let g = (prev >> 8) & 255
+            let b = prev & 255
+            dst[address] = ((r + ((256 - r) * red * a >> 16)) << 16) |
+                ((g + ((256 - g) * green * a >> 16)) << 8) | (b + ((256 - b) * blue * a >> 16))
+        }
+        pos += grid.width.to_u64()
+    }
+}
+
+priv fn bolt_path(k: i32, y: f64) -> f64 {
+    let x = k.to_f64() * 1.37
+    0.25 + 0.50 * hash(k, 14) + (hash(k, 11) - 0.5) * 0.41 * y +
+        0.11 * (noise(x, 7.0 * y) - 0.5) + 0.039 * (noise(x, 29.0 * y) - 0.5) + 0.014 * (noise(x, 83.0 * y) - 0.5)
+}
+
+// Each discharge grows down one stable path. Secondary forks start on
+// that same path and fade faster. The pulse is confined to the filament.
+priv fn lightning(mut pixels: [u32], grid: Grid, image: Media, cam: Camera, field: Relief, proj: Projection) {
+    let clock = proj.gaze.time * 0.54 + 0.088
+    let k = std.f64.floor(clock).to_i32()
+    let phase = frac(clock)
+    let energy = 0.16 + 1.08 * bell((phase - 0.12) * 14.0) + 0.65 * bell((phase - 0.29) * 19.0) + proj.beat
+    let step = grid.cw.to_f64() / (2.0 * cam.half_w)
+    let steps = std.num.clamp(grid.rows * 2, 60, 440)
+    let aim = 0.10 * proj.gaze.x
+    for branch in 0i32..5 {
+        let start = if branch == 0 { 0.0 } else { 0.09 + 0.165 * branch.to_f64() }
+        let scale = if branch == 0 { 1.0 } else { 0.33 + 0.11 * hash(k, branch) }
+        let dir = if branch % 2 == 0 { 1.0 } else { -1.0 }
+        let prev = bolt_path(k, start) + aim * start
+        for i in 0..steps {
+            let d = i.to_f64() / steps.to_f64()
+            let y = start + d
+            if d > scale || y > 1.0 || y > 0.16 + 0.84 * ease(phase * 8.0) { break }
+            let x = if branch == 0 { bolt_path(k, y) + aim * y }
+                else { bolt_path(k, start) + aim * y + dir * d * 0.39 + 0.41 * (bolt_path(k + branch, y) - bolt_path(k + branch, start)) }
+            let b = proj.strength * energy * (if branch == 0 { 1.0 } else { 0.57 * (1.0 - d / scale) })
+            let letter: u8 = if x - prev > step * 0.25 { 92 } else if prev - x > step * 0.25 { 47 } else { 124 }
+            sky_glyph(mut pixels, grid, image, cam, field, x, y, letter, rgb(0.86 * b, 1.02 * b, 1.67 * b))
+            if branch == 0 {
+                let halo = rgb(0.12 * b, 0.16 * b, 0.42 * b)
+                sky_glyph(mut pixels, grid, image, cam, field, x - step, y, 46, halo)
+                sky_glyph(mut pixels, grid, image, cam, field, x + step, y, 58, halo)
+            }
+            prev = x
+        }
+    }
+}
+
+priv fn atmosphere(mut pixels: [u32], grid: Grid, image: Media, o: Options, m: Motion, cam: Camera, field: Relief) {
+    let mode = o.fx.weather
+    if mode == 0 || o.fx.amount == 0 { return }
+    let proj = projection(o, m, cam, image.width.to_f64(), image.height.to_f64(), 0)
+    if mode == 5 {
+        lightning(mut pixels, grid, image, cam, field, proj)
+        return
+    }
+    let t = m.time
+    let n: i32 = match mode { 3 => 395, 4 => 245, 6 => 1950, _ => 610 }
+    let count = (n.to_f64() * (0.21 + 0.79 * proj.strength)).to_i32()
+    let cw = grid.cw.to_f64() / (cam.half_w * 2.0)
+    let ch = grid.ch.to_f64() / (cam.half_h * 2.0)
+    let wind = 0.044 * proj.gaze.x
+    for i in 0..count {
+        let seed = hash(i, 15)
+        let z = 0.21 + 0.79 * hash(i, 76)
+        let speed = match mode { 1 => 0.12, 2 => 0.075, 3 => 0.93, 4 => 0.078, _ => 0.087 }
+        let life = frac(hash(i, 164) + t * speed * (0.42 + z))
+        let angle = 6.28318 * seed + t * (0.72 + z) + 2.41 * life
+        let fade = ease(life * 8.0) * ease((1.0 - life) * 8.0)
+        let intensity = fade * z * (0.17 + 0.94 * proj.strength + 0.68 * proj.beat)
+        let x = seed + z * wind
+        let y = life
+        if mode == 1 {
+            y = 1.0 - life
+            x += 0.049 * std.f64.sin(0.68 * angle) + life * (0.12 + wind)
+        } else if mode == 2 {
+            x += 0.034 * std.f64.sin(angle) + (0.079 + wind) * life
+        } else if mode == 3 {
+            x -= life * (0.19 - wind)
+        } else if mode == 4 {
+            x += life * (0.22 + wind) + 0.073 * std.f64.sin(0.80 * angle)
+            y += 0.032 * std.f64.sin(1.45 * angle)
+        } else {
+            let stream = (i % 4).to_f64()
+            let wave = 2.1 * stream + 7.3 * life - 0.63 * t
+            let width = 0.018 + life * 0.094
+            x = 0.16 + 0.221 * stream + life * wind + 0.066 * std.f64.sin(wave)
+            x += width * (0.6 * std.f64.cos(angle) + seed - 0.5)
+            y = 1.0 - life + width * 0.56 * std.f64.sin(angle)
+            intensity *= 0.28 + 0.13 * std.f64.sin(1.7 * wave + angle)
+        }
+        x = frac(x)
+        if o.track && (o.fx.force != 0 || o.fx.ripples) {
+            let (du, dv, lift) = touch_field(o.fx, proj.gaze, x * 2.0 - 1.0, y * 2.0 - 1.0, proj.ax, proj.ay)
+            x += 0.69 * du
+            y += 0.69 * dv
+            intensity *= 1.0 + lift
+        }
+        let b = intensity
+        if mode == 1 {
+            let letter: u8 = if z > 0.89 { 42 } else if z > 0.62 { 59 } else { 46 }
+            sky_glyph(mut pixels, grid, image, cam, field, x, y, letter, rgb(1.48 * b, (0.38 + 0.59 * z) * b, 0.23 * z * b))
+            if z > 0.72 { sky_glyph(mut pixels, grid, image, cam, field, x - 0.4 * cw, y + ch, 44, rgb(0.71 * b, 0.19 * b, 0.05 * b)) }
+        } else if mode == 2 {
+            let letter: u8 = if z > 0.89 { 42 } else if z > 0.68 { 43 } else { 46 }
+            sky_glyph(mut pixels, grid, image, cam, field, x, y, letter, rgb(0.84 * b, 1.01 * b, 1.26 * b))
+        } else if mode == 3 {
+            let len = 1 + (z * 4.0).to_i32()
+            for j in 0..len {
+                let tail = j.to_f64()
+                let k = b * (1.0 - tail / len.to_f64())
+                sky_glyph(mut pixels, grid, image, cam, field, x + tail * cw * 0.48, y - tail * ch, 47, rgb(0.42 * k, 0.72 * k, 1.13 * k))
+            }
+        } else if mode == 4 {
+            let fold = std.f64.cos(angle * 1.67)
+            let letter: u8 = if fold > 0.21 { 41 } else if fold < -0.21 { 40 } else { 39 }
+            sky_glyph(mut pixels, grid, image, cam, field, x, y, letter, rgb(1.52 * b, 0.64 * b, 0.91 * b))
+            if z > 0.59 {
+                sky_glyph(mut pixels, grid, image, cam, field, x - fold * cw, y + ch * 0.14, 44, rgb(1.36 * b, 0.91 * b, 1.14 * b))
+            }
+        } else {
+            let letter: u8 = if seed > 0.74 { 126 } else if seed > 0.47 { 58 } else { 46 }
+            sky_glyph(mut pixels, grid, image, cam, field, x, y, letter, rgb(0.79 * b, 0.84 * b, 1.13 * b))
+        }
+    }
+}
+priv fn ramp_length(fx: Effects) -> u64 {
+    let n: u64 = 0
+    while n < 16 && fx.chars[n] >= 32 && fx.chars[n] <= 126 { n += 1 }
+    n
+}
+
+
+test "paint follows cropped source coordinates and cursor tracking respects the lock brush" {
+    let image = Media { mask: Vec.filled(16384, 32), width: 8, height: 4, pixels: Vec.filled(32, 0xff807060),
+        ends: [0], duration: 0, error: "" }
+    let o = defaults()
+    o.effect = 1
+    let rect = Rect { x: 10, y: 5, w: 200, h: 100 }
+    let m = motion()
+    m.x = 0.83
+    m.target_x = 0.96
+    let (a, _) = brush_uv(image, o, m, 110, 55, rect)
+    assert a < 0.49
+    o.track = false
+    let (b, _) = brush_uv(image, o, m, 110, 55, rect)
+    assert b == 0.5
+    o.track = true
+    o.effect = 5
+    image.mask = Vec.filled(16384, 8)
+    let (u, v) = brush_uv(image, o, m, 110, 55, rect)
+    assert u == 0.5 && v == 0.5
+    let (outside, _) = brush_uv(image, o, m, 231, 55, rect)
+    assert outside == -1.0
+}
+
+test "cutout preserves enclosed details and manual foreground paint" {
+    let picture: Vec<u32> = Vec.filled(25, 0xff03090b)
+    for y in 1u64..4 {
+        for x in 1u64..4 { picture[y * 5 + x] = 0xffffcc00 }
+    }
+    picture[12] = 0xff03090b
+    let image = Media { mask: Vec.filled(16384, 0), width: 5, height: 5, pixels: picture, ends: [0], duration: 0, error: "" }
+    image.mask[3] = 64
+    let matte = cutout_mask(image, 0)
+    assert matte[0] == 2 && matte[3] == 0 && matte[paint_index(0.5, 0.5)] != 2
+}
+
+test "each atmospheric layer animates deterministically and keeps the original clock" {
+    let image = Media { mask: [], width: 4, height: 3, pixels: Vec.filled(12, 0xff000000), ends: [0], duration: 0, error: "" }
+    let grid = Grid { width: 192, height: 144, cw: 3, ch: 4, rows: 36, cols: 64, sx: 0.0, sy: 0.0, tint: 0, scope_id: 0,
+        masks: Vec.filled(128 * 3 * 4, 186) }
+    let m = motion()
+    let o = defaults()
+    assert !fx_active(o, image)
+    for kind in 1u8..7 {
+        o.fx.weather = kind
+        let first: Vec<u32> = Vec.filled(192 * 144, 0)
+        let again: Vec<u32> = Vec.filled(192 * 144, 0)
+        let later: Vec<u32> = Vec.filled(192 * 144, 0)
+        ascii_media(mut first, grid, image, o, 0, m)
+        ascii_media(mut again, grid, image, o, 0, m)
+        assert first == again && signature(first) > 0
+        let next = m
+        next.time += 0.73
+        ascii_media(mut later, grid, image, o, 0, next)
+        assert later != first && fx_active(o, image)
+    }
+}
+
+test "pointer force, click ripple, glyph motion and audio remain independently controllable" {
+    let fx = effects()
+    let gaze = motion()
+    fx.force = 1
+    let (toward, _, _) = touch_field(fx, gaze, 0.2, 0.0, 1.0, 1.0)
+    fx.force = 2
+    let (away, _, _) = touch_field(fx, gaze, 0.2, 0.0, 1.0, 1.0)
+    fx.force = 3
+    let (_, turn, _) = touch_field(fx, gaze, 0.2, 0.0, 1.0, 1.0)
+    assert toward < 0.0 && away > 0.0 && turn > 0.0
+    fx.force = 0
+    fx.ripples = true
+    gaze.pulse = 0.75
+    let (_, _, light) = touch_field(fx, gaze, 0.465, 0.0, 1.0, 1.0)
+    assert light > 0.0
+    gaze.beat = 0.9
+    let (quiet, _, _) = fx_camera(fx, gaze)
+    fx.audio = 80
+    let (loud, _, _) = fx_camera(fx, gaze)
+    assert quiet == 1.0 && loud > quiet
+    fx.chars[0] = 42
+    fx.chars[1] = 89
+    assert ramp_length(fx) == 2
+}

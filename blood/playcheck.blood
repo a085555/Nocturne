@@ -1,0 +1,185 @@
+namespace nocturne
+
+// Only inert choices are posted to the hidden smoke window. The action
+// buttons that attach real desktops and register a tray icon are excluded.
+priv fn playback_controls(mut app: Studio, lib: Library, preview: Frame, mut view: Viewport, studio: Sheet,
+    images: [Sheet]) -> bool needs { Win, Shell, Login, Art, Gdi, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    for id in [504i32, 604, 626, 630, 601, 636, 646, 653, 640, 634, 602, 669, 664, 664, 668, 669, 664, 668, 669, 672] {
+        let p = centre(hub_rect(app,id))
+        if hit(app,p.x,p.y,25) != id { return false }
+        let at = p.x.to_u64() | (p.y.to_u64() << 16)
+        let _ = Win.post(app.hwnd,513,1,at)
+        let _ = Win.post(app.hwnd,514,0,at)
+        events(mut app,lib)
+        if id == 630 || id == 634 || id == 672 {
+            app.ui.zones = 7
+            compose(app,preview,mut view,studio,images)
+            let page = 4 + play_tab(app)
+            capture_sheet(studio,"settings-$page.bgra")?
+        }
+    }
+    app.ui.focus = 684
+    keyboard(mut app,lib,13)
+    let saved = read_playback(app_data(app))
+    let ok = app.hub.player.editing == -1 && app.hub.player.layout == 1 && app.edit.changed &&
+        saved.mode == 0 && saved.fps == 120 && saved.gaming && saved.list.len() == 4 &&
+        saved.shuffle && saved.schedule.len() == 3 && saved.schedule[0].minute == 480 && !saved.schedule_on
+    app.play = playback()
+    app.hub.player = play_ui()
+    app.edit.changed = false
+    ok
+}
+
+// Verify the native DIB offsets in both dimensions, including scanline
+// stride for the right display. All reads and writes use memory DCs.
+priv fn playback_slice(f: Frame, r: Rect, b: Screen) -> bool needs { Gdi, Win } {
+    let s = sheet(b.w,b.h)
+    defer dispose(s)
+    if !copy_span(s.dc,b,f,r) { return false }
+    let buf: Vec<u32> = Vec.filled((b.w * b.h).to_u64(), 0)
+    let fmt = Header { size: 40, width: b.w, height: -b.h, planes: 1, bits: 32,
+        compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let _ = Gdi.select(s.dc, s.old)
+    let rows = Gdi.bits(s.dc, s.bitmap, 0, b.h.to_u32(), mut buf, mut fmt, 0)
+    let _ = Gdi.select(s.dc, s.bitmap)
+    if rows != b.h { return false }
+    for y in 0..b.h {
+        let base = (y+b.y-r.y)*f.grid.width+b.x-r.x
+        for x in 0..b.w {
+            if (buf[(y*b.w+x).to_u64()] & 0xffffff) != f.pixels[(base+x).to_u64()] { return false }
+        }
+    }
+    true
+}
+
+priv fn playback_surfaces(lib: Library) -> bool needs { Win, Gdi, Art, std.tasks.Tasks } {
+    let app = check_studio(box(0,0,1024,720),96)
+    app.hidden = true
+    app.state.resume = true
+    app.state.applied.auto_pause = false
+    app.screens[0].w = 321
+    app.screens[0].h = 180
+    app.screens[1].x = -147
+    app.screens[1].y = -33
+    app.screens[1].w = 147
+    app.screens[1].h = 260
+    for s in app.screens {
+        app.walls.surfaces.push(Surface { hwnd: 0, screen: s, gaze: motion(), fresh: true })
+    }
+    app.play.mode = 1
+    let o = app.state.applied
+    o.display = 2
+    o.scene = 1
+    accept_wallpaper(mut app,o)
+    app.state.applied = o
+    let jobs: Vec<Job> = [job(lib,320,180,o.size)]
+    let cursor = Point { x: 0, y: 0 }
+    if !plan(mut app,mut jobs,lib,false,cursor,0.016) || jobs.len() != 3 { return false }
+    if jobs[1].choice.scene != 0 || jobs[2].choice.scene != 1 { return false }
+    render_jobs(mut jobs,lib)
+    if !jobs[1].ready || !jobs[2].ready { return false }
+    app.play.list = [2,3,4]
+    app.play.interval = 30
+    playback_tick(mut app,30.1)
+    if rotation_scene(app.play) != 3 { return false }
+    app.state.paused = true
+    playback_tick(mut app,60.0)
+    if rotation_scene(app.play) != 3 { return false }
+    app.state.paused = false
+    stop_rotation(mut app)
+    app.play.mode = 2
+    if !plan(mut app,mut jobs,lib,false,cursor,0.016) || jobs.len() != 2 { return false }
+    let area = span_bounds(app.screens)
+    if area.x != -147 || area.y != -33 || area.w != 468 || area.h != 260 || jobs[1].frame.grid.width != area.w ||
+        jobs[1].frame.grid.height != area.h || jobs[1].frame.grid.ch != span_glyph(app.screens,o.size) { return false }
+    render_jobs(mut jobs,lib)
+    if !jobs[1].ready { return false }
+    for i in 0..jobs[1].frame.pixels.len() { jobs[1].frame.pixels[i] = 1 + i.to_u32() }
+    for s in app.screens { if !playback_slice(jobs[1].frame,area,s) { return false } }
+    app.play.game_active = true
+    !plan(mut app,mut jobs,lib,false,cursor,0.016) && !jobs[1].present && !jobs[1].render
+}
+
+test "manual selection ends rotation and keeps other screen choices and schedules" {
+    let app = check_studio(box(0,0,1024,720),96)
+    app.state.resume = true
+    app.play.mode = 1
+    app.play.interval = 600
+    app.play.list = [2,3]
+    schedule_set(mut app.play, 1200, 7)
+    let original = app.state.applied
+    let o = creation_defaults(42)
+    o.display = 2
+    accept_wallpaper(mut app,o)
+    app.state.applied = o
+    assert app.play.interval == 0 && app.play.list.len() == 2 && app.play.period == 600
+    assert read_playback(playback_lines(app.play)).period == 600
+    assert output_options(app,1).scene == original.scene && output_options(app,2) == o
+    app.play.schedule_on = true
+    let b = defaults()
+    b.scene = 4
+    b.display = 1
+    accept_wallpaper(mut app,b)
+    app.state.applied = b
+    assert output_options(app,1) == b && output_options(app,2) == o
+    assert !app.play.schedule_on && app.play.schedule.len() == 1 && active_media(app.play,b) == 42
+    forget_wallpaper(mut app.play,42)
+    assert active_media(app.play,b) == 0 && app.play.picks.len() == 1
+}
+
+test "returning to per-display playback reloads a missing resident without replacing the preview" {
+    let app = check_studio(box(0,0,1024,720),96)
+    let lib = Library { points: [], reel: [], font: [], imports: [] }
+    for i in 0i32..3 {
+        app.edit.pending = 0
+        received(mut app,mut lib,editor_fixture())
+        if i == 0 {
+            let o = app.state.draft
+            o.display = 2
+            remember_display(mut app.play,o)
+        }
+    }
+    assert !has_media(lib,1) && app.state.draft.media == 3
+    app.play.mode = 1
+    app.state.resume = true
+    let o = defaults()
+    o.display = 1
+    accept_wallpaper(mut app,o)
+    app.state.applied = o
+    request_pin(mut app,lib)
+    assert app.play.loading_pin && app.edit.pending == 1
+    received(mut app,mut lib,editor_fixture())
+    assert app.state.draft.media == 3 && has_media(lib,3) && has_media(lib,1) && !app.play.loading_pin
+    assert valid_snapshot(app_data(app))
+    assert !removable(mut app,1)
+}
+
+test "two different desktop sources survive additional previews and reload" {
+    let app = check_studio(box(0,0,1024,720),96)
+    let lib = Library { points: [], reel: [], font: [], imports: [] }
+    app.play.mode = 1
+    for i in 1i32..5 {
+        app.edit.pending = 0
+        let item = editor_fixture()
+        item.image.pixels[0] = i.to_u32()
+        received(mut app,mut lib,move item)
+        if i <= 2 {
+            let o = app.state.draft
+            o.display = i
+            o.fx.camera = i.to_u8()
+            accept_wallpaper(mut app,o)
+            app.state.applied = o
+            app.state.resume = true
+        }
+    }
+    assert app.state.draft.media == 4
+    assert lib.imports.len() == 3 && has_media(lib,1) && has_media(lib,2) && has_media(lib,4)
+    assert !removable(mut app,1) && !removable(mut app,2) && removable(mut app,3)
+    let saved = app_data(app)
+    assert valid_snapshot(saved)
+    app.play = read_playback(saved)
+    for i in 1i32..3 {
+        let o = output_options(app,i)
+        assert o.media == i && o.fx.camera == i.to_u8()
+    }
+}

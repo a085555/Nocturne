@@ -99,7 +99,8 @@ priv fn display_row(dc: u64, app: Studio, id: i32) needs { Gdi, Art } {
     let o = app.state.draft
     if id == 9 {
         glyph_icon(dc,25,r.x+19,y,MUTED)
-        label(dc,r.x+38,y-10,display_name(app.screens,o.display))
+        let target = if app.play.mode == 2 && o.display == 0 { "Panorama" } else { display_name(app.screens,o.display) }
+        label(dc,r.x+38,y-10,target)
     } else {
         let (w,h) = canvas_size(o,app.screens)
         label(dc,r.x+12,y-10,"Canvas")
@@ -129,6 +130,8 @@ priv fn monitor_menu(dc: u64, app: Studio) needs { Gdi, Art } {
 }
 
 priv fn draw_inspector(dc: u64, app: Studio) needs { Art,Gdi } {
+    if app.fxui.open { draw_fx(dc,app)
+        return }
     let x = rail(app)
     panel(dc,x,TOOLBAR,app.ui.w-x,app.ui.h-TOOLBAR,0,SURFACE,SURFACE)
     section(dc,app,5,25,"Appearance")

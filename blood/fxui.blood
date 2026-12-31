@@ -1,0 +1,817 @@
+namespace nocturne
+
+// Undo stores one source-space mask per gesture, independent of display
+// resolution, animation length, or how many pointer events the stroke took.
+priv struct FxStep { effect: Effects, tracking: bool, mask: Vec<u8> }
+priv struct FxUI {
+    primary_down: bool
+    open: bool, changed: bool, typing: bool, replace: bool, show: bool, page: i32, media: i32
+    brush: i32, radius: i32, prev_x: i32, prev_y: i32, saved: bool
+    steps: Vec<FxStep>, head: i32, undo: i32, redo: i32
+}
+priv fn fx_ui() -> FxUI {
+    FxUI { primary_down: false, open: false, changed: false, typing: false, replace: false, show: true, page: 0, media: -1,
+        brush: 0, radius: 19, prev_x: -1, prev_y: -1, saved: false, steps: [], head: 0, undo: 0, redo: 0 }
+}
+
+priv fn fx_open(mut app: Studio) {
+    if creator_slot(app) < 0 { return }
+    if app.fxui.media != app.state.draft.media {
+        app.fxui = fx_ui()
+        app.fxui.media = app.state.draft.media
+    }
+    app.fxui.open = true
+    app.fxui.typing = false
+    app.edit.sampling = false
+    app.edit.compare = false
+    app.ui.menu = false
+    app.ui.focus = 0
+    app.dirty = true
+}
+priv fn fx_close(mut app: Studio) {
+    app.fxui.open = false
+    app.fxui.typing = false
+    if app.held >= 700 && app.held <= 799 { app.held = 0 }
+    if app.ui.focus >= 700 && app.ui.focus <= 799 { app.ui.focus = 0 }
+    app.dirty = true
+}
+priv fn fx_painting(app: Studio) -> bool {
+    app.fxui.open && app.full == 0 && app.fxui.page == 3 && app.fxui.show && app.edit.tab == 2 &&
+        !app.edit.sampling && !app.edit.compare && app.state.draft.scene == CREATED
+}
+
+// A stable source makes small brush marks predictable. The special style
+// is confined to preview jobs and never enters a saved recipe or export.
+priv fn fx_preview(app: Studio, mut o: Options) {
+    if !fx_painting(app) { return }
+    o.fx = effects()
+    o.effect = 1
+    o.crop.style = -2
+}
+
+priv fn fx_capture(app: Studio, at: u64) -> FxStep {
+    FxStep { effect: app.state.draft.fx, tracking: app.state.draft.track, mask: app.edit.items[at].mask.view_of().to_vec() }
+}
+priv fn fx_save_step(mut app: Studio, at: u64) {
+    let step = fx_capture(app, at)
+    let head = app.fxui.head.to_u64()
+    if head == app.fxui.steps.len() { app.fxui.steps.push(move step) }
+    else { app.fxui.steps[head] = move step }
+    app.fxui.head = (app.fxui.head + 1) % 24
+    app.fxui.undo = std.num.min(24, app.fxui.undo + 1)
+    app.fxui.redo = 0
+}
+priv fn fx_changed(mut app: Studio, painted: bool) {
+    if painted { app.fxui.changed = true }
+    app.edit.changed = true
+    update_recipe(mut app)
+    app.dirty = true
+}
+priv fn fx_restore(mut app: Studio, forward: bool) {
+    let pos = creator_slot(app)
+    if pos < 0 || (forward && app.fxui.redo == 0) || (!forward && app.fxui.undo == 0) { return }
+    let at = pos.to_u64()
+    let step = fx_capture(app, at)
+    let head = if forward { app.fxui.head } else { (app.fxui.head + 23) % 24 }
+    let k = head.to_u64()
+    app.state.draft.fx = app.fxui.steps[k].effect
+    app.state.draft.track = app.fxui.steps[k].tracking
+    app.edit.items[at].mask = app.fxui.steps[k].mask.view_of().to_vec()
+    app.fxui.steps[k] = move step
+    app.fxui.head = if forward { (head + 1) % 24 } else { head }
+    let shift: i32 = if forward { 1 } else { -1 }
+    app.fxui.undo += shift
+    app.fxui.redo -= shift
+    app.fxui.typing = false
+    fx_changed(mut app, true)
+}
+
+priv fn fx_name(id: i32) -> str {
+    match id {
+        700 => "Done", 701 => "Motion", 702 => "Sky", 703 => "Type", 704 => "Paint",
+        710 | 714 | 730 => "Off", 711 => "Orbit", 712 => "Push in", 713 => "Pull out",
+        715 => "Attract", 716 => "Scatter", 717 => "Swirl", 718 => "React to cursor", 719 => "Click ripples",
+        720 | 737 => "Strength", 721 => "Depth of field", 731 => "Embers", 732 => "Snow", 733 => "Rain",
+        734 => "Petals", 735 => "Lightning", 736 => "Smoke", 738 => "Audio response",
+        740 => "Custom characters", 741 => "Use style", 742 => "Shading", 743 => "Numbers", 744 => "Shapes",
+        745 => "Glyph morph", 746 => "Glitch", 750 => "Motion", 751 => "Near", 752 => "Far",
+        753 => "Lock", 754 => "Erase", 755 => "Pupil", 756 => "Front", 757 => "Back",
+        758 => "Restore", 759 => "Brush radius", 760 => "Paint view", 761 => "Remove background",
+        762 => "Clear all paint", 780 => "Undo", 781 => "Redo", 782 => "Reset", 799 => "Paint on the preview",
+        _ => ""
+    }
+}
+
+priv fn fx_hint(id: i32) -> str {
+    match id {
+        750 => "Animate only the areas you paint.",
+        751 => "Bring an area closer to the camera.",
+        752 => "Push an area into the distance.",
+        753 => "Keep this area still.",
+        754 => "Hide painted parts of the image.",
+        755 => "Paint over a pupil to follow the cursor.",
+        756 => "Keep this layer in front of particles.",
+        757 => "Move this layer behind the subject.",
+        758 => "Remove brush marks from an area.",
+        _ => ""
+    }
+}
+
+priv fn fx_value(app: Studio, id: i32) -> i32 {
+    let fx = app.state.draft.fx
+    match id {
+        720 | 737 => fx.amount.to_i32(), 721 => fx.focus.to_i32(), 738 => fx.audio.to_i32(),
+        745 => fx.morph.to_i32(), 746 => fx.glitch.to_i32(), 759 => app.fxui.radius, _ => 0
+    }
+}
+priv fn fx_slider(id: i32) -> bool { id == 720 || id == 721 || id == 737 || id == 738 || id == 745 || id == 746 || id == 759 }
+priv fn fx_tip(app: Studio, id: i32) -> str {
+    let name = fx_name(id)
+    if fx_slider(id) {
+        let unit = if id == 759 { "px" } else { "%" }
+        return "$name, ${fx_value(app, id)}$unit"
+    }
+    if id >= 750 && id <= 758 { return "$name. ${fx_hint(id)}" }
+    if id >= 731 && id <= 736 { return "$name, atmospheric layer" }
+    if id == 718 || id == 719 || id == 760 || id == 761 {
+        let state = if fx_selected(app, id) { "on" } else { "off" }
+        return "$name, $state"
+    }
+    match id {
+        700 => "Close motion studio", 710 => "Disable camera path", 714 => "Disable pointer force", 730 => "Clear atmospheric layer",
+        740 => "Type or paste up to 16 ASCII characters, light to dense",
+        780 => "Undo edit (Ctrl+Z)", 781 => "Redo edit (Ctrl+Y)", 782 => "Reset effects and paint",
+        _ => name
+    }
+}
+
+priv fn fx_y(app: Studio, offset: i32) -> i32 {
+    TOOLBAR + offset + std.num.min(app.ui.h - 720, 214) * offset / 583
+}
+priv fn fx_slot(app: Studio, y: i32, h: i32, i: i32, n: i32) -> Rect {
+    let x = rail(app) + 21
+    let width = app.ui.w - x - 21
+    let start = i * (width + 6) / n
+    box(x + start, fx_y(app, y) - h / 2, (i + 1) * (width + 6) / n - start - 6, h)
+}
+priv fn fx_rect(app: Studio, id: i32) -> Rect {
+    if !app.fxui.open { return empty_box() }
+    if id == 10 { return sidebar_rect(app, 10) }
+    if id == 700 { return box(app.ui.w - 83, fx_y(app, 28) - 15, 62, 30) }
+    if id >= 701 && id <= 704 { return fx_slot(app, 74, 34, id - 701, 4) }
+    if id >= 780 && id <= 782 { return fx_slot(app, 561, 34, id - 780, 3) }
+    if id == 799 && fx_painting(app) { return preview_rect(app) }
+    let page = app.fxui.page
+    if page == 0 {
+        if id >= 710 && id <= 713 { return fx_slot(app, 153, 35, id - 710, 4) }
+        if id >= 714 && id <= 717 { return fx_slot(app, 231, 35, id - 714, 4) }
+        if id == 718 || id == 719 { return fx_slot(app, 286 + (id - 718) * 39, 32, 0, 1) }
+        if id == 720 || id == 721 { return fx_slot(app, 409 + (id - 720) * 73, 27, 0, 1) }
+    } else if page == 1 {
+        if id == 730 { return box(app.ui.w - 79, fx_y(app, 123) - 13, 58, 26) }
+        if id >= 731 && id <= 736 { return fx_slot(app, 173 + (id - 731) / 2 * 62, 54, (id - 731) % 2, 2) }
+        if id == 737 || id == 738 { return fx_slot(app, 390 + (id - 737) * 77, 27, 0, 1) }
+    } else if page == 2 {
+        if id == 740 { return fx_slot(app, 158, 40, 0, 1) }
+        if id >= 741 && id <= 744 { return fx_slot(app, 249 + (id - 741) / 2 * 44, 37, (id - 741) % 2, 2) }
+        if id == 745 || id == 746 { return fx_slot(app, 382 + (id - 745) * 73, 27, 0, 1) }
+    } else if page == 3 {
+        if id >= 750 && id <= 758 { return fx_slot(app, 154 + (id - 750) / 3 * 47, 40, (id - 750) % 3, 3) }
+        if id == 759 { return fx_slot(app, 344, 27, 0, 1) }
+        if id == 760 || id == 761 { return fx_slot(app, 393 + (id - 760) * 39, 32, 0, 1) }
+        if id == 762 { return fx_slot(app, 491, 34, 0, 1) }
+    }
+    empty_box()
+}
+
+priv fn fx_enabled(app: Studio, id: i32) -> bool {
+    if id == 780 { return app.fxui.undo > 0 }
+    if id == 781 { return app.fxui.redo > 0 }
+    if id == 762 {
+        let k = creator_slot(app)
+        return k >= 0 && !app.edit.items[k.to_u64()].mask.is_empty()
+    }
+    true
+}
+priv fn fx_hit(app: Studio, x: i32, y: i32) -> i32 {
+    if !app.fxui.open { return 0 }
+    if x < rail(app) { return if in_box(fx_rect(app, 799), x, y) { 799 } else { 0 } }
+    if in_box(sidebar_rect(app, 10), x, y) { return 10 }
+    for id in 700i32..783 {
+        if in_box(fx_rect(app, id), x, y) && fx_enabled(app, id) { return id }
+    }
+    0
+}
+priv fn fx_focus(app: Studio, mut ids: Vec<i32>) {
+    for id in 700i32..783 {
+        if fx_rect(app, id).w > 0 && fx_enabled(app, id) { ids.push(id) }
+    }
+    ids.push(10)
+}
+
+priv fn fx_preset(id: i32) -> str {
+    match id { 742 => " .:-=+*#%@", 743 => " 1234567890", 744 => " .oO<>xX%#@", _ => "" }
+}
+priv fn fx_chars(fx: Effects) -> str {
+    let out = std.bytes.Bytes.with_capacity(16)
+    for i in 0..ramp_length(fx) { out.push_byte(fx.chars[i]) }
+    out.to_str() ?? ""
+}
+priv fn fx_selected(app: Studio, id: i32) -> bool {
+    let fx = app.state.draft.fx
+    if id >= 701 && id <= 704 { return app.fxui.page == id - 701 }
+    if id >= 710 && id <= 713 { return fx.camera.to_i32() == id - 710 }
+    if id >= 714 && id <= 717 { return fx.force.to_i32() == id - 714 }
+    if id >= 730 && id <= 736 { return fx.weather.to_i32() == id - 730 }
+    if id >= 741 && id <= 744 { return fx_chars(fx) == fx_preset(id) }
+    if id >= 750 && id <= 758 { return app.fxui.brush == id - 750 }
+    match id { 718 => app.state.draft.track, 719 => fx.ripples, 760 => app.fxui.show, 761 => fx.cutout, _ => false }
+}
+
+priv fn fx_set_value(mut app: Studio, id: i32, n: i32, save: bool) {
+    if id == 759 {
+        app.fxui.radius = std.num.clamp(n, 3, 50)
+        app.dirty = true
+        return
+    }
+    let pos = creator_slot(app)
+    let next = std.num.clamp(n, 0, 100)
+    if pos < 0 || !fx_slider(id) || next == fx_value(app, id) { return }
+    if save { fx_save_step(mut app, pos.to_u64()) }
+    app.fxui.saved = true
+    let val = next.to_u8()
+    if id == 720 || id == 737 { app.state.draft.fx.amount = val }
+    if id == 721 { app.state.draft.fx.focus = val }
+    if id == 738 { app.state.draft.fx.audio = val }
+    if id == 745 { app.state.draft.fx.morph = val }
+    if id == 746 { app.state.draft.fx.glitch = val }
+    fx_changed(mut app, false)
+}
+
+priv fn paint_tag(old: u8, tool: i32) -> u8 {
+    let keep = old & 231
+    match tool {
+        0 => keep | 1,
+        1 => (keep & 251) | 2,
+        2 => (keep & 253) | 4,
+        3 => 8, 4 => 16, 5 => keep | 32,
+        6 => (keep & 127) | 64, 7 => (keep & 191) | 128, _ => 0
+    }
+}
+
+// Rasterise a capsule instead of isolated dots. A fast drag leaves a solid
+// stroke even if a long frame separates consecutive pointer positions.
+priv fn fx_stroke(mut mask: [u8], tool: i32, x0: f64, y0: f64, x1: f64, y1: f64, rx: f64, ry: f64) -> bool {
+    let left = std.num.max(0, (std.num.min(x0, x1) - rx).to_i32())
+    let right = std.num.min(128, (std.num.max(x0, x1) + rx).to_i32() + 1)
+    let top = std.num.max(0, (std.num.min(y0, y1) - ry).to_i32())
+    let end = std.num.min(128, (std.num.max(y0, y1) + ry).to_i32() + 1)
+    let dx = (x1 - x0) / rx
+    let dy = (y1 - y0) / ry
+    let inv = 1.0 / std.num.max(0.0001, dx * dx + dy * dy)
+    let changed = false
+    for y in top..end {
+        let v = (y.to_f64() + 0.5 - y0) / ry
+        for x in left..right {
+            let u = (x.to_f64() + 0.5 - x0) / rx
+            let t = sat((u * dx + v * dy) * inv)
+            if square(u - dx * t) + square(v - dy * t) > 1.0 { continue }
+            let k = (y * 128 + x).to_u64()
+            let next = paint_tag(mask[k], tool)
+            if next != mask[k] {
+                mask[k] = next
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+priv fn fx_drag(mut app: Studio, lib: Library, x: i32, y: i32) {
+    let id = app.held
+    if !app.fxui.open { return }
+    if fx_slider(id) {
+        let r = fx_rect(app, id)
+        let w = r.w - 12
+        if w < 1 { return }
+        let at = std.num.clamp(x - r.x - 6, 0, w)
+        let n = if id == 759 { 3 + (at * 47 + w / 2) / w } else { (at * 100 + w / 2) / w }
+        let save = !app.fxui.saved
+        fx_set_value(mut app, id, n, save)
+        return
+    }
+    if id != 799 || !fx_painting(app) || (app.fxui.prev_x == x && app.fxui.prev_y == y) { return }
+    let pos = creator_slot(app)
+    if pos < 0 { return }
+    let at = pos.to_u64()
+    let r = preview_rect(app)
+    let o = preview_options(app)
+    fx_preview(app, mut o)
+    for entry in lib.imports {
+        if entry.id != o.media { continue }
+        let (u, v) = brush_uv(entry.image, o, app.gaze, x, y, r)
+        if !in_box(r, x, y) || u < 0.0 || v < 0.0 {
+            app.fxui.prev_x = -1
+            return
+        }
+        let cam = camera(o, app.gaze, r.w, r.h, entry.image)
+        let step_x = cam.scale * 128.0 / entry.image.width.to_f64()
+        let step_y = cam.scale * 128.0 / entry.image.height.to_f64()
+        let x1 = u * 128.0
+        let y1 = v * 128.0
+        let x0 = if app.fxui.prev_x < 0 { x1 } else { x1 + (app.fxui.prev_x - x).to_f64() * step_x }
+        let y0 = if app.fxui.prev_x < 0 { y1 } else { y1 + (app.fxui.prev_y - y).to_f64() * step_y }
+        app.fxui.prev_x = x
+        app.fxui.prev_y = y
+        let rx = std.num.max(0.81, app.fxui.radius.to_f64() * step_x)
+        let ry = std.num.max(0.81, app.fxui.radius.to_f64() * step_y)
+        let brush = app.fxui.brush
+        if !app.fxui.saved {
+            if app.edit.items[at].mask.is_empty() && brush == 8 { return }
+            fx_save_step(mut app, at)
+            app.fxui.saved = true
+        }
+        if app.edit.items[at].mask.len() != 16384 { app.edit.items[at].mask = Vec.filled(16384, 0) }
+        if fx_stroke(mut app.edit.items[at].mask, brush, x0, y0, x1, y1, rx, ry) { fx_changed(mut app, true) }
+        return
+    }
+}
+
+priv fn fx_click(mut app: Studio, lib: Library, id: i32, x: i32, y: i32) {
+    if id == 700 { fx_close(mut app)
+        return }
+    let pos = creator_slot(app)
+    if !app.fxui.open || pos < 0 || !fx_enabled(app,id) { return }
+    let at = pos.to_u64()
+    app.fxui.typing = false
+    app.dirty = true
+    if id >= 701 && id <= 704 {
+        app.fxui.page = id - 701
+        app.edit.sampling = false
+        app.edit.compare = false
+        return
+    }
+    if id == 780 || id == 781 { fx_restore(mut app, id == 781)
+        return }
+    if id == 799 || fx_slider(id) {
+        app.held = id
+        app.fxui.saved = false
+        app.fxui.prev_x = -1
+        app.fxui.prev_y = -1
+        fx_drag(mut app, lib, x, y)
+        return
+    }
+    if id == 740 {
+        app.ui.focus = 740
+        app.fxui.typing = true
+        app.fxui.replace = true
+        app.fxui.saved = false
+        return
+    }
+    if id == 760 {
+        app.fxui.show = !app.fxui.show
+        app.edit.compare = false
+        app.edit.sampling = false
+        return
+    }
+    if id >= 750 && id <= 758 {
+        app.fxui.brush = id - 750
+        app.fxui.show = true
+        app.edit.compare = false
+        app.edit.sampling = false
+        if id == 755 && !app.state.draft.track {
+            fx_save_step(mut app, at)
+            app.state.draft.track = true
+            fx_changed(mut app, false)
+        }
+        return
+    }
+    if id == 782 || id == 762 {
+        fx_save_step(mut app, at)
+        app.edit.items[at].mask = []
+        if id == 782 { app.state.draft.fx = effects() }
+        fx_changed(mut app, true)
+        return
+    }
+    let o = app.state.draft
+    if id >= 710 && id <= 713 { o.fx.camera = (id - 710).to_u8() }
+    else if id >= 714 && id <= 717 {
+        o.fx.force = (id - 714).to_u8()
+        if id != 714 { o.track = true }
+    } else if id == 718 { o.track = !o.track }
+    else if id == 719 {
+        o.fx.ripples = !o.fx.ripples
+        if o.fx.ripples { o.track = true }
+    } else if id >= 730 && id <= 736 { o.fx.weather = (id - 730).to_u8() }
+    else if id >= 741 && id <= 744 {
+        let value = fx_preset(id)
+        o.fx.chars = effects().chars
+        for i in 0..value.len() { o.fx.chars[i] = value.byte(i) }
+    } else if id == 761 { o.fx.cutout = !o.fx.cutout
+        app.fxui.show = false }
+    if o != app.state.draft {
+        fx_save_step(mut app, at)
+        app.state.draft = o
+        fx_changed(mut app, false)
+    }
+}
+
+priv fn fx_char(mut app: Studio, code: u64) -> bool {
+    if !app.fxui.open || !app.fxui.typing || app.ui.focus != 740 { return false }
+    if code < 32 || code > 126 { return true }
+    let pos = creator_slot(app)
+    if pos < 0 { return true }
+    if !app.fxui.saved {
+        fx_save_step(mut app, pos.to_u64())
+        app.fxui.saved = true
+    }
+    if app.fxui.replace {
+        app.state.draft.fx.chars = effects().chars
+        app.fxui.replace = false
+    }
+    let n = ramp_length(app.state.draft.fx)
+    if n < 16 {
+        app.state.draft.fx.chars[n] = code.to_u8()
+        fx_changed(mut app, false)
+    }
+    true
+}
+priv fn fx_paste(mut app: Studio) needs { Win } {
+    if Win.clipboard(app.hwnd) == 0 { return }
+    defer { let _ = Win.close_clipboard() }
+    let data = Win.clip_data(13)
+    if data == 0 { return }
+    let n = std.num.min(16, Win.block_size(data) / 2)
+    if n == 0 { return }
+    let p = Win.block_lock(data)
+    if p == 0 { return }
+    let chars: Vec<u16> = Vec.filled(n, 0)
+    Win.read_text(mut chars, p, n * 2)
+    let _ = Win.block_unlock(data)
+    for c in chars {
+        if c == 0 { break }
+        if c >= 32 && c <= 126 { let _ = fx_char(mut app, c.to_u64()) }
+    }
+}
+
+priv fn fx_key(mut app: Studio, code: u64) -> bool needs { Win } {
+    if !app.fxui.open { return false }
+    let ctrl = Win.pressed(17) < 0
+    let shift = Win.pressed(16) < 0
+    let id = app.ui.focus
+    if ctrl && (code == 90 || code == 89) {
+        fx_restore(mut app, code == 89 || shift)
+        return true
+    }
+    if id != 740 { app.fxui.typing = false }
+    if app.fxui.typing {
+        if code == 27 || code == 13 || code == 9 {
+            app.fxui.typing = false
+            app.dirty = true
+            return code != 9
+        }
+        if ctrl && code == 86 { fx_paste(mut app) }
+        if ctrl && code == 65 { app.fxui.replace = true
+            app.dirty = true }
+        if code == 8 || code == 46 {
+            let pos = creator_slot(app)
+            let len = ramp_length(app.state.draft.fx)
+            if len > 0 && pos >= 0 {
+                if !app.fxui.saved {
+                    fx_save_step(mut app, pos.to_u64())
+                    app.fxui.saved = true
+                }
+                if app.fxui.replace || code == 46 { app.state.draft.fx.chars = effects().chars }
+                else { app.state.draft.fx.chars[len - 1] = 0 }
+                app.fxui.replace = false
+                fx_changed(mut app, false)
+            }
+        }
+        return true
+    }
+    if code == 27 { fx_close(mut app)
+        return true }
+    if fx_slider(id) && code >= 37 && code <= 40 {
+        let step: i32 = if shift { 10 } else { 1 }
+        let value = fx_value(app, id) + (if code == 37 || code == 40 { -step } else { step })
+        fx_set_value(mut app, id, value, true)
+        return true
+    }
+    if fx_slider(id) && code == 13 { return true }
+    false
+}
+
+priv fn paint_colour(tool: i32) -> u32 {
+    match tool {
+        0 => CORAL, 1 => 0xffad63, 2 => 0x859aff, 3 => 0xb8c4df, 4 => 0xff4350,
+        5 => 0x64dff5, 6 => MINT, 7 => 0xc496ff, _ => WHITE
+    }
+}
+priv fn paint_ink(bits: u8) -> u32 {
+    if (bits & 32) != 0 { return paint_colour(5) }
+    if (bits & 64) != 0 { return paint_colour(6) }
+    if (bits & 128) != 0 { return paint_colour(7) }
+    if (bits & 2) != 0 { return paint_colour(1) }
+    if (bits & 4) != 0 { return paint_colour(2) }
+    if (bits & 8) != 0 { return paint_colour(3) }
+    if (bits & 16) != 0 { return paint_colour(4) }
+    paint_colour(0)
+}
+
+@overflow(wrap)
+priv fn show_paint(mut pixels: [u32], grid: Grid, image: Media, offset: i32, cam: Camera) {
+    let cx = grid.width.to_f64() * 0.5
+    let cy = grid.height.to_f64() * 0.5
+    let painted = image.mask.len() == 16384
+    let scale_x = 128.0 / image.width.to_f64()
+    let scale_y = 128.0 / image.height.to_f64()
+    for y in 0..grid.height {
+        let dy = y.to_f64() - cy
+        let v = dy * cam.scale + cam.dy
+        if std.f64.abs(dy) > cam.half_h || v < 0.0 || v >= image.height.to_f64() { continue }
+        let row = offset + v.to_i32() * image.width
+        let band = std.num.min(127,(v * scale_y).to_i32()) * 128
+        for x in 0..grid.width {
+            let dx = x.to_f64() - cx
+            let u = dx * cam.scale + cam.dx
+            if std.f64.abs(dx) > cam.half_w || u < 0.0 || u >= image.width.to_f64() { continue }
+            let color = on_black(image.pixels[(row + u.to_i32()).to_u64()]).to_u32()
+            let tag = if painted { image.mask[(band + std.num.min(127,(u * scale_x).to_i32())).to_u64()] } else { 0u8 }
+            pixels[(y * grid.width + x).to_u64()] = if tag == 0 { color } else { mix_ink(color, paint_ink(tag), 139) }
+        }
+    }
+}
+
+priv fn fx_overlay(view: Viewport, app: Studio) needs { Art, Gdi, Win } {
+    if !fx_painting(app) || (app.hover != 799 && app.held != 799) { return }
+    let p = Point { x: 0, y: 0 }
+    let _ = Win.cursor(mut p)
+    let x = p.x - app.bounds.x - view.left
+    let y = p.y - app.bounds.y - view.top
+    let r = view.art
+    if !in_box(r, x, y) { return }
+    let radius = std.num.max(3, device_coord(app.fxui.radius, app.ui.w, app.bounds.w))
+    let ring = box(x - radius, y - radius, radius * 2 + 1, radius * 2 + 1)
+    let dc = view.tile.dc
+    let save = Gdi.save(dc)
+    let _ = Gdi.clip(dc, r.x, r.y, r.x + r.w, r.y + r.h)
+    outline(dc, ring, ring.w, 0xffffffff, 0x101015, 3.5)
+    outline(dc, ring, ring.w, 0xffffffff, paint_colour(app.fxui.brush), 1.9)
+    let _ = Gdi.restore(dc, save)
+}
+
+priv fn sky_icon(dc: u64, x: i32, y: i32, id: i32, c: u32) needs { Art, Gdi } {
+    let g = vector_pen(dc, x, y)
+    let ink = c.to_i32()
+    if id == 731 {
+        curve(g,ink,1.6,0.0,8.0,-13.0,5.0,0.0,-3.0,-1.0,-9.0,255)
+        curve(g,ink,1.6,-1.0,-9.0,7.0,-5.0,8.0,6.0,0.0,8.0,255)
+        curve(g,ink,1.4,0.0,7.0,-6.0,1.0,2.0,2.0,0.0,-2.0,255)
+    } else if id == 732 {
+        icon_lines(g,ink,[0,-9,0,9, -8,-5,8,5, -8,5,8,-5, -3,-7,0,-4, 0,-4,3,-7, -3,7,0,4, 0,4,3,7])
+    } else if id == 733 {
+        icon_lines(g,ink,[-2,-7,-8,3, 5,-7,-4,8, 8,-1,3,7])
+    } else if id == 734 {
+        for i in 0i32..5 {
+            let a = i.to_f64() * 1.25663706
+            oval(g,ink,5.4 * std.f64.sin(a),-5.4 * std.f64.cos(a),2.6,2.6,230)
+        }
+        oval(g,ink,0.0,0.0,1.6,1.6,255)
+    } else if id == 735 {
+        icon_lines(g,ink,[2,-9,-6,2,-6,2,0,2,0,2,-2,9,-2,9,6,-2,6,-2,0,-2,0,-2,2,-9])
+    } else {
+        for a in [-5.0f64,0.0,5.0] { curve(g,ink,1.55,a,7.0,a-6.0,2.0,a+6.0,-2.0,a,-7.0,255) }
+    }
+    end_vector(g)
+}
+
+priv fn fx_button(dc: u64, app: Studio, id: i32) needs { Gdi, Art } {
+    let r = fx_rect(app, id)
+    let p = centre(r)
+    let enabled = fx_enabled(app, id)
+    let active = fx_selected(app, id)
+    let tone = if active { 0x3f202cu32 } else { PANEL }
+    let fill = if !enabled { 0x191a20u32 } else { wash(app, id, tone, if active { 0x4d2937 } else { HOT }) }
+    let edge = if active { 0x91394bu32 } else { fill }
+    let color = if !enabled { 0x707380u32 } else if active { 0xff9caeu32 } else if app.hover == id { WHITE } else { 0xcdd0dbu32 }
+    let name = fx_name(id)
+    panel(dc,r.x,r.y,r.w,r.h,12,fill,edge)
+    if id >= 731 && id <= 736 {
+        let icon: u32 = match id { 731 => 0xff9d68, 732 => 0xbfe1fc, 733 => 0x8cabf1, 734 => 0xf099bd, 735 => 0xc6afff, _ => 0xb8bccb }
+        sky_icon(dc,r.x+22,p.y,id,icon)
+        text_at(dc,r.x+41,p.y-10,14,if active { 600 } else { 400 },color,name,0)
+    } else if id >= 750 && id <= 758 {
+        let marker = paint_colour(id - 750)
+        panel(dc,r.x+10,p.y-4,8,8,8,marker,marker)
+        text_at(dc,r.x+25,p.y-9,13,if active { 600 } else { 400 },color,name,0)
+    } else if id == 780 || id == 781 || id == 782 {
+        let g = vector_pen(dc,p.x-21,p.y)
+        let dir = if id == 781 { -1i32 } else { 1i32 }
+        let d = dir.to_f64()
+        curve(g,color.to_i32(),1.4,-6.0*d,-3.0,6.0*d,-5.0,7.0*d,3.0,3.0*d,5.0,255)
+        icon_lines(g,color.to_i32(),[-6*dir,-3,-3*dir,-6, -6*dir,-3,-3*dir,0])
+        if id == 782 { icon_lines(g,color.to_i32(),[3,5,-3,5]) }
+        end_vector(g)
+        text_at(dc,p.x+8,p.y-9,13,400,color,name,6)
+    } else {
+        text_at(dc,p.x,p.y-9,13,if active || id == 700 { 600 } else { 400 },color,name,6)
+    }
+}
+
+priv fn fx_toggler(dc: u64, app: Studio, id: i32) needs { Gdi, Art } {
+    let r = fx_rect(app,id)
+    let on = fx_selected(app,id)
+    let y = centre(r).y
+    let x = r.x+r.w-34
+    let fill = if on { wash(app,id,CORAL,ACCENT_HOVER) } else { wash(app,id,0x424550,0x565b67) }
+    text_at(dc,r.x,y-10,14,400,wash(app,id,0xd5d7df,WHITE),fx_name(id),0)
+    panel(dc,x,y-9,34,19,19,fill,fill)
+    panel(dc,x+(if on { 18 } else { 3 }),y-6,13,13,13,WHITE,WHITE)
+}
+
+priv fn fx_draw_slider(dc: u64, app: Studio, id: i32) needs { Gdi, Art } {
+    let r = fx_rect(app,id)
+    let y = centre(r).y
+    let n = fx_value(app,id)
+    let at = if id == 759 { (n-3)*(r.w-12)/47 } else { n*(r.w-12)/100 }
+    let value = if id == 759 { "${n}px" } else { "$n%" }
+    text_at(dc,r.x,y-39,14,400,0xd5d7df,fx_name(id),0)
+    mono(dc,r.x+r.w,y-37,14,WHITE,value,2)
+    panel(dc,r.x+5,y-1,r.w-10,3,2,0x393b45,0x393b45)
+    if at > 0 { panel(dc,r.x+5,y-1,at,3,2,CORAL,CORAL) }
+    let x = r.x+6+at
+    if app.hover == id || app.held == id { panel(dc,x-11,y-11,23,23,23,0x592a38,0x592a38) }
+    panel(dc,x-6,y-6,13,13,13,WHITE,WHITE)
+}
+priv fn fx_header(dc: u64, app: Studio, y: i32, value: str) needs { Gdi } {
+    text_at(dc,rail(app)+21,fx_y(app,y)-10,14,600,WHITE,value,0)
+}
+priv fn fx_caption(dc: u64, app: Studio, y: i32, text: str) needs { Gdi } {
+    text_at(dc,rail(app)+21,fx_y(app,y)-9,13,400,MUTED,text,0)
+}
+priv fn fx_divider(dc: u64, app: Studio, y: i32) needs { Gdi } {
+    let line = fx_y(app,y)
+    stroke(dc,rail(app)+21,line,app.ui.w-21,line,1,EDGE)
+}
+
+priv fn draw_fx(dc: u64, app: Studio) needs { Art, Gdi } {
+    let start = rail(app)
+    let left = start+21
+    let right = app.ui.w-21
+    let y = fx_y(app,28)
+    panel(dc,start,TOOLBAR,app.ui.w-start,app.ui.h-TOOLBAR,0,SURFACE,SURFACE)
+    glyph_icon(dc,6,left+8,y,CORAL)
+    text_at(dc,left+27,y-12,17,600,WHITE,"Motion studio",0)
+    for id in 700i32..705 { fx_button(dc,app,id) }
+    if app.fxui.page == 0 {
+        fx_header(dc,app,118,"Camera path")
+        fx_header(dc,app,196,"Cursor force")
+        for id in 710i32..718 { fx_button(dc,app,id) }
+        fx_toggler(dc,app,718)
+        fx_toggler(dc,app,719)
+        fx_divider(dc,app,354)
+        fx_draw_slider(dc,app,720)
+        fx_draw_slider(dc,app,721)
+        fx_caption(dc,app,511,if app.state.draft.track { "Move the cursor to shift focus." } else { "Focus stays centred." })
+    } else if app.fxui.page == 1 {
+        fx_header(dc,app,123,"Atmosphere")
+        for id in 730i32..737 { fx_button(dc,app,id) }
+        fx_draw_slider(dc,app,737)
+        fx_draw_slider(dc,app,738)
+        fx_caption(dc,app,504,"Pulse with system audio.")
+    } else if app.fxui.page == 2 {
+        let r = fx_rect(app,740)
+        let fx = app.state.draft.fx
+        let length = ramp_length(fx)
+        let typing = app.fxui.typing && app.ui.focus == 740
+        let written = fx_chars(fx)
+        let caret = if typing && length < 16 { "|" } else { "" }
+        fx_header(dc,app,119,"Custom characters")
+        mono(dc,right,fx_y(app,119)-7,13,MUTED,"$length/16",2)
+        panel(dc,r.x,r.y,r.w,r.h,11,if typing { BG } else { wash(app,740,PANEL,HOT) },if typing { CORAL } else { EDGE })
+        if length == 0 && !typing { text_at(dc,r.x+12,r.y+10,14,400,MUTED,"Use current character style",0) }
+        else {
+            if typing && app.fxui.replace && length > 0 { panel(dc,r.x+9,r.y+7,length.to_i32()*10+5,26,5,0x693144,0x693144) }
+            mono(dc,r.x+11,r.y+11,17,WHITE,"$written$caret",0)
+        }
+        fx_caption(dc,app,198,"Type or paste from light to dense.")
+        for id in 741i32..745 { fx_button(dc,app,id) }
+        fx_divider(dc,app,330)
+        fx_draw_slider(dc,app,745)
+        fx_draw_slider(dc,app,746)
+        let ramp = if length == 0 { " .:-=+*#%@" } else { written }
+        let n = ramp.len()
+        let count: u64 = 22
+        for i in 0..count {
+            let c = mix_ink(0x3f414b,0xff91a5,(i*255/(count-1)).to_u32())
+            let k = i * (n-1) / (count-1)
+            mono(dc,left+6+(right-left-12)*i.to_i32()/(count-1).to_i32(),fx_y(app,503)-8,16,c,ramp[k..(k+1)],6)
+        }
+    } else {
+        fx_header(dc,app,116,"Brush")
+        for id in 750i32..759 { fx_button(dc,app,id) }
+        fx_caption(dc,app,286,fx_hint(app.fxui.brush+750))
+        fx_draw_slider(dc,app,759)
+        fx_toggler(dc,app,760)
+        fx_toggler(dc,app,761)
+        fx_button(dc,app,762)
+    }
+    fx_divider(dc,app,527)
+    for id in 780i32..783 { fx_button(dc,app,id) }
+    let apply = sidebar_rect(app,10)
+    let fill = wash(app,10,CORAL,ACCENT_HOVER)
+    panel(dc,apply.x,apply.y,apply.w,apply.h,14,fill,fill)
+    text_at(dc,centre(apply).x,centre(apply).y-11,15,600,0x230d14,"Apply wallpaper",6)
+}
+
+priv fn fx_splash(mut gaze: Motion, r: Rect, x: i32, y: i32) {
+    gaze.pulse = 1.0
+    gaze.click_x = axis(x, r.x, r.w)
+    gaze.click_y = axis(y, r.y, r.h)
+}
+priv fn drag_input(mut app: Studio, lib: Library, cursor: Point) needs { Win } {
+    if app.held >= 700 && app.held <= 799 {
+        let x = (cursor.x - app.bounds.x) * app.ui.w / app.bounds.w
+        let y = (cursor.y - app.bounds.y) * app.ui.h / app.bounds.h
+        fx_drag(mut app, lib, x, y)
+    } else { drag(mut app,cursor) }
+}
+
+// Atomically refresh resident masks between frames, never on a worker or
+// halfway through sampling a row. A paused preview still needs one redraw.
+priv fn sync_paint(mut app: Studio, mut lib: Library, mut jobs: [Job]) {
+    app.fxui.changed = false
+    for k in 0..lib.imports.len() {
+        let id = lib.imports[k].id
+        let pos = find_art(app.edit, id)
+        if pos < 0 || app.edit.items[pos.to_u64()].mask == lib.imports[k].image.mask { continue }
+        lib.imports[k].image.mask = app.edit.items[pos.to_u64()].mask.view_of().to_vec()
+        for j in 0..jobs.len() {
+            if jobs[j].choice.media != id { continue }
+            jobs[j].cached = -1
+            jobs[j].ready = false
+        }
+    }
+}
+
+test "studio controls have matching focus and hit targets at compact and large sizes" {
+    for (w, h) in [(1024i32,720i32), (1232,844), (1700,1080)] {
+        let app = check_studio(box(0,0,w,h),96)
+        app.fxui.open = true
+        for page in 0i32..4 {
+            app.fxui.page = page
+            let ids: Vec<i32> = []
+            fx_focus(app,mut ids)
+            let placed: Vec<Rect> = []
+            for id in ids {
+                let r = fx_rect(app,id)
+                let p = centre(r)
+                assert r.x >= rail(app) && r.y >= TOOLBAR && r.x+r.w <= app.ui.w && r.y+r.h <= app.ui.h
+                assert hit(app,p.x,p.y,25) == id
+                assert !accessible_name(app,id).is_empty()
+                for prev in placed {
+                    assert prev.x+prev.w <= r.x || prev.y+prev.h <= r.y || r.x+r.w <= prev.x || r.y+r.h <= prev.y
+                }
+                placed.push(r)
+            }
+        }
+    }
+}
+
+test "studio brush strokes undo per gesture and refresh a held preview" {
+    let app = check_studio(box(0,0,1232,844),96)
+    let lib = Library { points: [], font: [], reel: [], imports: [] }
+    request_item(mut app,lib,-1)
+    received(mut app,mut lib,editor_fixture())
+    fx_open(mut app)
+    assert app.fxui.open
+    fx_click(mut app,lib,704,0,0)
+    let r = preview_rect(app)
+    let p = centre(r)
+    assert preview_options(app).crop.style == -2 && app.state.draft.crop.style >= 0
+    assert hit(app,p.x,p.y,25) == 799
+    fx_click(mut app,lib,799,p.x-39,p.y)
+    fx_drag(mut app,lib,p.x+39,p.y)
+    app.held = 0
+    assert app.fxui.undo == 1
+    assert app.edit.items[0].mask[paint_index(0.5,0.5)] == 1
+    let jobs: Vec<Job> = []
+    sync_paint(mut app,mut lib,mut jobs)
+    assert lib.imports[0].image.mask == app.edit.items[0].mask
+    fx_restore(mut app,false)
+    assert app.edit.items[0].mask.is_empty() && app.fxui.redo == 1
+    fx_restore(mut app,true)
+    assert app.edit.items[0].mask.len() == 16384
+    fx_click(mut app,lib,703,0,0)
+    fx_click(mut app,lib,740,0,0)
+    assert fx_char(mut app,32) && fx_char(mut app,37)
+    assert fx_chars(app.state.draft.fx) == " %"
+    fx_restore(mut app,false)
+    assert ramp_length(app.state.draft.fx) == 0
+    for i in 0i32..30 { fx_set_value(mut app,745,i+1,true) }
+    assert app.fxui.undo == 24
+    for k in 0i32..24 { fx_restore(mut app,false) }
+    assert app.state.draft.fx.morph == 6 && app.fxui.redo == 24
+    for k in 0i32..24 { fx_restore(mut app,true) }
+    assert app.state.draft.fx.morph == 30
+}

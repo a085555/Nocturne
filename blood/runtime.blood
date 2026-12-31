@@ -5,6 +5,7 @@ priv fn refresh(mut app: Studio) needs { Win, Shell } {
     let changed = app.screens != screens
     if changed {
         app.screens = move screens
+        app.play.check_pin = true
         if app.full != 0 { full_screen(mut app) }
         app.bounds = bounds(app.screens[0])
         app.ui.maximized = false
@@ -31,7 +32,7 @@ priv fn capture_sheet(s: Sheet, name: str) needs { Gdi, std.sys.Fs } fails { std
     dump_pixels(name, buf)?
 }
 
-priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64, fixture: str) -> u8 needs { Storage, Swap, Signature, ReleaseHttp, Activity, Win, Art, MediaIO, PickerIO, ExportIO, Clock, Login, Shell, Gdi, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell: bool, gallery_test: bool, signal: u64, fixture: str) -> u8 needs { MeterIO, Storage, Swap, Signature, ReleaseHttp, Activity, Win, Art, MediaIO, PickerIO, ExportIO, BundleIO, VideoIO, Clock, Login, Shell, Gdi, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let exe = executable()
     if exe.len() < 5 { return 2 }
     let probe = mode == "--settings-test"
@@ -53,11 +54,19 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
     }
     let state = decode(data, count(lib))
     let edit = editor(data)
-    if state.resume && !restore_image(mut lib, edit, state.applied, 0) {
-        state.resume = false
+    let play = read_playback(data)
+    play.check_pin = play.mode == 1
+    let protect = active_media(play, state.applied)
+    let applied = state.applied
+    if protect > 0 {
+        applied.scene = CREATED
+        applied.media = protect
+    }
+    if (state.resume || play.mode == 1) && !restore_image(mut lib, edit, applied, 0) {
+        if state.applied.scene == CREATED && play.mode != 1 { state.resume = false }
         edit.notice = "Cannot find the applied source file."
     }
-    if !restore_image(mut lib, edit, state.draft, state.applied.media) {
+    if !restore_image(mut lib, edit, state.draft, protect) {
         state.draft = defaults()
         edit.notice = "Cannot find the source. Choose it again."
     }
@@ -67,7 +76,7 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
     let hwnd = window(r, false)
     if hwnd == 0 { return 3 }
     let ui = workspace(r,if smoke { 96 } else { primary.dpi },smoke || reduced_motion())
-    let app = Studio { hub, ui, hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
+    let app = Studio { fxui: fx_ui(), hub, play, ui, hwnd, bounds: r, full: 0, big: primary, screens, state: snapshot(state), walls: desktop(), gaze: motion(),
         pace: pace(), edit, on_login: !smoke && !gallery_test && login(exe, false), hidden: false, done: false, dirty: true, sliders_dirty: false, repaint: true,
         hover: 0, painted_hover: 0, held: 0, grip: Point { x: 0, y: 0 } }
     if !smoke { app.ui.proxy = Win.create(0,c"BUTTON",c"Nocturne",0x5001000b,0,0,0,0,hwnd,0,Win.module(0),0) }
@@ -99,9 +108,22 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
             compose(app,jobs[0].frame,mut view,studio,images)
             capture_sheet(studio,"settings-$i.bgra")?
         }
+        let playback_ui = playback_controls(mut app,lib,jobs[0].frame,mut view,studio,images)?
+        let playback_output = playback_surfaces(lib)
+        hub_action(mut app,506)
+        hub_action(mut app,550)
+        hub_action(mut app,551)
+        cache_widget(mut app,true)
+        app.ui.zones = 7
+        compose(app,jobs[0].frame,mut view,studio,images)
+        capture_sheet(studio,"settings-desktop.bgra")?
+        hub_action(mut app,550)
+        hub_action(mut app,551)
+        app.edit.changed = false
         hub_action(mut app,509)
         let log = "scenes=${count(lib)}\nscreens=${app.screens.len()}\n"
         for s in app.screens { log.push("${display_name(app.screens, s.id)}  (${s.x},${s.y})\n") }
+        log.push("playback_ui=$playback_ui playback_output=$playback_output\n")
         let workspace_ok = workspace_check(mut app,lib,images,mut log)? && inspect_commands(lib,mut log)
         // Exercise the actual message queue without changing user preferences.
         let tab = centre(strip_rect(app,14))
@@ -136,7 +158,7 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
             good = probe_media(fixture, mut app, mut lib, mut view, studio, images, mut jobs, mut log)?
         }
         std.sys.Fs.write_atomic("smoke.txt", log)?
-        if !good || !controls_ok || !workspace_ok { return 5 }
+        if !good || !controls_ok || !workspace_ok || !playback_ui || !playback_output { return 5 }
         app.done = true
     } else {
         if state.resume {
@@ -169,7 +191,14 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
     let reports = std.sync.Channel.new<Outcome>(1)
     defer std.sync.Channel.release(move tasks)
     defer std.sync.Channel.release(move reports)
+    let commands = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(move commands)
+    let output = std.sync.Atomic.new<i32>(0)
+    let hearing = false
     scope {
+        let sound = fork { sound_worker(commands,output) }
+        defer std.tasks.Task.join_ok(move sound)
+        defer std.sync.Channel.close(commands)
         let updates = fork { maintenance(tasks,reports) }
         defer std.tasks.Task.join_ok(move updates)
         defer std.sync.Channel.close(tasks)
@@ -194,16 +223,21 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
                 feedback(mut app, "Finish or cancel the file dialog before exiting.")
             }
             if app.done { break }
+            request_pin(mut app,lib)
             if app.edit.loading && !sent {
                 if app.edit.pending == 0 { refresh(mut app) }
-                let k = find_art(app.edit, app.edit.pending)
-                let file = if k < 0 { "" } else { app.edit.items[k.to_u64()].path.clone() }
-                sent = request_load(requests, file)
+                sent = queue_file(requests, app)
+                if !sent {
+                    app.edit.pending = -1
+                    app.edit.loading = false
+                    app.play.loading_pin = false
+                    feedback(mut app, "Cannot open this file. Try again.")
+                }
             }
             if sent {
                 if receive_load(results) is .Some(done) {
                     sent = false
-                    if app.edit.pending == -2 {
+                    if app.edit.pending == -2 || app.edit.pending == -3 {
                         app.edit.notice = done.path.clone()
                         app.edit.loading = false
                         app.edit.pending = -1
@@ -228,24 +262,35 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
             }
             let cursor = Point { x: 0, y: 0 }
             let _ = Win.cursor(mut cursor)
-            if app.held != 0 { drag(mut app, cursor) }
+            if app.held != 0 { drag_input(mut app,lib,cursor) }
+            if app.fxui.changed { sync_paint(mut app,mut lib,mut jobs) }
             if studio.w != app.bounds.w || studio.h != app.bounds.h {
                 dispose(studio)
                 studio = sheet(app.bounds.w,app.bounds.h)
                 app.dirty = true
             }
             let shown = !app.hidden && Win.minimized(hwnd) == 0
+            playback_tick(mut app,dt)
+            cache_widget(mut app,refresh_stats)
+            let audio = shown && app.state.draft.scene == CREATED && app.state.draft.fx.audio > 0
+            for layer in app.walls.surfaces {
+                let opts = output_options(app,layer.screen.id)
+                if opts.scene == CREATED && opts.fx.audio > 0 { audio = true }
+            }
+            app.gaze.beat = sound_reaction(commands,output,mut hearing,audio && !app.state.paused && !app.play.game_active)
             let generated = media_playing(app, shown)
+            let rate = target_rate(app)
+            let adaptive = !generated && app.play.mode != 2 && app.play.fps == 0
             let key_id = load_key(app, shown)
             if key_id != app.pace.key {
                 app.pace = pace()
                 app.pace.key = key_id
                 deadline = 0
             }
-            let elapsed = if generated { media_delta(mut app.pace,deadline,start,hz) } else { dt }
+            let elapsed = if generated { media_delta_at(mut app.pace,deadline,start,hz,rate) } else { dt }
             let active = plan(mut app, mut jobs, lib, shown, cursor, elapsed)
             if active {
-                let step = std.f64.round(hz / target_rate(app)).to_u64() * (if app.pace.level == 3 { 2 } else { 1 })
+                let step = std.f64.round(hz / rate).to_u64() * (if adaptive && app.pace.level == 3 { 2 } else { 1 })
                 // Present the first frame as soon as it is ready.
                 deadline = if deadline == 0 && generated { start } else { next_deadline(deadline, start, step) }
                 render_jobs(mut jobs, lib)
@@ -258,7 +303,7 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
                 app.hub.cost += (render_end - start + (ticks() - copy_start)).to_f64()/hz
                 // The keyed pace resets on entering/leaving media. Keep the
                 // selected glyph grid, native buffers and full rate throughout.
-                if !generated && !app.state.paused && app.held == 0 && !app.edit.loading {
+                if adaptive && !app.state.paused && app.held == 0 && !app.edit.loading {
                     tune(mut app.pace, (render_end - start + (ticks() - copy_start)).to_f64(), step.to_f64())
                 }
             } else {
@@ -329,6 +374,7 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
     if app.full != 0 { let _ = Win.destroy(app.full) }
     let _ = Win.destroy(hwnd)
     for image in images { dispose(image) }
+    if app.hub.widget.tile.dc != 0 { dispose(app.hub.widget.tile) }
     dispose_view(view)
     dispose(studio)
     if app.hub.reload { 42 } else { 0 }

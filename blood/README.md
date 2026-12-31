@@ -27,7 +27,9 @@ See the [creator guide](../README.md#make-a-wallpaper) for controls. Source path
 - **React to cursor** steers Depth, Pan, Zoom and Ripple. Switching it off keeps automatic animation running. Older creations retain their motion selections.
 - The loader handles file dialogs and conversion on a worker. The renderer shares decoded frames across views and reuses unchanged frames in Still and Play GIF. GIF playback looks up cumulative delays, preserving the timing of variable-rate clips.
 - Removal opens inside the gallery with Cancel focused. The confirmation identifies the recipe by thumbnail, name and number. The preview holds still while any active desktop wallpaper keeps playing.
-- Static images are sampled at up to 1152 × 720. Animated frames are sampled at up to 640 × 400 and downscaled to fit a 64 MiB decoded cache per source. At most two sources stay resident for independent preview and desktop use. Output dimensions control the ASCII surface and glyph rendering.
+- Static images are sampled at up to 1152 × 720. GIF frames are sampled at up to 640 × 400 and downscaled to fit a 64 MiB decoded cache per source. Independent displays retain their own sources alongside the current preview. Duplicate display assignments can share a resident timeline.
+- [Motion Studio](../README.md#motion-studio) saves a normalized 128 × 128 brush mask, effects and a printable character ramp per creation. The preview and wallpaper share a resident creation's mask. The optional audio meter reads the current render endpoint on a separate worker.
+- MP4 and WebM import uses an optional local FFmpeg executable. Video and imported packages store normalized artwork in a new `.nframes` file beside the app under **Nocturne Assets**. The local profile references that file. Backups include it.
 - The file limit is 64 MiB. Photos may be up to 16,384 pixels per side and 50,331,648 pixels total. GIFs may be up to 4096 pixels per side and 2048 frames, with a combined frame-patch budget of 268,435,456 pixels.
 - The preview uses the selected monitor or primary display for Auto. Each live display uses its own dimensions. A manual resolution stays fixed and is fitted inside mismatched screens. PNG export renders the selected moment without the gallery controls.
 
@@ -71,6 +73,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 | `--smoke` | Checks native input, toolbar, gallery, inspector, keyboard traversal, monitor selection and the creator. Writes `smoke.txt`, a 1232 × 844 `studio.bgra` and five offscreen workspace captures at 100%, 125%, 150%, 175% and 200%. Physical sizes are in the log. |
 | `--smoke "image-or-animation"` | Adds a local fixture, checks iris isolation, playback, cursor response at a fixed timestamp and saved recipes. Captures the editor and removal prompt, PNG exports, animation samples and render timings. Use an empty scratch folder. |
 | `--outputs` | Measures a moving cursor across three simultaneous render jobs, including preview resampling. Writes `outputs.csv`. |
+| `--settings-test` | Samples the performance panel and checks GitHub release metadata through the worker without installing or changing a user profile. |
 | `--verify-signature` | Checks the running public build against its embedded version and key. Returns 9 for an invalid signature. |
 | `--check-github` | Checks stable and preview metadata and validates the current stable asset in memory. Writes `release-check.txt`. |
 | `--profile-test "image-or-animation"` | Exercises migration, a full local backup, source decoding, restore, undo and incomplete backup handling in a new scratch directory. |
@@ -81,7 +84,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 
 ### Frame pacing
 
-Generated wallpapers use a shared 60 Hz presentation clock. Each output draws complete bands of character rows in parallel. The bands share the source, glyphs and lighting while writing directly to separate parts of the output buffer. The renderer keeps the chosen grid and output dimensions under load, subject to the existing preview and 4K pixel budgets.
+Generated wallpapers default to a shared 60 Hz presentation clock. Settings can override the frame rate. Each output draws complete bands of character rows in parallel. The bands share the source, glyphs and lighting while writing directly to separate parts of the output buffer. Panorama mode renders a single native virtual canvas and copies each screen's rectangle.
 
 The GIF timeline uses the centre of each presentation interval. This accounts for the alternating 10 and 20 ms delays common in 60 fps GIFs. **Play GIF** reuses held frames, while the other motion effects keep animating between them. At 1× speed, playback follows the original loop duration. The smoke test compares parallel and serial pixels across different aspect ratios, colours, styles and motion effects.
 

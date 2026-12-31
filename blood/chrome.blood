@@ -21,6 +21,8 @@ priv fn approach(t: f64, on: bool, step: f64) -> f64 {
 // A new scene or layout invalidates all three surfaces. During interaction
 // only repaint the toolbar (1), library (2) or inspector (4) that changed.
 priv fn surface_for(id: i32) -> i32 {
+    if id == 799 { return 0 }
+    if id >= 700 && id < 799 { return 4 }
     if id == 500 { return 1 }
     if id > 500 { return 7 }
     if id == 0 || id == 11 || id == 12 || id == 21 || id == 71 || id == 204 || id >= 400 { return 0 }
@@ -106,6 +108,7 @@ priv fn tick_ui(mut app: Studio,lib: Library,cursor: Point,dt: f64) {
 }
 
 priv fn tip_for(app: Studio, id: i32) -> str {
+    if id >= 700 && id <= 799 { return fx_tip(app,id) }
     if id >= 500 { return hub_label(app,id) }
     if id >= 30 && id <= 36 { return "${swatch_name(id-30)} colours" }
     if id >= 39 && id <= 57 { return colour_tip(id) }
@@ -122,10 +125,11 @@ priv fn tip_for(app: Studio, id: i32) -> str {
         8 => "Pause each display while a fullscreen app covers it",
         9 => "Choose which displays receive this wallpaper",
         10 => "Apply wallpaper", 11 => "Fullscreen   ·   F11", 12 => if app.state.paused { "Play   ·   Space" } else { "Pause   ·   Space" },
-        13 => "Originals", 14 => "Anime", 15 => "Stop wallpaper", 16 => "Create from an image or GIF", 17 => "My Creations",
+        13 => "Originals", 14 => "Anime", 15 => "Stop wallpaper", 16 => "Import media or a .nocturne file", 17 => "My Creations",
         18 => "Previous page", 19 => "Next page", 38 => "Custom colour and accent controls",
         58 => "Edit character size   ·   40 to 180%", 59 => "Edit motion speed   ·   0.25× to 2.00×",
         77 => "Canvas size   ·   Choose a monitor, preset or custom size",
+        79 => "Export this wallpaper as a .nocturne file",
         _ => creator_tip(id)
     }
 }
@@ -152,7 +156,9 @@ priv fn draw_toolbar(dc: u64, app: Studio) needs { Gdi,Art } {
     let end = if app.state.resume { w-350 } else { w-240 }
     let id = if app.ui.tooltip == 0 { app.ui.focus } else { app.ui.tooltip }
     let tip = if app.edit.removing != 0 || id == 11 || id == 12 { "" } else { tip_for(app,id) }
-    let message = if app.edit.loading { if app.edit.pending == -2 { "Saving PNG…" } else { "Opening image…" } }
+    let message = if app.edit.loading {
+            if app.edit.pending == -3 { "Saving wallpaper…" } else if app.edit.pending == -2 { "Saving PNG…" } else { "Opening file…" }
+        }
         else if app.edit.sampling { "Click a colour in the preview   ·   Esc to cancel" }
         else if app.ui.toast > 0.0 { app.ui.notice.clone() }
         else if app.ui.saved > 0.0 && app.ui.tooltip == 0 { "Changes saved" }
@@ -213,6 +219,16 @@ priv fn gallery(dc: u64,images: [Sheet],app: Studio) needs { Gdi,Win,Art } {
             panel(dc,x,cy+16,line_w,2,0,CORAL,CORAL)
         }
     }
+    if app.state.draft.scene != PERSONAL {
+        let save = strip_rect(app, 79)
+        let enabled = action_rect(app, 79, scenes).w > 0
+        let fill = if enabled { wash(app, 79, PANEL, HOT) } else { BG }
+        let ink = if enabled { WHITE } else { MUTED }
+        panel(dc,save.x,save.y,save.w,save.h,10,fill,fill)
+        creator_icon(dc,75,save.x+17,centre(save).y,ink)
+        text_at(dc,centre(save).x+10,centre(save).y-9,13,600,ink,
+            if save.w < 138 { "Export file" } else { "Export .nocturne" },6)
+    }
     let pages = page_count(app.edit,scenes)
     if pages > 1 {
         for id in [18i32,19] {
@@ -241,7 +257,7 @@ priv fn gallery(dc: u64,images: [Sheet],app: Studio) needs { Gdi,Win,Art } {
         outline(dc,area,12,0xffffffff,0,2.0)
         if edge != BG { outline(dc,inset(area,-1),13,0xffffffff,edge,1.65) }
         text_at(dc,r.x+1,r.y+r.h-21,13,if chosen { 600 } else { 400 },if chosen { WHITE } else { wash(app,i+100,0xbcc0cd,WHITE) },title(i),0)
-        if app.state.resume && app.state.applied.scene == i { glyph_icon(dc,22,r.x+r.w-9,r.y+r.h-12,MINT) }
+        if playing_scene(app,i) { glyph_icon(dc,22,r.x+r.w-9,r.y+r.h-12,MINT) }
     }
 }
 

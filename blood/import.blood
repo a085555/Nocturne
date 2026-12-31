@@ -3,11 +3,12 @@ namespace nocturne
 // ARGB is straight alpha. Decoding, compositing and scaling happen at import,
 // so drawing a frame never has to reopen a file or replay earlier GIF frames.
 priv struct Media {
+    mask: Vec<u8>
     width: i32, height: i32, pixels: Vec<u32>, ends: Vec<i32>, duration: i32, error: str
 }
 
 priv fn empty_media() -> Media {
-    Media { width: 0, height: 0, pixels: [], ends: [], duration: 0, error: "" }
+    Media { mask: [], width: 0, height: 0, pixels: [], ends: [], duration: 0, error: "" }
 }
 
 priv fn media_error(reason: str) -> Media {
@@ -54,7 +55,7 @@ priv fn photo_pixels(image: u64, area: Rect) -> Media needs { Art, MediaIO } {
     let count = (area.w * area.h).to_u64()
     let pixels: Vec<u32> = Vec.filled(count, 0)
     let _ = MediaIO.copy(mut pixels, data.scan, count * 4)
-    Media { width: area.w, height: area.h, pixels, ends: [0], duration: 0, error: "" }
+    Media { mask: [], width: area.w, height: area.h, pixels, ends: [0], duration: 0, error: "" }
 }
 
 priv fn photo(path: [u16]) -> Media needs { Art, MediaIO } {
@@ -405,7 +406,7 @@ priv fn gif(data: [u8]) -> Media {
         if frames.len() > 1 { duration += f.delay }
         ends.push(duration)
     }
-    Media { width: area.w, height: area.h, pixels, ends, duration, error: "" }
+    Media { mask: [], width: area.w, height: area.h, pixels, ends, duration, error: "" }
 }
 
 test "GIF transparency, partial frames, restore previous, clear and uneven delays" {

@@ -6,8 +6,10 @@ priv fn hub_body(app: Studio) -> Rect {
     box(r.x+230,r.y+84,590,460)
 }
 priv fn hub_label(app: Studio,id: i32) -> str {
+    if id == 506 || (id >= 550 && id <= 560) { return widget_title(id) }
+    if id >= 600 && id < 700 { return play_label(app,id) }
     match id {
-        500 => "Settings", 501 => "Updates", 502 => "Backups", 503 => "Performance", 509 => "Close settings",
+        500 => "Settings", 501 => "Updates", 502 => "Backups", 503 => "Performance", 504 | 505 => "Playback", 509 => "Close settings",
         510 => "Check automatically every six hours", 511 => "Check when Nocturne opens",
         512 => "Download verified updates", 513 => "Install while the studio is hidden",
         514 => "Include beta releases", 515 => "Keep the previous version",
@@ -26,7 +28,10 @@ priv fn hub_rect(app: Studio,id: i32) -> Rect {
         if id == 540 || id == 541 { return box(b.x+302+(id-540)*150,b.y+188,138,38) }
         return empty_box()
     }
-    if id >= 501 && id <= 503 { return box(r.x+14,r.y+84+46*(id-501),174,40) }
+    if id == 506 { return box(r.x+14,r.y+268,174,40) }
+    if app.hub.page == 6 && id >= 550 { return widget_rect(b,id) }
+    if id >= 600 && id < 700 { return play_rect(app,id,b) }
+    if id >= 501 && id <= 504 { return box(r.x+14,r.y+84+46*(id-501),174,40) }
     if app.hub.page == 1 {
         if id == 521 { return box(b.x,b.y+418,134,36) }
         if !app.hub.official || app.hub.busy != 0 { return empty_box() }
@@ -48,7 +53,11 @@ priv fn hub_rect(app: Studio,id: i32) -> Rect {
     empty_box()
 }
 priv fn hub_hit(app: Studio,x: i32,y: i32) -> i32 {
-    for id in 501i32..542 { if in_box(hub_rect(app,id),x,y) { return id } }
+    for id in 501i32..561 { if in_box(hub_rect(app,id),x,y) { return id } }
+    if app.hub.page == 4 || app.hub.page == 5 {
+        let b = hub_body(app)
+        for id in 600i32..686 { if in_box(play_rect(app,id,b),x,y) { return id } }
+    }
     0
 }
 priv fn hub_action(mut app: Studio,id: i32) {
@@ -61,6 +70,7 @@ priv fn hub_action(mut app: Studio,id: i32) {
         app.hub.page = 1
         app.hub.confirm = 0
     } else if id == 509 {
+        app.hub.player.layout = -1
         app.hub.page = 0
         app.hub.confirm = 0
         app.repaint = true
@@ -69,8 +79,14 @@ priv fn hub_action(mut app: Studio,id: i32) {
     } else if id == 541 {
         app.hub.request = app.hub.confirm
         app.hub.confirm = 0
-    } else if id >= 501 && id <= 503 {
+    } else if (id >= 501 && id <= 504) || id == 506 {
         app.hub.page = id-500
+        if id == 506 { app.hub.widget.changed = true }
+    } else if id >= 550 && id <= 560 {
+        widget_action(mut app.hub.widget,id)
+        app.edit.changed = true
+        app.ui.focus = id
+        app.ui.focus = id
     } else if id >= 510 && id <= 515 {
         let p = app.hub.prefs
         if id == 510 { p.checks = !p.checks
@@ -103,7 +119,10 @@ priv fn hub_keyboard(mut app: Studio,code: u64,back: bool) {
         hub_action(mut app,id)
     } else if code == 9 || code == 38 || code == 40 {
         let ids: Vec<i32> = []
-        for id in 501i32..542 { if hub_rect(app,id).w > 0 { ids.push(id) } }
+        for id in 501i32..561 { if hub_rect(app,id).w > 0 { ids.push(id) } }
+        if app.hub.page == 4 || app.hub.page == 5 {
+            for id in 600i32..686 { if hub_rect(app,id).w > 0 { ids.push(id) } }
+        }
         app.ui.focus = pop_next(ids,app.ui.focus,back || code == 38)
         app.dirty = true
     } else if code == 13 || code == 32 {
@@ -190,13 +209,13 @@ priv fn draw_hub(studio: Sheet,app: Studio) needs { Art,Gdi,Win } {
     stroke(dc,r.x+202,r.y+1,r.x+202,r.y+r.h-1,1,EDGE)
     glyph_icon(dc,0,r.x+36,r.y+40,CORAL)
     text_at(dc,r.x+60,r.y+25,21,600,WHITE,"Settings",0)
-    for i in 1i32..4 {
-        let y = r.y+84+(i-1)*46
-        let active = app.hub.page == i
+    for i in [1i32,2,3,4,6] {
+        let y = r.y+84+(std.num.min(i,5)-1)*46
+        let active = app.hub.page == i || (i == 4 && app.hub.page == 5)
         let fill = if active { 0x36232c } else { wash(app,500+i,0x18191f,HOT) }
         panel(dc,r.x+14,y,174,40,12,fill,fill)
         let color = if active { ACCENT_HOVER } else { 0xbfc1cf }
-        glyph_icon(dc,if i == 1 { 28 } else if i == 2 { 29 } else { 6 },r.x+36,y+20,color)
+        glyph_icon(dc,if i == 1 { 28 } else if i == 2 { 29 } else if i == 4 { 25 } else if i == 6 { 8 } else { 6 },r.x+36,y+20,color)
         text_at(dc,r.x+55,y+9,15,600,color,hub_label(app,500+i),0)
     }
     mono(dc,r.x+26,r.y+r.h-44,14,MUTED,BLOOD_TAG,0)
@@ -221,8 +240,10 @@ priv fn draw_hub(studio: Sheet,app: Studio) needs { Art,Gdi,Win } {
             text_at(dc,b.x+b.w-32,r.y+31,13,400,MUTED,note,2)
         }
     } else if app.hub.page == 2 { backup_panel(dc,app,b) }
+    else if app.hub.page == 4 || app.hub.page == 5 { play_panel(dc,app,b) }
+    else if app.hub.page == 6 { widget_panel(dc,app,b) }
     else { performance_panel(dc,app,b) }
     let focus = hub_rect(app,app.ui.focus)
-    if focus.w > 0 { outline(dc,inset(focus,-2),12,0xffffffff,0xff9cae,1.2) }
+    if focus.w > 0 && app.ui.focus < 600 { outline(dc,inset(focus,-2),12,0xffffffff,0xff9cae,1.2) }
     let _ = Gdi.restore(dc,saved)
 }

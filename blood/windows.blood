@@ -16,6 +16,8 @@ priv struct Info {
 }
 
 priv extern service Win {
+    fn notification(mut state: i32) -> i32 = "SHQueryUserNotificationState"
+    fn local_time(mut value: LocalClock) = "GetLocalTime"
     fn preference(which: u32, size: u32, mut flag: i32, flags: u32) -> i32 = "SystemParametersInfoW"
     fn key_focus(hwnd: u64) -> u64 = "SetFocus"
     fn notify_accessible(event: u32, hwnd: u64, obj: i32, child: i32) = "NotifyWinEvent"
@@ -24,6 +26,7 @@ priv extern service Win {
     fn set_cursor(handle: u64) -> u64 = "SetCursor"
     fn black(dc: u64, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32 = "PatBlt"
     fn pressed(key: i32) -> i16 = "GetKeyState"
+    fn mouse_down(button: i32) -> i16 = "GetAsyncKeyState"
     fn clipboard(hwnd: u64) -> i32 = "OpenClipboard"
     fn clip_data(format: u32) -> u64 = "GetClipboardData"
     fn close_clipboard() -> i32 = "CloseClipboard"

@@ -4,9 +4,9 @@ namespace nocturne
 // plane seen through the relief, plus the light incident on that surface.
 // GIF frames, the colour picker and a frozen export all use the same map.
 @derive(Copy)
-priv struct ReliefPoint { u: f64, v: f64, light: f64, gleam: f64 }
+priv struct ReliefPoint { u: f64, v: f64, light: f64, gleam: f64, blur: f64, shift: f64 }
 priv struct Relief {
-    cols: i32, rows: i32, sx: f64, sy: f64, points: Vec<ReliefPoint>
+    cols: i32, rows: i32, sx: f64, sy: f64, points: Vec<ReliefPoint>, matte: Vec<u8>
 }
 
 // Average a small patch in premultiplied colour. A dark silhouette against
@@ -60,12 +60,16 @@ priv fn smooth_relief(mut depth: [f64], mut scratch: [f64], cols: i32, rows: i32
 }
 
 priv fn make_relief(image: Media, base: i32, cam: Camera, o: Options, m: Motion) -> Relief {
-    if o.effect != 5 { return Relief { cols: 0, rows: 0, sx: 0.0, sy: 0.0, points: [] } }
+    let matte: Vec<u8> = if o.fx.cutout { cutout_mask(image, base) } else { [] }
+    let tags: u8 = 0
+    if image.mask.len() == 16384 { for tag in image.mask { tags |= tag } }
+    let warp = warp_enabled(o, tags)
+    if o.effect != 5 && !warp { return Relief { cols: 0, rows: 0, sx: 0.0, sy: 0.0, points: [], matte } }
     let w = image.width.to_f64()
     let h = image.height.to_f64()
     let longest = std.num.max(image.width, image.height)
-    let cols = 1 + std.num.max(12, 80 * image.width / longest)
-    let rows = 1 + std.num.max(12, 80 * image.height / longest)
+    let cols = if (tags & 239) != 0 { 129 } else { 1 + std.num.max(12, 80 * image.width / longest) }
+    let rows = if (tags & 239) != 0 { 129 } else { 1 + std.num.max(12, 80 * image.height / longest) }
     let count = (cols * rows).to_u64()
     let dx = w / (cols - 1).to_f64()
     let dy = h / (rows - 1).to_f64()
@@ -100,7 +104,8 @@ priv fn make_relief(image: Media, base: i32, cam: Camera, o: Options, m: Motion)
     let lamp_x = 0.59 * gaze.x + 0.37 * gaze.target_x + 0.11 * std.f64.sin(t * 0.67)
     let lamp_y = 0.59 * gaze.y + 0.37 * gaze.target_y - 0.13 * std.f64.cos(t * 0.56)
     let sweep = 1.18 * std.f64.sin(t * 0.48) + 0.39 * lamp_x
-    let points = Vec.filled(count, ReliefPoint { u: 0.0, v: 0.0, light: 0.0, gleam: 0.0 })
+    let proj = projection(o, m, cam, w, h, tags)
+    let points = Vec.filled(count, ReliefPoint { u: 0.0, v: 0.0, light: 0.0, gleam: 0.0, blur: 0.0, shift: 0.0 })
     for j in 0..rows {
         let v = dy * j.to_f64()
         let top = std.num.max(0, j - 1) * cols
@@ -134,16 +139,20 @@ priv fn make_relief(image: Media, base: i32, cam: Camera, o: Options, m: Motion)
             let rim = sat(2.3 * slope)
             let gleam = sat(rim * (0.81 / (1.0 + 55.0 * wave * wave) + 0.62 * pool) + 0.29 * pool * pool)
             let light = 0.21 * (lambert - 0.61) + pool * (0.08 + 0.11 * gaze.activity) + 0.31 * gleam
-            points[at] = ReliefPoint { u: std.num.clamp(src_x, 0.0, w - 0.000001),
-                v: std.num.clamp(src_y, 0.0, h - 0.000001), light, gleam }
+            let point = if o.effect == 5 { ReliefPoint { u: src_x, v: src_y, light, gleam, blur: 0.0, shift: 0.0 } }
+                else { ReliefPoint { u, v, light: 0.0, gleam: 0.0, blur: 0.0, shift: 0.0 } }
+            if warp { point = warp_point(proj, image.mask, point, u, v, x, y, z, vx, vy) }
+            point.u = std.num.clamp(point.u, 0.0, w - 0.000001)
+            point.v = std.num.clamp(point.v, 0.0, h - 0.000001)
+            points[at] = point
         }
     }
-    Relief { cols, rows, sx: 1.0 / dx, sy: 1.0 / dy, points }
+    Relief { cols, rows, sx: 1.0 / dx, sy: 1.0 / dy, points, matte }
 }
 
 @overflow(wrap)
 priv fn relief_at(field: Relief, u: f64, v: f64) -> ReliefPoint {
-    if field.cols == 0 { return ReliefPoint { u, v, light: 0.0, gleam: 0.0 } }
+    if field.cols == 0 { return ReliefPoint { u, v, light: 0.0, gleam: 0.0, blur: 0.0, shift: 0.0 } }
     let x = field.sx * u
     let y = field.sy * v
     let i = std.num.min(field.cols - 2, x.to_i32())
@@ -161,6 +170,7 @@ priv fn relief_at(field: Relief, u: f64, v: f64) -> ReliefPoint {
     let r = field.points[next]
     let s = field.points[next + 1]
     ReliefPoint { u: a*p.u + b*q.u + c*r.u + d*s.u, v: a*p.v + b*q.v + c*r.v + d*s.v,
+        blur: a*p.blur + b*q.blur + c*r.blur + d*s.blur, shift: a*p.shift + b*q.shift + c*r.shift + d*s.shift,
         light: a*p.light + b*q.light + c*r.light + d*s.light, gleam: a*p.gleam + b*q.gleam + c*r.gleam + d*s.gleam }
 }
 
@@ -172,13 +182,13 @@ priv fn relief_at(field: Relief, u: f64, v: f64) -> ReliefPoint {
 priv fn show_relief(mut pixels: [u32], grid: Grid, image: Media, offset: i32, cam: Camera, field: Relief) {
     let cx = grid.width.to_f64() * 0.5
     let cy = grid.height.to_f64() * 0.5
-    let start = cam.dx - cx * cam.scale
-    let left = std.num.max(std.f64.ceil(cx - cam.half_w).to_i32(), std.f64.ceil(-start / cam.scale).to_i32())
-    let end = std.num.min(std.f64.ceil(cx + cam.half_w).to_i32(),
-        std.f64.ceil((image.width.to_f64() - start) / cam.scale).to_i32())
-    if end <= left { return }
     for y in 0..grid.height {
         if std.f64.abs(y.to_f64() - cy) > cam.half_h { continue }
+        let start = cam.dx - cx * cam.scale + sidestep(cam, y.to_f64(), grid.height)
+        let left = std.num.max(std.f64.ceil(cx - cam.half_w).to_i32(), std.f64.ceil(-start / cam.scale).to_i32())
+        let end = std.num.min(std.f64.ceil(cx + cam.half_w).to_i32(),
+            std.f64.ceil((image.width.to_f64() - start) / cam.scale).to_i32())
+        if end <= left { continue }
         let v = (y.to_f64() - cy) * cam.scale + cam.dy
         if v < 0.0 || v >= image.height.to_f64() { continue }
         let sy = v * field.sy
@@ -222,12 +232,12 @@ test "depth separates foreground, follows the active GIF frame and matches the c
             pixels[(2560 + y * 64 + x).to_u64()] = 0xffe0a000 | x.to_u32()
         }
     }
-    let image = Media { width: 64, height: 40, pixels, ends: [100, 220], duration: 220, error: "" }
+    let image = Media { mask: [], width: 64, height: 40, pixels, ends: [100, 220], duration: 220, error: "" }
     let lib = Library { points: [], reel: [], font: [], imports: [Resident { id: 3, image }] }
     let o = defaults()
     o.effect = 5
     o.media = 3
-    let m = Motion { time: 0.15, x: 0.92, y: -0.32, activity: 0.6, target_x: 0.99, target_y: -0.35 }
+    let m = Motion { pulse: 0.0, beat: 0.0, click_x: 0.0, click_y: 0.0, time: 0.15, x: 0.92, y: -0.32, activity: 0.6, target_x: 0.99, target_y: -0.35 }
     let cam = camera(o, m, 128, 80, lib.imports[0].image)
     let field = make_relief(lib.imports[0].image, 2560, cam, o, m)
     let plain = make_relief(lib.imports[0].image, 0, cam, o, m)
@@ -248,12 +258,12 @@ test "depth separates foreground, follows the active GIF frame and matches the c
 }
 
 test "depth pins borders, drifts at rest and ignores all pointer inputs when disabled" {
-    let image = Media { width: 1, height: 1, pixels: [0x80ff0000], ends: [0], duration: 0, error: "" }
+    let image = Media { mask: [], width: 1, height: 1, pixels: [0x80ff0000], ends: [0], duration: 0, error: "" }
     let o = defaults()
     o.effect = 5
     o.track = false
     let m = motion()
-    let moved = Motion { time: m.time, x: 1.0, y: -1.0, activity: 1.0, target_x: -0.1, target_y: 0.8 }
+    let moved = Motion { pulse: 0.0, beat: 0.0, click_x: 0.0, click_y: 0.0, time: m.time, x: 1.0, y: -1.0, activity: 1.0, target_x: -0.1, target_y: 0.8 }
     let cam = camera(o, m, 1920, 1080, image)
     let a = make_relief(image, 0, cam, o, m)
     let b = make_relief(image, 0, cam, o, moved)

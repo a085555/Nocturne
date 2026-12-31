@@ -33,7 +33,7 @@ priv fn freeze_export(lib: Library, o: Options, m: Motion, w: i32, h: i32) -> Op
         if index >= entry.image.pixels.len() / count { return .None }
         let start = count * index
         let pixels = entry.image.pixels[start..(start + count)].to_vec()
-        let image = Media { width, height, pixels, ends: [0], duration: 0, error: "" }
+        let image = Media { mask: entry.image.mask.view_of().to_vec(), width, height, pixels, ends: [0], duration: 0, error: "" }
         let options = o
         options.scene = CREATED
         // Auto colour treats the first frame's border as the background.
@@ -110,7 +110,7 @@ test "PNG exports respect the exact confirmed filename" {
 }
 
 test "PNG export freezes only the selected GIF frame and its reference colour" {
-    let image = Media { width: 1, height: 1, pixels: [0xff112233, 0xff445566, 0xff778899],
+    let image = Media { mask: [], width: 1, height: 1, pixels: [0xff112233, 0xff445566, 0xff778899],
         ends: [40, 100, 150], duration: 150, error: "" }
     let lib = Library { points: [], reel: [], font: Vec.filled(128 * 864, 0), imports: [Resident { id: 7, image }] }
     let o = defaults()

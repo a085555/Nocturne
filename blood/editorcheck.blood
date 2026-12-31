@@ -6,8 +6,8 @@ priv fn editor_fixture() -> Loaded {
     let pixels: Vec<u32> = Vec.filled(18, 0xff214063)
     pixels[4] = 0xffd27534
     pixels[13] = 0xff54dc86
-    let image = Media { width: 3, height: 3, pixels, ends: [50, 190], duration: 190, error: "" }
-    Loaded { path: "Nocturne test 海.gif", image }
+    let image = Media { width: 3, height: 3, pixels, ends: [50, 190], duration: 190, mask: [], error: "" }
+    Loaded { path: "Nocturne test 海.gif", image, recipe: .None }
 }
 
 priv fn editor_failed(mut log: str, stage: str) -> bool {

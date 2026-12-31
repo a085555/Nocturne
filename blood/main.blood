@@ -1,7 +1,7 @@
 namespace nocturne
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, Art, Assets, Clock, Win, Gdi, Login, Shell, MediaIO, PickerIO, ExportIO, Storage, Signature, ReleaseHttp, Swap, Activity } {
+    provide { std.sys.Host, std.Unsafe, MeterIO, Art, Assets, Clock, Win, Gdi, Login, Shell, MediaIO, PickerIO, ExportIO, BundleIO, VideoIO, Storage, Signature, ReleaseHttp, Swap, Activity } {
         let _ = Win.dpi(-4)
         let token: u64 = 0
         let cfg = GdiInput { version: 1, debug_fn: 0, no_thread: 0, no_codecs: 0 }

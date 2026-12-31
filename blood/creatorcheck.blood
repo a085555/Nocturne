@@ -39,8 +39,18 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     log.push("decode=${image.width}x${image.height} frames=${image.ends.len()} duration=${image.duration}ms load=${ms}ms ${image.error}\n")
     if image.width == 0 { return false }
     request_item(mut app, lib, -1)
-    received(mut app, mut lib, Loaded { path: file.clone(), image })
+    received(mut app, mut lib, Loaded { path: file.clone(), image, recipe: .None })
     capture_editor("create.bgra", mut app, lib, mut view, studio, images, mut jobs)?
+    let icon = centre(action_rect(app,78,25))
+    if hit(app,icon.x,icon.y,25) != 78 { return false }
+    fx_open(mut app)
+    if !app.fxui.open { return false }
+    for page in 0i32..4 {
+        fx_click(mut app,lib,701+page,0,0)
+        capture_editor("motion-studio-$page.bgra",mut app,lib,mut view,studio,images,mut jobs)?
+    }
+    fx_close(mut app)
+    capture_editor("create.bgra",mut app,lib,mut view,studio,images,mut jobs)?
     let first = signature(jobs[0].frame.pixels)
     if save_pixels(std.sys.utf8_to_utf16_nul("ascii.png"), jobs[0].frame.pixels, jobs[0].frame.grid.width, jobs[0].frame.grid.height) != 1 { return false }
     dump_pixels("ascii.bgra", jobs[0].frame.pixels)?

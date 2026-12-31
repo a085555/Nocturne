@@ -2,6 +2,7 @@ namespace nocturne
 
 @derive(Copy, Eq)
 priv struct Options {
+    fx: Effects
     scene: i32, palette: i32, size: i32, speed: i32, track: bool, auto_pause: bool, still: i16, display: i32
     custom: i32, target_area: i32, media: i32, contrast: i32, brightness: i32, sample: i32, effect: i32, crop: Crop
 }
@@ -13,7 +14,7 @@ priv fn snapshot(s: Settings) -> Settings {
     Settings { draft: s.draft, applied: s.applied, paused: s.paused, resume: s.resume, saved: s.saved }
 }
 priv fn defaults() -> Options {
-    Options { scene: 0, palette: 0, size: 65, speed: 100, track: true, auto_pause: true, display: 0,
+    Options { fx: effects(), scene: 0, palette: 0, size: 65, speed: 100, track: true, auto_pause: true, display: 0,
         custom: 0xff304c, target_area: 0, media: 0, contrast: 100, brightness: 100, sample: -1, effect: 0, still: 0, crop: crop_default() }
 }
 priv fn initial() -> Settings {
@@ -36,6 +37,7 @@ priv fn option(mut o: Options, key: str, v: str, scenes: i32) {
     else if key == "Brightness" { o.brightness = number(v, 100, 25, 200) }
     else if key == "Sample" { o.sample = number(v, -1, -1, 16777215) }
     else if key == "Effect" { o.effect = number(v, 0, 0, 5) }
+    else if key == "Effects" { o.fx = read_effects(v) }
     else if key == "Still" { o.still = number(v, 0, 0, 2047).to_i16() }
     else if key == "Crop" { o.crop = read_crop(v) }
     else if key == "Size" { o.size = number(v, 65, 40, 180) }
@@ -72,6 +74,7 @@ priv fn lines(o: Options, p: str) -> str {
     let text = "${p}Scene=${o.scene}\n${p}Palette=${o.palette}\n${p}Size=${o.size}\n${p}Speed=${o.speed}\n"
     text.push("${p}RGB=${o.custom}\n${p}Region=${o.target_area}\n${p}Media=${o.media}\n${p}Effect=${o.effect}\n")
     text.push("${p}Still=${o.still}\n${p}Crop=${crop_line(o.crop)}\n")
+    text.push("${p}Effects=${effects_line(o.fx)}\n")
     text.push("${p}Contrast=${o.contrast}\n${p}Brightness=${o.brightness}\n${p}Sample=${o.sample}\n")
     text.push("${p}Cursor=${flag(o.track)}\n${p}FullscreenPause=${flag(o.auto_pause)}\n${p}Display=${o.display}\n")
     text

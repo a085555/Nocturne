@@ -1,0 +1,455 @@
+namespace nocturne
+
+@repr(C) @derive(Copy)
+priv struct LocalClock {
+    year: u16, month: u16, weekday: u16, day: u16
+    hour: u16, minute: u16, second: u16, millis: u16
+}
+
+@derive(Copy, Eq)
+priv struct TimeSlot { minute: i32, scene: i32 }
+
+// Monitor assignments, playlist and local-time schedule are independent of
+// the preview. Only durable choices are serialized, never pauses from games.
+priv struct Playback {
+    mode: i32, fps: i32, gaming: bool, picks: Vec<Options>
+    list: Vec<i32>, interval: i32, period: i32, shuffle: bool, schedule_on: bool, schedule: Vec<TimeSlot>
+    game_active: bool, poll: f64, minute: i32, index: i32, elapsed: f64
+    bag: Vec<i32>, dealt: bool, seed: u32, last_scene: i32, check_pin: bool, loading_pin: bool
+}
+
+priv fn playback() -> Playback {
+    Playback { mode: 0, fps: 0, gaming: false, picks: [], list: [], interval: 0, period: 300,
+        shuffle: false, schedule_on: false, schedule: [], game_active: false, poll: 0.0, minute: -1,
+        index: 0, elapsed: 0.0, bag: [], dealt: false, seed: 0, last_scene: -1, check_pin: false, loading_pin: false }
+}
+
+priv fn pick_position(p: Playback, display: i32) -> i32 {
+    for k in 0..p.picks.len() {
+        if p.picks[k].display == display { return k.to_i32() }
+    }
+    -1
+}
+
+priv fn remember_display(mut p: Playback, o: Options) {
+    if o.display < 1 || o.display > 128 { return }
+    let i = pick_position(p, o.display)
+    if i < 0 { p.picks.push(o) } else { p.picks[i.to_u64()] = o }
+}
+
+priv fn clear_display(mut p: Playback, display: i32) {
+    let keep: Vec<Options> = []
+    for o in p.picks { if o.display != display { keep.push(o) } }
+    p.picks = move keep
+}
+
+// Manual Apply and Stop end automatic playback without clearing the saved
+// display recipes, playlist order, shuffle preference or scheduled times.
+priv fn stop_rotation(mut app: Studio) {
+    if app.play.interval > 0 { app.play.period = app.play.interval }
+    app.play.interval = 0
+    app.play.schedule_on = false
+    app.play.elapsed = 0.0
+    app.play.index = 0
+    app.play.dealt = false
+    app.play.bag = []
+    app.play.last_scene = -1
+    app.play.game_active = false
+    app.play.poll = 0.0
+    app.edit.changed = true
+}
+
+// Commit the selection only after the new wallpaper and tray both exist.
+// Other screens that used the old fallback keep displaying that wallpaper.
+priv fn accept_wallpaper(mut app: Studio, o: Options) {
+    stop_rotation(mut app)
+    if app.play.mode != 1 { return }
+    if app.state.resume {
+        for s in app.screens {
+            if s.id == o.display || pick_position(app.play, s.id) >= 0 { continue }
+            let old = app.state.applied
+            old.display = s.id
+            remember_display(mut app.play, old)
+        }
+    }
+    remember_display(mut app.play, o)
+    app.hub.player.display = o.display
+    app.play.check_pin = true
+}
+
+priv fn forget_wallpaper(mut p: Playback, id: i32) {
+    let keep: Vec<Options> = []
+    for o in p.picks {
+        if o.scene != CREATED || o.media != id { keep.push(o) }
+    }
+    p.picks = move keep
+}
+
+priv fn active_media(p: Playback, applied: Options) -> i32 {
+    if applied.scene == CREATED { return applied.media }
+    if p.mode == 1 {
+        for o in p.picks {
+            if o.scene == CREATED && o.media > 0 { return o.media }
+        }
+    }
+    0
+}
+
+// A resident belongs to every display that uses this exact creation. Never
+// overwrite another display's file just because a new preview was selected.
+priv fn in_use(app: Studio, id: i32) -> bool {
+    if id <= 0 { return false }
+    if app.state.applied.scene == CREATED && app.state.applied.media == id { return true }
+    if app.play.mode != 1 { return false }
+    for s in app.screens {
+        let k = pick_position(app.play,s.id)
+        if k >= 0 {
+            let pick = app.play.picks[k.to_u64()]
+            if pick.scene == CREATED && pick.media == id { return true }
+        }
+    }
+    false
+}
+
+priv fn keep_source(mut lib: Library, app: Studio, id: i32, move image: Media, keep_draft: bool) {
+    let item = Resident { id, image }
+    if lib.imports.len() >= 2 {
+        for i in 0..lib.imports.len() {
+            let other = lib.imports[i].id
+            if keep_draft && other == app.state.draft.media { continue }
+            if app.state.resume && in_use(app,other) { continue }
+            lib.imports[i] = move item
+            return
+        }
+    }
+    lib.imports.push(move item)
+}
+
+priv fn request_pin(mut app: Studio, lib: Library) {
+    if !app.play.check_pin || app.edit.loading { return }
+    app.play.check_pin = false
+    if !app.state.resume || app.play.mode != 1 { return }
+    for screen in app.screens {
+        let k = pick_position(app.play,screen.id)
+        if k < 0 { continue }
+        let pick = app.play.picks[k.to_u64()]
+        let id = pick.media
+        if pick.scene != CREATED || id <= 0 || has_media(lib,id) || find_art(app.edit,id) < 0 { continue }
+        app.edit.pending = id
+        app.edit.loading = true
+        app.play.loading_pin = true
+        app.dirty = true
+        return
+    }
+}
+
+priv fn finish_pin(mut app: Studio, mut lib: Library, id: i32, move result: Loaded) {
+    app.play.loading_pin = false
+    if !app.state.resume || app.play.mode != 1 || !in_use(app,id) { return }
+    let k = find_art(app.edit,id)
+    if k < 0 || !result.image.error.is_empty() || result.image.width <= 0 {
+        feedback(mut app,"Cannot open the assigned source. Select the file again.")
+        return
+    }
+    let image = move result.image
+    image.mask = app.edit.items[k.to_u64()].mask.view_of().to_vec()
+    keep_source(mut lib,app,id,move image,true)
+    app.play.check_pin = true
+    app.repaint = true
+}
+
+priv fn playing_scene(app: Studio, scene: i32) -> bool {
+    if !app.state.resume { return false }
+    for s in app.walls.surfaces {
+        if output_options(app,s.screen.id).scene == scene { return true }
+    }
+    false
+}
+
+priv fn playlist_toggle(mut p: Playback, scene: i32) {
+    if scene < 0 || scene > PERSONAL { return }
+    let keep: Vec<i32> = []
+    for item in p.list { if item != scene { keep.push(item) } }
+    if keep.len() == p.list.len() { keep.push(scene) }
+    p.list = move keep
+    p.index = 0
+    p.elapsed = 0.0
+    p.bag = []
+    p.dealt = false
+}
+
+// Sorted, unique starts. Editing an existing minute replaces its scene.
+// Negative scene means remove the entry at that minute.
+priv fn schedule_set(mut p: Playback, minute: i32, scene: i32) {
+    if minute < 0 || minute >= 1440 || scene > PERSONAL { return }
+    let slots: Vec<TimeSlot> = []
+    let add = scene >= 0
+    for item in p.schedule {
+        if item.minute == minute { continue }
+        if add && item.minute > minute {
+            slots.push(TimeSlot { minute, scene })
+            add = false
+        }
+        slots.push(item)
+    }
+    if add { slots.push(TimeSlot { minute, scene }) }
+    p.schedule = move slots
+    if p.schedule.is_empty() { p.schedule_on = false }
+    p.poll = 0.0
+}
+
+// A schedule continues over midnight. Resolve backwards from the current
+// minute so missing a tick (sleep, DST or a clock change) never loses a slot.
+priv fn scheduled_scene(slots: [TimeSlot], minute: i32) -> i32 {
+    if slots.is_empty() || minute < 0 { return -1 }
+    let lo: u64 = 0
+    let hi = slots.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if slots[mid].minute <= minute { lo = mid + 1 } else { hi = mid }
+    }
+    slots[if lo == 0 { slots.len() - 1 } else { lo - 1 }].scene
+}
+
+priv fn rotation_scene(p: Playback) -> i32 {
+    if p.schedule_on && !p.schedule.is_empty() { return scheduled_scene(p.schedule, p.minute) }
+    if p.interval <= 0 || p.list.is_empty() { return -1 }
+    p.list[(p.index.to_u64() % p.list.len())]
+}
+
+// Draw a complete shuffle bag. Start each fresh bag on a different scene
+// and visit every member exactly once before the next refill.
+@overflow(wrap)
+priv fn next_wallpaper(mut p: Playback) {
+    let n = p.list.len().to_i32()
+    p.elapsed = 0.0
+    if n <= 1 { p.index = 0
+        return }
+    if !p.shuffle {
+        p.index = (p.index + 1) % n
+        p.bag = []
+        p.dealt = false
+        return
+    }
+    if p.bag.is_empty() {
+        for k in 0i32..n {
+            if p.dealt || k != p.index { p.bag.push(k) }
+        }
+        p.dealt = true
+    }
+    p.seed = p.seed * 1664525 + 1013904223
+    let len = p.bag.len()
+    let at = (p.seed.to_u64() * len) >> 32
+    if len > 1 && p.bag[at] == p.index { at = (at + 1) % len }
+    p.index = p.bag[at]
+    let end = p.bag[len - 1]
+    p.bag[at] = end
+    p.bag.truncate(len - 1)
+}
+
+priv fn output_options(app: Studio, id: i32) -> Options {
+    let o = app.state.applied
+    if app.play.mode == 1 {
+        let pos = pick_position(app.play, id)
+        if pos >= 0 { o = app.play.picks[pos.to_u64()] }
+    }
+    let rotated = rotation_scene(app.play)
+    if rotated >= 0 {
+        o.scene = rotated
+        o.media = 0
+    }
+    o
+}
+
+priv fn game_in_front(app: Studio) -> bool needs { Win } {
+    let front = Win.front()
+    if front == 0 || front == app.hwnd || front == app.full { return false }
+    let state: i32 = 0
+    if Win.notification(mut state) != 0 { return false }
+    if state == 3 { return true }
+    if state == 2 {
+        for s in app.screens {
+            if covered(app.walls.host, s) { return true }
+        }
+    }
+    false
+}
+
+priv fn playback_tick(mut app: Studio, dt: f64) needs { Win } {
+    let old = app.play.game_active
+    let running = app.state.resume && !app.walls.surfaces.is_empty()
+    if !app.play.gaming || !running { app.play.game_active = false }
+    if app.play.gaming || app.play.schedule_on || (app.play.shuffle && app.play.seed == 0) {
+        app.play.poll -= dt
+        if app.play.poll <= 0.0 {
+            app.play.poll = 0.35
+            if running && app.play.gaming {
+                let playing = game_in_front(app)
+                app.play.game_active = playing
+            }
+            if app.play.schedule_on || app.play.seed == 0 {
+                let t = LocalClock { year: 0, month: 0, weekday: 0, day: 0, hour: 0, minute: 0, second: 0, millis: 0 }
+                Win.local_time(mut t)
+                app.play.minute = t.hour.to_i32() * 60 + t.minute.to_i32()
+                if app.play.seed == 0 { app.play.seed = 1 + t.millis.to_u32() + 1000 * t.second.to_u32() }
+            }
+        }
+    } else { app.play.poll = 0.0 }
+    if running && !app.state.paused && !app.play.game_active && !app.play.schedule_on &&
+        app.play.interval > 0 && app.play.list.len() > 1 {
+        app.play.elapsed += dt
+        let interval = app.play.interval.to_f64()
+        if app.play.elapsed >= interval {
+            let over = app.play.elapsed - interval
+            next_wallpaper(mut app.play)
+            if over < interval { app.play.elapsed = over }
+        }
+    }
+    let current = rotation_scene(app.play)
+    if old != app.play.game_active || current != app.play.last_scene {
+        app.play.last_scene = current
+        app.dirty = true
+        app.repaint = true
+    }
+}
+
+priv fn playback_lines(p: Playback) -> str {
+    let text = "Playback.Mode=${p.mode}\nPlayback.FPS=${p.fps}\nPlayback.Gaming=${flag(p.gaming)}\n"
+    text.push("Playback.Interval=${p.interval}\nPlayback.Period=${p.period}\nPlayback.Shuffle=${flag(p.shuffle)}\n")
+    text.push("Playback.Scheduled=${flag(p.schedule_on)}\n")
+    for scene in p.list { text.push("Playback.Entry=$scene\n") }
+    for item in p.schedule { text.push("Playback.At=${item.minute},${item.scene}\n") }
+    for o in p.picks { text.push(lines(o, "Playback.Screen.${o.display}.")) }
+    text
+}
+
+priv fn read_playback(data: str) -> Playback {
+    let p = playback()
+    for line in data.lines() {
+        if !line.starts_with("Playback.") { continue }
+        let kv = line.split("=")
+        if kv.len() != 2 { continue }
+        let k = kv[0]
+        let v = kv[1].trim()
+        if k == "Playback.Mode" { p.mode = number(v, 0, 0, 2) }
+        else if k == "Playback.FPS" {
+            let rate = number(v, 0, 0, 240)
+            p.fps = if rate >= 15 { rate } else { 0 }
+        } else if k == "Playback.Gaming" { p.gaming = v == "True" }
+        else if k == "Playback.Interval" { p.interval = number(v, 0, 0, 604800) }
+        else if k == "Playback.Period" { p.period = number(v, 300, 15, 604800) }
+        else if k == "Playback.Shuffle" { p.shuffle = v == "True" }
+        else if k == "Playback.Scheduled" { p.schedule_on = v == "True" }
+        else if k == "Playback.Entry" {
+            let id = number(v, -1, -1, PERSONAL + 1)
+            let exists = false
+            for scene in p.list { if scene == id { exists = true } }
+            if id >= 0 && id <= PERSONAL && !exists { p.list.push(id) }
+        } else if k == "Playback.At" {
+            let cells = v.split(",")
+            if cells.len() == 2 {
+                let at = number(cells[0], -1, -1, 1440)
+                let scene = number(cells[1], -1, -1, PERSONAL + 1)
+                if scene >= 0 { schedule_set(mut p, at, scene) }
+            }
+        } else if k.starts_with("Playback.Screen.") {
+            let fields = k.split(".")
+            if fields.len() != 4 || fields[3] == "Display" { continue }
+            let display = number(fields[2], 0, 0, 128)
+            if display < 1 { continue }
+            let pos = pick_position(p, display)
+            let o = if pos < 0 { defaults() } else { p.picks[pos.to_u64()] }
+            o.display = display
+            option(mut o, fields[3], v, PERSONAL + 1)
+            if pos < 0 { p.picks.push(o) } else { p.picks[pos.to_u64()] = o }
+        }
+    }
+    if p.schedule.is_empty() { p.schedule_on = false }
+    if p.list.is_empty() || p.schedule_on { p.interval = 0 }
+    if p.interval > 0 { p.period = p.interval }
+    p
+}
+
+test "playback preserves independent imported creations across displays" {
+    let app = check_studio(box(0, 0, 1024, 720), 96)
+    app.play.mode = 1
+    let a = defaults()
+    a.display = 2
+    a.scene = 13
+    a.speed = 160
+    a.palette = 7
+    a.custom = 0x55bbaa
+    let b = creation_defaults(24)
+    b.display = 1
+    b.crop.width = 1080
+    b.crop.height = 1920
+    remember_display(mut app.play, a)
+    remember_display(mut app.play, b)
+    let data = playback_lines(app.play)
+    let saved = read_playback(data)
+    assert saved.picks.len() == 2
+    assert saved.picks[0] == a && saved.picks[1] == b
+    assert playback_lines(saved) == data
+    assert active_media(saved, a) == 24
+    assert output_options(app, 1) == b
+    assert output_options(app, 2) == a
+    assert output_options(app, 3) == app.state.applied
+    let next = creation_defaults(72)
+    next.display = 2
+    remember_display(mut app.play, next)
+    assert app.play.picks.len() == 2 && output_options(app, 1).media == 24 && output_options(app, 2).media == 72
+    clear_display(mut app.play, 1)
+    assert app.play.picks.len() == 1 && output_options(app, 2) == next
+    assert decode(data, 25) == initial()
+}
+
+test "playback selection stays ordered, supports midnight and ignores incomplete data" {
+    let p = read_playback("Playback.Entry=3\nPlayback.Entry=6\nPlayback.Entry=3\nPlayback.Entry=98\nPlayback.At=invalid\n")
+    assert p.list.len() == 2 && rotation_scene(p) == -1
+    p.interval = 300
+    assert rotation_scene(p) == 3
+    next_wallpaper(mut p)
+    assert rotation_scene(p) == 6
+    next_wallpaper(mut p)
+    assert rotation_scene(p) == 3
+    schedule_set(mut p, 1200, 4)
+    schedule_set(mut p, 360, 5)
+    schedule_set(mut p, 360, 8)
+    assert p.schedule.len() == 2
+    assert scheduled_scene(p.schedule, 0) == 4
+    assert scheduled_scene(p.schedule, 359) == 4
+    assert scheduled_scene(p.schedule, 360) == 8
+    assert scheduled_scene(p.schedule, 1199) == 8
+    assert scheduled_scene(p.schedule, 1200) == 4
+    p.fps = 120
+    p.gaming = true
+    p.shuffle = true
+    p.minute = 600
+    assert rotation_scene(p) == 3
+    p.schedule_on = true
+    assert rotation_scene(p) == 8
+    let saved = read_playback(playback_lines(p))
+    assert saved.fps == 120 && saved.gaming && saved.shuffle && saved.schedule_on
+    assert saved.schedule == p.schedule && saved.list == p.list
+    schedule_set(mut p, 360, -1)
+    assert p.schedule.len() == 1 && scheduled_scene(p.schedule, 360) == 4
+}
+
+test "playback shuffle covers each cycle and avoids repeating the boundary" {
+    let p = playback()
+    p.shuffle = true
+    p.interval = 15
+    for i in 0i32..7 { playlist_toggle(mut p, i) }
+    let previous = -1i32
+    for _ in 0i32..8 {
+        let mask = 0i32
+        for _ in 0i32..7 {
+            let scene = rotation_scene(p)
+            assert previous != scene
+            mask = mask | (1 << scene)
+            previous = scene
+            next_wallpaper(mut p)
+        }
+        assert mask == 127
+    }
+}

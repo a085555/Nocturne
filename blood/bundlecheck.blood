@@ -1,0 +1,93 @@
+namespace nocturne
+
+// These use a detached studio and a queue with no worker. Checking the
+// actual command payload cannot open a picker or touch the desktop.
+test "gallery package export stays reachable and separate from PNG and paging" {
+    provide { Win, Shell, Login } {
+        let lib = Library { points: [], font: [], reel: [], imports: [] }
+        let requests = std.sync.Channel.new<FileOp>(1)
+        defer std.sync.Channel.release(move requests)
+        for width in [1024i32, 1232, 1536] {
+            let app = check_studio(box(0, 0, width, 720), 96)
+            let r = action_rect(app, 79, 25)
+            let create = strip_rect(app, 16)
+            assert r.w >= 100 && r.x > create.x + create.w && r.x + r.w < strip_rect(app, 18).x
+            assert checked_hit(app, 79, 25) == 79 && !tip_for(app, 79).is_empty()
+            let p = point_for(app, r)
+            click(mut app, lib, 79, p)
+            assert app.edit.loading && !app.edit.exporting && app.edit.pending == -3
+            assert action_rect(app, 79, 25).w == 0 && queue_file(requests, app)
+            let .Ok(op) = requests.try_recv() else { assert false
+                return }
+            assert op.output.is_none() && op.package.is_some() && op.path.is_empty()
+            app.edit.loading = false
+            app.state.draft.scene = PERSONAL
+            assert action_rect(app, 79, 26).w == 0 && !queue_file(requests, app)
+        }
+    }
+}
+
+test "packages allocate new local IDs and never replace the applied wallpaper" {
+    let app = check_studio(box(0, 0, 1232, 844), 96)
+    let lib = Library { points: [], font: [], reel: [], imports: [] }
+    app.state.draft.display = 2
+    app.state.draft.auto_pause = false
+    request_item(mut app, lib, -1)
+    received(mut app, mut lib, editor_fixture())
+    let active = app.state.draft
+    app.state.applied = active
+    app.state.resume = true
+    request_item(mut app, lib, -1)
+    received(mut app, mut lib, editor_fixture())
+
+    let recipe = creation_defaults(active.media)
+    recipe.effect = 4
+    recipe.track = false
+    recipe.crop.width = 1080
+    recipe.crop.height = 1920
+    recipe.still = 1
+    let loaded = editor_fixture()
+    loaded.path = "Imported.nframes"
+    loaded.recipe = .Some(recipe)
+    loaded.image.mask = Vec.filled(16384, 88)
+    request_item(mut app, lib, -1)
+    received(mut app, mut lib, move loaded)
+    let current = app.state.draft
+    assert current.media == 3 && current.effect == 4 && current.crop == recipe.crop && !current.track && current.still == 1
+    assert current.display == 2 && !current.auto_pause && app.state.applied == active && app.state.resume
+    assert has_media(lib, active.media) && has_media(lib, current.media) && lib.imports.len() == 2
+    assert app.edit.items.len() == 3 && app.edit.items[2].mask.len() == 16384 && app.edit.items[2].mask[1] == 88
+    let requests = std.sync.Channel.new<FileOp>(1)
+    defer std.sync.Channel.release(move requests)
+    app.edit.pending = -3
+    assert queue_file(requests, app)
+    let .Ok(job) = requests.try_recv() else { assert false
+        return }
+    let .Some(parcel) = job.package else { assert false
+        return }
+    assert job.path == "Imported.nframes" && parcel.options == current && parcel.mask == app.edit.items[2].mask
+
+    request_item(mut app, lib, -1)
+    received(mut app, mut lib, load_error("Unsupported wallpaper"))
+    assert app.state.draft == current && !app.edit.loading && !app.edit.notice.is_empty()
+    let published = defaults()
+    published.scene = 23
+    published.speed = 125
+    request_item(mut app, lib, -1)
+    received(mut app, mut lib, Loaded { path: "", image: empty_media(), recipe: .Some(published) })
+    assert app.state.draft.scene == 23 && app.state.draft.speed == 125 && app.edit.tab == 1
+    assert app.state.draft.display == 2 && !app.state.draft.auto_pause && app.edit.items.len() == 3
+    assert app.state.applied == active && has_media(lib, active.media) && !app.edit.loading
+}
+
+test "profile source reopening never requests a package or video import" {
+    let requests = std.sync.Channel.new<FileOp>(1)
+    defer std.sync.Channel.release(move requests)
+    assert !request_reopen(requests, "")
+    for path in ["unexpected.nocturne", "movie.mp4", "Video.nframes"] {
+        assert request_reopen(requests, path)
+        let .Ok(job) = requests.try_recv() else { assert false
+            return }
+        assert job.reopen && job.path == path && job.package.is_none() && job.output.is_none()
+    }
+}

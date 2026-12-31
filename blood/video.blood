@@ -1,0 +1,228 @@
+namespace nocturne
+
+// Only a user-selected local MP4/WebM can reach this worker. A restored
+// wallpaper uses the bounded, silent frame cache and needs no codec process.
+@repr(C)
+priv struct DecoderStartup {
+    size: u32, reserved: u64, desktop: u64, title: u64
+    x: u32, y: u32, w: u32, h: u32, cols: u32, rows: u32, fill: u32, flags: u32
+    show: u16, count: u16, extra: u64, input: u64, output: u64, errors: u64
+}
+@repr(C) @derive(Copy)
+priv struct DecoderProcess { process: u64, thread: u64, pid: u32, tid: u32 }
+
+priv shareable extern service VideoIO {
+    fn env(@ptr name: [u16], @ptr mut value: [u16], size: u32) -> u32 = "GetEnvironmentVariableW"
+    fn pipe(mut reader: u64, mut writer: u64, attrs: u64, bytes: u32) -> i32 = "CreatePipe"
+    fn inherit(fd: u64, mask: u32, flags: u32) -> i32 = "SetHandleInformation"
+    fn start(@ptr app: [u16], @ptr mut command: [u16], security: u64, thread: u64, inherit: i32,
+        flags: u32, environment: u64, directory: u64, info: DecoderStartup, mut child: DecoderProcess) -> i32 = "CreateProcessW"
+    fn available(fd: u64, data: u64, size: u32, read: u64, mut count: u32, remaining: u64) -> i32 = "PeekNamedPipe"
+    fn wait(process: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn status(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
+    fn stop(process: u64, code: u32) -> i32 = "TerminateProcess"
+}
+
+// Exclude URLs, devices, UNC locations, extra streams and command line
+// delimiters. The file picker returns an absolute local path.
+priv fn drive_file(path: str) -> bool {
+    if path.len() < 4 || path.len() > 30000 { return false }
+    let drive = path.byte(0) | 32
+    if drive < 97 || drive > 122 || path.byte(1) != 58 ||
+        (path.byte(2) != 92 && path.byte(2) != 47) { return false }
+    for i in 3..path.len() {
+        let c = path.byte(i)
+        if c < 32 || c == 34 || c == 58 || c == 124 || c == 60 || c == 62 { return false }
+    }
+    for part in path.replace("/", "\\").split("\\") {
+        if part == ".." || part == "." { return false }
+    }
+    true
+}
+
+// Resolve only explicit, absolute PATH entries. CreateProcessW receives the
+// full executable path directly, never a shell string or a working-dir lookup.
+priv fn video_decoder() -> str needs { BundleIO, VideoIO } {
+    let data: Vec<u16> = Vec.filled(32768, 0)
+    let n = VideoIO.env(std.sys.utf8_to_utf16_nul("PATH"), mut data, 32768).to_u64()
+    if n == 0 || n >= data.len() { return "" }
+    let paths = std.sys.utf16_slice_to_utf8(data[0..n]) ?? ""
+    for dir in paths.split(";") {
+        let text = dir.trim()
+        let folder = if text.len() >= 2 && text.starts_with("\"") && text.ends_with("\"") {
+            text[1..(text.len() - 1)].clone()
+        } else { text.clone() }
+        let exe = "$folder\\ffmpeg.exe"
+        if !drive_file(exe) { continue }
+        let attrs = BundleIO.attributes(std.sys.utf8_to_utf16_nul(exe))
+        if attrs != 0xffffffff && (attrs & 16) == 0 { return exe }
+    }
+    ""
+}
+
+priv fn video_command(path: str) -> str {
+    if !drive_file(path) { return "" }
+    let name = std.text.ascii_lower_str(path)
+    let demux = if name.ends_with(".mp4") { "mov -enable_drefs 0 -use_absolute_path 0" }
+        else if name.ends_with(".webm") { "matroska" } else { return "" }
+    let line = "ffmpeg.exe -nostdin -v error -max_alloc 67108864 -filter_threads 1 -threads 2 "
+    line.push("-protocol_whitelist file -max_pixels 50331648 -f $demux -i \"$path\" ")
+    line.push("-map 0:v:0 -an -sn -dn -t 6 -frames:v 144 ")
+    line.push("-vf fps=24,scale=448:256:force_original_aspect_ratio=decrease:force_divisible_by=2 ")
+    line.push("-threads 1 -pix_fmt bgr24 -c:v bmp -f image2pipe pipe:1")
+    line
+}
+
+// Only accept the precise uncompressed, bottom-up, 24-bit BMP frames the
+// decoder was asked to emit. Validate dimensions before any multiplication.
+priv fn video_bmp_size(data: [u8]) -> u64 {
+    if data.len() < 54 || data[0] != 66 || data[1] != 77 || parcel_word(data, 10) != 54 ||
+        parcel_word(data, 14) != 40 || parcel_word(data, 26) != 0x00180001 || parcel_word(data, 30) != 0 { return 0 }
+    let w = parcel_word(data, 18).to_u64()
+    let h = parcel_word(data, 22).to_u64()
+    if w == 0 || w > 448 || h == 0 || h > 256 { return 0 }
+    let n = 54 + (3 * w + 3) / 4 * 4 * h
+    if parcel_word(data, 2).to_u64() == n { n } else { 0 }
+}
+
+priv fn append_video(mut image: Media, data: [u8]) -> bool {
+    if image.ends.len() >= 144 || data.len() < 54 || video_bmp_size(data) != data.len() { return false }
+    let w = parcel_word(data, 18).to_u64()
+    let h = parcel_word(data, 22).to_u64()
+    if image.ends.is_empty() {
+        image.width = w.to_i32()
+        image.height = h.to_i32()
+        image.pixels = Vec.with_capacity<u32>(w * h * 144)
+    }
+    if image.width != w.to_i32() || image.height != h.to_i32() { return false }
+    let stride = (3 * w + 3) / 4 * 4
+    for y in 0..h {
+        let row = 54 + (h - 1 - y) * stride
+        for x in 0..w {
+            let k = row + x * 3
+            let pixel = data[k].to_u32() | (data[k + 1].to_u32() << 8) | (data[k + 2].to_u32() << 16)
+            image.pixels.push(pixel | 0xff000000)
+        }
+    }
+    image.duration = ((image.ends.len().to_i32() + 1) * 1000 + 12) / 24
+    image.ends.push(image.duration)
+    true
+}
+
+// Drain one frame at a time. Polling the pipe before ReadFile bounds the
+// wait even on a malformed file. Never cache more than 144 x 448 x 256.
+priv fn collect_video(reader: u64, process: u64) -> Media needs { MediaIO, VideoIO, BundleIO } {
+    let deadline = BundleIO.now() + 45000
+    let image = empty_media()
+    let frame: Vec<u8> = Vec.filled(54 + 448 * 256 * 3, 0)
+    let used = 0u64
+    let target = 54u64
+    let failure = "Cannot decode this video"
+    while true {
+        if BundleIO.now() >= deadline { return media_error("Video took too long to decode") }
+        let bytes = 0u32
+        if VideoIO.available(reader, 0, 0, 0, mut bytes, 0) == 0 { break }
+        if bytes == 0 {
+            let _ = VideoIO.wait(process, 2)
+            continue
+        }
+        let n = std.num.min(target - used, bytes.to_u64())
+        let got = 0u32
+        if MediaIO.read(reader, mut frame[used..target], n.to_u32(), mut got, 0) == 0 || got == 0 { return media_error(failure) }
+        used += got.to_u64()
+        if used < target { continue }
+        if target == 54 {
+            target = video_bmp_size(frame)
+            if target <= 54 || target > frame.len() { return media_error(failure) }
+        } else {
+            if !append_video(mut image, frame[0..target]) { return media_error(failure) }
+            used = 0
+            target = 54
+        }
+    }
+    let exit_code = 0u32
+    if used != 0 || image.ends.is_empty() || VideoIO.wait(process, 2000) != 0 ||
+        VideoIO.status(process, mut exit_code) == 0 || exit_code != 0 { return media_error(failure) }
+    if image.ends.len() == 1 {
+        image.ends[0] = 0
+        image.duration = 0
+    }
+    image
+}
+
+priv fn launch_decoder(exe: str, line: str, writer: u64) -> u64 needs { MediaIO, VideoIO } {
+    let sink = MediaIO.open(std.sys.utf8_to_utf16_nul("NUL"), 0xc0000000, 3, 0, 3, 0, 0)
+    if sink == std.u64.MAX { return 0 }
+    defer { let _ = MediaIO.close(sink) }
+    if VideoIO.inherit(writer, 1, 1) == 0 || VideoIO.inherit(sink, 1, 1) == 0 { return 0 }
+    let startup = DecoderStartup { size: 104, reserved: 0, desktop: 0, title: 0,
+        x: 0, y: 0, w: 0, h: 0, cols: 0, rows: 0, fill: 0, flags: 0x100,
+        show: 0, count: 0, extra: 0, input: sink, output: writer, errors: sink }
+    let child = DecoderProcess { process: 0, thread: 0, pid: 0, tid: 0 }
+    let args = std.sys.utf8_to_utf16_nul(line)
+    if VideoIO.start(std.sys.utf8_to_utf16_nul(exe), mut args, 0, 0, 1, 0x08000000, 0, 0, startup, mut child) == 0 { return 0 }
+    let _ = MediaIO.close(child.thread)
+    child.process
+}
+
+priv fn video_source(path: str) -> Media needs { MediaIO, BundleIO, VideoIO } {
+    let line = video_command(path)
+    if line.is_empty() { return media_error("Choose a local MP4 or WebM file") }
+    let exe = video_decoder()
+    if exe.is_empty() { return media_error("Video needs FFmpeg on PATH. Install it and restart.") }
+    let file = MediaIO.open(std.sys.utf8_to_utf16_nul(path), 0x80000000, 1, 0, 3, 0x80, 0)
+    if file == std.u64.MAX { return media_error("Cannot open this video") }
+    defer { let _ = MediaIO.close(file) }
+    let reader = 0u64
+    let writer = 0u64
+    if VideoIO.pipe(mut reader, mut writer, 0, 524288) == 0 { return media_error("Cannot open video pipe") }
+    let child = launch_decoder(exe, line, writer)
+    let _ = MediaIO.close(writer)
+    if child == 0 {
+        let _ = MediaIO.close(reader)
+        return media_error("Cannot start FFmpeg. Check PATH.")
+    }
+    let result = collect_video(reader, child)
+    let _ = MediaIO.close(reader)
+    // Closing the read side lets FFmpeg exit on its own after a bad frame.
+    // Only a nonresponsive decoder we just launched may need terminating.
+    if VideoIO.wait(child, 1500) == 258 {
+        let _ = VideoIO.stop(child, 1)
+        let _ = VideoIO.wait(child, 1000)
+    }
+    let _ = MediaIO.close(child)
+    result
+}
+
+test "video input is a single local file with an explicit demuxer" {
+    for path in ["https://example.org/a.mp4", "\\\\server\\a.mp4", "a.mp4", "C:\\a\\..\\b.mp4",
+        "C:\\bad.mp4\" -i \"b.mp4", "C:\\a:bad.webm", "C:\\bad.m3u8", "C:\\a\0.mp4"] {
+        assert video_command(path).is_empty()
+    }
+    let line = video_command("D:\\Art & Clips\\海.MP4")
+    assert line.contains("-f mov ") && line.contains("-i \"D:\\Art & Clips\\海.MP4\"")
+    assert line.contains("-protocol_whitelist file") && line.contains("-an -sn -dn")
+    assert video_command("C:\\art.webm").contains("-f matroska ")
+}
+
+test "video packets reject oversized dimensions, truncated rows and type changes" {
+    let bytes: Vec<u8> = Vec.filled(58, 0)
+    bytes[0] = 66
+    bytes[1] = 77
+    bytes[2] = 58
+    bytes[10] = 54
+    bytes[14] = 40
+    bytes[18] = 1
+    bytes[22] = 1
+    bytes[26] = 1
+    bytes[28] = 24
+    bytes[54] = 88
+    let image = empty_media()
+    assert append_video(mut image, bytes) && image.pixels[0] == 0xff000058
+    assert !append_video(mut image, bytes[0..57])
+    bytes[21] = 128
+    assert !append_video(mut image, bytes)
+    bytes[21] = 0
+    bytes[28] = 32
+    assert !append_video(mut image, bytes)
+}

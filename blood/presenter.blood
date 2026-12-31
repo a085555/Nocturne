@@ -7,6 +7,7 @@ priv fn preview_options(app: Studio) -> Options {
         o.crop.width = std.num.min(32767, w).to_i16()
         o.crop.height = std.num.min(32767, h).to_i16()
     }
+    fx_preview(app, mut o)
     o
 }
 
@@ -35,13 +36,13 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
     let resized = ow != slot.frame.grid.width || oh != slot.frame.grid.height || prev_ch != slot.frame.grid.ch
     // Hold the preview for confirmation. The independent wallpaper jobs
     // keep playing, and a stationary dialog needs no continuous repaint.
-    let moving = !app.state.paused && app.edit.removing == 0 && (app.hub.page == 0 || app.hub.page == 3)
+    let moving = !app.state.paused && !fx_painting(app) && app.edit.removing == 0 && (app.hub.page == 0 || app.hub.page == 3)
     let rerender = !slot.ready || resized || slot.choice != o || slot.gaze.time != app.gaze.time || moving
     let switched = slot.choice.scene != o.scene || (o.scene == CREATED && slot.choice.media != o.media)
     if switched && slot.ready && !app.ui.reduced && !big { slot.fade_until = app.ui.elapsed + SCENE_FADE }
     let fading = slot.fade_until > 0.0
     if app.ui.elapsed >= slot.fade_until || app.ui.reduced || big { slot.fade_until = 0.0 }
-    slot.redraw = app.dirty || app.sliders_dirty || app.hover != app.painted_hover || fading ||
+    slot.redraw = app.dirty || app.sliders_dirty || app.hover != app.painted_hover || fading || app.hover == 799 || app.held == 799 ||
         slot.player != app.ui.player || slot.tooltip != app.ui.tooltip
     slot.player = app.ui.player
     slot.tooltip = app.ui.tooltip
@@ -55,7 +56,7 @@ priv fn prepare_preview(mut app: Studio, lib: Library, mut slot: Job, dt: f64, c
             preview_target(preview_rect(app), (cursor.x - r.x).to_f64() * app.ui.w.to_f64() / r.w.to_f64(),
                 (cursor.y - r.y).to_f64() * app.ui.h.to_f64() / r.h.to_f64())
         }
-        let elapsed = first_delta(o,app.gaze.time,dt)
+        let elapsed = first_delta_at(o,app.gaze.time,dt,target_rate(app))
         advance(mut app.gaze, elapsed, o.speed, if o.track { x } else { 0.0 }, if o.track { y } else { 0.0 })
     }
     queue(mut slot, o, app.gaze, rerender)
@@ -188,6 +189,7 @@ priv fn compose(app: Studio, f: Frame, mut view: Viewport, studio: Sheet, images
     fit_view(mut view, app, f)
     mix_preview(mut view, app, f)
     draw_player(mut view, app)
+    fx_overlay(view, app)
     if app.ui.focus == 204 {
         outline(view.tile.dc, inset(view.art,3),6,0xffffffff,0xff9cae,1.5)
         view.clear_matte = true

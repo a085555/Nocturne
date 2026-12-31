@@ -2,15 +2,17 @@ namespace nocturne
 
 @derive(Copy)
 priv struct Motion {
+    pulse: f64, beat: f64, click_x: f64, click_y: f64
     time: f64, x: f64, y: f64, activity: f64, target_x: f64, target_y: f64
 }
 
 priv fn motion() -> Motion {
-    Motion { time: 1.74, x: 0.0, y: 0.0, activity: 0.0, target_x: 0.0, target_y: 0.0 }
+    Motion { pulse: 0.0, beat: 0.0, click_x: 0.0, click_y: 0.0, time: 1.74, x: 0.0, y: 0.0, activity: 0.0, target_x: 0.0, target_y: 0.0 }
 }
 
 priv fn advance(mut m: Motion, elapsed: f64, speed: i32, x: f64, y: f64) {
     let dt = std.num.min(0.1, elapsed)
+    m.pulse = std.num.max(0.0, m.pulse - dt / 1.1)
     // Filter pointer motion before it drives both position and reactive effects.
     // This prevents an abrupt input change from splitting the mask in one frame.
     let target_response = 1.0 - std.f64.exp(-dt * 26.0)

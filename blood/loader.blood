@@ -1,7 +1,7 @@
 namespace nocturne
 
-priv struct Loaded { path: str, image: Media }
-priv struct FileOp { path: str, output: Option<ExportImage> }
+priv struct Loaded { path: str, image: Media, recipe: Option<Options> }
+priv struct FileOp { path: str, output: Option<ExportImage>, package: Option<Parcel>, reopen: bool }
 
 // OPENFILENAMEW (x64). The dialog runs on the import worker without disabling
 // the gallery's window or blocking the render loop.
@@ -22,8 +22,22 @@ priv shareable extern service PickerIO {
 
 priv fn hold_path(_text: [u16]) {}
 
-priv fn browse_image() -> Loaded needs { PickerIO, Art, MediaIO } {
-    let filter = std.sys.utf8_to_utf16_nul("Images and animations\0*.png;*.jpg;*.jpeg;*.gif\0PNG images\0*.png\0JPEG images\0*.jpg;*.jpeg\0GIF animations\0*.gif\0")
+priv fn load_error(reason: str) -> Loaded {
+    Loaded { path: "", image: media_error(reason), recipe: .None }
+}
+
+priv fn load_choice(path: str) -> Loaded needs { Art, MediaIO, BundleIO, VideoIO } {
+    let lower = std.text.ascii_lower_str(path)
+    if lower.ends_with(".nocturne") { return open_bundle(path) }
+    if lower.ends_with(".mp4") || lower.ends_with(".webm") {
+        let image = video_source(path)
+        return install_source(move image, .None)
+    }
+    Loaded { path: path.clone(), image: read_source(path), recipe: .None }
+}
+
+priv fn browse_image() -> Loaded needs { PickerIO, Art, MediaIO, BundleIO, VideoIO } {
+    let filter = std.sys.utf8_to_utf16_nul("Supported media and wallpapers\0*.png;*.jpg;*.jpeg;*.gif;*.mp4;*.webm;*.nocturne\0Images and GIFs\0*.png;*.jpg;*.jpeg;*.gif\0Videos (first 6 seconds, FFmpeg)\0*.mp4;*.webm\0Nocturne wallpaper\0*.nocturne\0")
     let title = std.sys.utf8_to_utf16_nul("Create an ASCII wallpaper")
     let file: Vec<u16> = Vec.filled(32768, 0)
     // A zero-byte memcpy returns the destination address. All three vectors
@@ -41,43 +55,100 @@ priv fn browse_image() -> Loaded needs { PickerIO, Art, MediaIO } {
     defer hold_path(file)
     if PickerIO.choose(mut args) == 0 {
         let image = if PickerIO.error() == 0 { empty_media() } else { media_error("Cannot open file picker") }
-        return Loaded { path: "", image }
+        return Loaded { path: "", image, recipe: .None }
     }
     let len: u64 = 0
     while len < file.len() && file[len] != 0 { len += 1 }
     let path = std.sys.utf16_slice_to_utf8(file[0..len]) ?? ""
-    let image = load_media(path)
-    Loaded { path, image }
+    load_choice(path)
+}
+
+priv fn save_bundle(path: str, package: Parcel) -> str needs { PickerIO, ExportIO, Art, MediaIO, BundleIO } {
+    let filter = std.sys.utf8_to_utf16_nul("Nocturne wallpaper\0*.nocturne\0")
+    let title = std.sys.utf8_to_utf16_nul("Export a new Nocturne wallpaper")
+    let suffix = std.sys.utf8_to_utf16_nul("nocturne")
+    let initial = std.sys.utf8_to_utf16_nul("Wallpaper.nocturne")
+    let file: Vec<u16> = Vec.filled(32768, 0)
+    for i in 0..initial.len() { file[i] = initial[i] }
+    let args = ImageDialog {
+        size: 152, owner: 0, instance: 0, filter: PickerIO.address(mut filter, [0], 0),
+        custom: 0, custom_len: 0, index: 1, file: PickerIO.address(mut file, [0], 0),
+        capacity: file.len().to_u32(), file_title: 0, title_len: 0, directory: 0,
+        title: PickerIO.address(mut title, [0], 0), flags: 0x0208080c,
+        file_offset: 0, extension_offset: 0, extension: PickerIO.address(mut suffix, [0], 0),
+        context: 0, hook: 0, template: 0, reserved: 0, reserved_bits: 0, flags_ex: 0
+    }
+    defer hold_path(filter)
+    defer hold_path(title)
+    defer hold_path(file)
+    defer hold_path(suffix)
+    if ExportIO.choose(mut args) == 0 {
+        return if PickerIO.error() == 0 { "" } else { "Cannot open Save As" }
+    }
+    let n = 0u64
+    while n < file.len() && file[n] != 0 { n += 1 }
+    let dest = std.sys.utf16_slice_to_utf8(file[0..n]) ?? ""
+    let reason = write_bundle(dest, path, package.options, package.mask)
+    if reason.is_empty() { "Wallpaper package saved" } else { reason }
 }
 
 priv fn request_load(requests: std.sync.Channel<FileOp>, path: str) -> bool {
-    requests.try_send(FileOp { path: path.clone(), output: .None }).is_ok()
+    requests.try_send(FileOp { path: path.clone(), output: .None, package: .None, reopen: false }).is_ok()
+}
+
+// A path loaded from a profile must never launch a decoder process, prompt
+// for a new source or unpack an unrelated wallpaper.
+priv fn request_reopen(requests: std.sync.Channel<FileOp>, path: str) -> bool {
+    if path.is_empty() { return false }
+    requests.try_send(FileOp { path: path.clone(), output: .None, package: .None, reopen: true }).is_ok()
+}
+
+priv fn request_bundle(requests: std.sync.Channel<FileOp>, path: str, o: Options, mask: [u8]) -> bool {
+    if requests.is_closed() || requests.len() > 0 || o.scene == PERSONAL ||
+        (o.scene == CREATED && path.is_empty()) || (!mask.is_empty() && mask.len() != 16384) { return false }
+    let payload = Parcel { options: o, mask: mask.to_vec() }
+    requests.try_send(FileOp { path: path.clone(), output: .None, package: .Some(move payload), reopen: false }).is_ok()
+}
+
+priv fn queue_file(requests: std.sync.Channel<FileOp>, app: Studio) -> bool {
+    let id = app.edit.pending
+    if id == 0 { return request_load(requests, "") }
+    let o = app.state.draft
+    if id == -3 && o.scene != CREATED { return request_bundle(requests, "", o, []) }
+    let k = find_art(app.edit, if id == -3 { o.media } else { id })
+    if k < 0 { return false }
+    let item = app.edit.items[k.to_u64()]
+    if id == -3 { return request_bundle(requests, item.path, o, item.mask) }
+    request_reopen(requests, item.path)
 }
 
 priv fn request_export(requests: std.sync.Channel<FileOp>, o: Options, m: Motion, lib: Library, width: i32, height: i32) -> bool {
     if requests.is_closed() || requests.len() > 0 { return false }
     let output = freeze_export(lib, o, m, width, height)
     if output.is_none() { return false }
-    requests.try_send(FileOp { path: "", output }).is_ok()
+    requests.try_send(FileOp { path: "", output, package: .None, reopen: false }).is_ok()
 }
 
 priv fn receive_load(results: std.sync.Channel<Loaded>) -> Option<Loaded> {
     results.try_recv().ok()
 }
 
-priv fn loader(requests: std.sync.Channel<FileOp>, results: std.sync.Channel<Loaded>) needs { Art, MediaIO, PickerIO, ExportIO } {
+priv fn loader(requests: std.sync.Channel<FileOp>, results: std.sync.Channel<Loaded>) needs { Art, MediaIO, PickerIO, ExportIO, BundleIO, VideoIO } {
     while true {
         let .Ok(op) = try requests.recv() else { return }
         if requests.is_closed() { return }
         let item = if op.output is .Some(snapshot) {
             let status = export_picture(snapshot)
             let note = if status == 1 { "PNG saved" } else if status == 0 { "" } else { "Cannot save PNG. Check the filename." }
-            Loaded { path: note, image: empty_media() }
+            Loaded { path: note, image: empty_media(), recipe: .None }
+        } else if op.package is .Some(package) {
+            Loaded { path: save_bundle(op.path, package), image: empty_media(), recipe: .None }
+        } else if op.reopen {
+            Loaded { path: op.path.clone(), image: read_source(op.path), recipe: .None }
         } else if op.path.is_empty() {
             browse_image()
         } else {
-            let image = load_media(op.path)
-            Loaded { path: op.path.clone(), image }
+            load_choice(op.path)
         }
         if results.send(move item).is_err() { return }
     }

@@ -2,7 +2,7 @@ namespace nocturne
 
 // Save lightweight thumbnails and edit recipes beside the EXE. Selecting a
 // card decodes the original locally. Merely opening the library does no I/O.
-priv struct Creation { path: str, thumb: Vec<u32>, frames: i32, opts: Options }
+priv struct Creation { mask: Vec<u8>, path: str, thumb: Vec<u32>, frames: i32, opts: Options }
 priv struct Editor {
     canvas: CanvasEditor, builtin: Options, tab: i32, page: i32, picker: bool, wheel: Wheel, plane_hue: i32, plane: Vec<u32>, items: Vec<Creation>
     removing: i32, pending: i32, loading: bool, notice: str, serial: i32, changed: bool, sampling: bool, exporting: bool, departed: bool, advanced: bool, compare: bool, start_crop: Crop
@@ -59,7 +59,7 @@ priv fn thumbnail_data(text: str) -> Vec<u32> {
 }
 priv fn creation_line(item: Creation) -> str {
     let o = item.opts
-    "Art\t${o.media}\t${item.frames}\t${o.palette}\t${o.custom}\t${o.target_area}\t${o.contrast}\t${o.brightness}\t${o.sample}\t${o.effect}\t${o.size}\t${o.speed}\t${flag(o.track)}\t${item.path}\t${pack_thumb(item.thumb)}\t${crop_line(o.crop)}\t${o.still}\n"
+    "Art\t${o.media}\t${item.frames}\t${o.palette}\t${o.custom}\t${o.target_area}\t${o.contrast}\t${o.brightness}\t${o.sample}\t${o.effect}\t${o.size}\t${o.speed}\t${flag(o.track)}\t${item.path}\t${pack_thumb(item.thumb)}\t${crop_line(o.crop)}\t${o.still}\t${effects_line(o.fx)}\t${paint_line(item.mask)}\n"
 }
 priv fn editor(data: str) -> Editor {
     let items: Vec<Creation> = []
@@ -74,9 +74,11 @@ priv fn editor(data: str) -> Editor {
         for k in 0..keys.len() { option(mut o, keys[k], cells[k + 1], 25) }
         if cells.len() >= 16 { o.crop = read_crop(cells[15]) }
         if cells.len() >= 17 { o.still = number(cells[16], 0, 0, 2047).to_i16() }
+        if cells.len() >= 18 { o.fx = read_effects(cells[17]) }
         if o.media <= serial { continue }
         serial = o.media
-        items.push(Creation { path: cells[13].clone(), thumb: thumbnail_data(cells[14]), frames: number(cells[2], 1, 1, 2048), opts: o })
+        let mask: Vec<u8> = if cells.len() >= 19 { read_paint(cells[18]) } else { [] }
+        items.push(Creation { mask, path: cells[13].clone(), thumb: thumbnail_data(cells[14]), frames: number(cells[2], 1, 1, 2048), opts: o })
     }
     Editor { canvas: canvas_editor(), builtin: defaults(), tab: 0, page: 0, picker: false, wheel: wheel(0), plane_hue: -1, plane: [], items, removing: 0, pending: -1, loading: false,
         notice: "", serial, changed: false, sampling: false, exporting: false, departed: false, advanced: false, compare: false, start_crop: crop_default() }
@@ -131,42 +133,77 @@ priv fn creation_defaults(id: i32) -> Options {
 }
 priv fn received(mut app: Studio, mut lib: Library, move result: Loaded) {
     let id = app.edit.pending
+    let importing = id == 0
     app.edit.pending = -1
     app.edit.loading = false
     app.dirty = true
+    if app.play.loading_pin {
+        finish_pin(mut app,mut lib,id,move result)
+        return
+    }
     if !result.image.error.is_empty() {
         if app.edit.departed { return }
         app.edit.notice = result.image.error.clone()
-        app.edit.tab = 2
-        app.edit.page = 0
         return
+    }
+    // A package changes only the draft. Display selection, the applied
+    // wallpaper and machine-specific preferences always remain local.
+    let opts = creation_defaults(0)
+    opts.track = app.state.draft.track
+    opts.crop.width = app.state.draft.crop.width
+    opts.crop.height = app.state.draft.crop.height
+    if result.recipe is .Some(saved) {
+        if id != 0 || (saved.scene != CREATED && (saved.scene < 0 || saved.scene >= PERSONAL)) {
+            app.edit.notice = "Unsupported wallpaper package"
+            return
+        }
+        opts = saved
+        opts.display = app.state.draft.display
+        opts.auto_pause = app.state.draft.auto_pause
+        if opts.scene != CREATED {
+            if app.edit.departed { return }
+            select_scene(mut app, opts.scene)
+            opts.media = 0
+            app.state.draft = opts
+            app.ui.focus = 100 + opts.scene
+            app.edit.notice = "Wallpaper imported"
+            return
+        }
     }
     if result.path.is_empty() || result.image.width <= 0 { return }
     if id == 0 {
+        if app.edit.serial >= 1000000000 {
+            app.edit.notice = "Library ID limit reached"
+            return
+        }
         app.edit.serial += 1
         id = app.edit.serial
-        let opts = creation_defaults(id)
-        opts.track = app.state.draft.track
-        opts.crop.width = app.state.draft.crop.width
-        opts.crop.height = app.state.draft.crop.height
+        opts.media = id
         let thumb = small_art(result.image)
         let frames = result.image.ends.len().to_i32()
-        app.edit.items.push(Creation { path: result.path.clone(), thumb, frames, opts })
+        let mask = result.image.mask.view_of().to_vec()
+        app.edit.items.push(Creation { path: result.path.clone(), thumb, frames, opts, mask })
         app.edit.changed = true
     }
     let k = find_art(app.edit, id)
     if k < 0 { return }
     if app.edit.departed { return }
     let image = move result.image
-    retain_media(mut lib, id, move image, app.state.applied.media)
+    image.mask = app.edit.items[k.to_u64()].mask.view_of().to_vec()
+    keep_source(mut lib,app,id,move image,false)
     preview_item(mut app, k.to_u64())
+    if result.recipe.is_some() { app.edit.notice = "Wallpaper imported" }
+    else if importing && result.path.ends_with(".nframes") {
+        app.edit.notice = "Silent animation ready"
+    }
 }
-priv fn restore_image(mut lib: Library, ed: Editor, o: Options, protect: i32) -> bool needs { Art, MediaIO } {
+priv fn restore_image(mut lib: Library, ed: Editor, o: Options, protect: i32) -> bool needs { Art, MediaIO, BundleIO } {
     if o.scene != CREATED || has_media(lib, o.media) { return true }
     let k = find_art(ed, o.media)
     if k < 0 { return false }
-    let image = load_media(ed.items[k.to_u64()].path)
+    let image = read_source(ed.items[k.to_u64()].path)
     if image.width <= 0 { return false }
+    image.mask = ed.items[k.to_u64()].mask.view_of().to_vec()
     retain_media(mut lib, o.media, move image, protect)
     true
 }
@@ -174,7 +211,7 @@ priv fn restore_image(mut lib: Library, ed: Editor, o: Options, protect: i32) ->
 // the same file. Re-check the target when the user chooses Remove.
 priv fn removable(mut app: Studio, id: i32) -> bool {
     if id <= 0 || app.edit.loading || find_art(app.edit, id) < 0 { return false }
-    if app.state.resume && app.state.applied.scene == CREATED && app.state.applied.media == id {
+    if app.state.resume && in_use(app,id) {
         feedback(mut app, "Stop this wallpaper before removing it.")
         return false
     }
@@ -207,13 +244,15 @@ priv fn finish_removal(mut app: Studio, confirmed: bool) {
         return
     }
     if app.edit.tab != 3 || !removable(mut app, id) { return }
+    forget_wallpaper(mut app.play, id)
+    if !app.state.resume && app.state.applied.media == id { app.state.applied = defaults() }
     let page = app.edit.page
     if app.state.draft.scene == CREATED && app.state.draft.media == id { select_scene(mut app, 0) }
     let items: Vec<Creation> = []
     for i in 0..app.edit.items.len() {
         if i.to_i32() == k { continue }
         let a = app.edit.items[i]
-        items.push(Creation { path: a.path.clone(), thumb: a.thumb.view_of().to_vec(), frames: a.frames, opts: a.opts })
+        items.push(Creation { mask: a.mask.view_of().to_vec(), path: a.path.clone(), thumb: a.thumb.view_of().to_vec(), frames: a.frames, opts: a.opts })
     }
     app.edit.items = move items
     app.edit.tab = 3
@@ -225,7 +264,7 @@ priv fn finish_removal(mut app: Studio, confirmed: bool) {
 }
 
 priv fn media_name(effect: i32, animated: bool) -> str {
-    match effect { 0 => if animated { "Play GIF" } else { "Original" }, 1 => "Still", 2 => "Pan", 3 => "Zoom", 4 => "Ripple", _ => "Depth" }
+    match effect { 0 => if animated { "Play" } else { "Original" }, 1 => "Still", 2 => "Pan", 3 => "Zoom", 4 => "Ripple", _ => "Depth" }
 }
 
 test "a local creation retains its independent recipe and Unicode path" {
@@ -237,11 +276,71 @@ test "a local creation retains its independent recipe and Unicode path" {
     o.sample = 0xff5534
     o.effect = 5
     o.track = false
-    let art = Creation { path: "D:/Test/sea=海.gif", opts: o, thumb: Vec.filled(48 * 28, 0x55aabb), frames: 11 }
+    let art = Creation { mask: [], path: "D:/Test/sea=海.gif", opts: o, thumb: Vec.filled(48 * 28, 0x55aabb), frames: 11 }
     let ed = editor(creation_line(art))
     assert ed.items.len() == 1
     assert ed.items[0].path == art.path
     assert ed.items[0].opts == o
     assert ed.items[0].thumb == art.thumb
     assert ed.items[0].frames == 11
+}
+
+// Four hex digits per run: length minus one and the layer bits. Keep
+// loading old rows without a mask. Reject incomplete or oversized maps.
+priv fn paint_line(mask: [u8]) -> str {
+    if mask.len() != 16384 { return "-" }
+    let digits = "0123456789ABCDEF"
+    let encoded = std.bytes.Bytes.with_capacity(384)
+    let k: u64 = 0
+    while k < mask.len() {
+        let color = mask[k].to_u64()
+        let n: u64 = 1
+        while n < 256 && k + n < mask.len() && mask[k + n] == mask[k] { n += 1 }
+        encoded.push_byte(digits.byte((n - 1) >> 4))
+        encoded.push_byte(digits.byte((n - 1) & 15))
+        encoded.push_byte(digits.byte(color >> 4))
+        encoded.push_byte(digits.byte(color & 15))
+        k += n
+    }
+    encoded.to_str() ?? "-"
+}
+priv fn read_paint(encoded: str) -> Vec<u8> {
+    if encoded.len() < 256 || encoded.len() > 65536 || encoded.len() % 4 != 0 { return [] }
+    let mask: Vec<u8> = Vec.filled(16384, 0)
+    let write: u64 = 0
+    for k in 0..(encoded.len() / 4) {
+        let run: u64 = 0
+        for j in 0u64..4 {
+            let c = encoded.byte(k * 4 + j).to_u64()
+            if c >= 48 && c <= 57 { run = run * 16 + c - 48 }
+            else if c >= 65 && c <= 70 { run = run * 16 + c - 55 }
+            else { return [] }
+        }
+        let next = write + 1 + (run >> 8)
+        if next > mask.len() { return [] }
+        for i in write..next { mask[i] = (run & 255).to_u8() }
+        write = next
+    }
+    if write == mask.len() { mask } else { [] }
+}
+
+test "motion settings and painted layers round trip in recipes without changing old imports" {
+    let image = Creation { path: "local.png", frames: 1, thumb: Vec.filled(48 * 28, 0),
+        opts: creation_defaults(7), mask: Vec.filled(16384, 0) }
+    image.mask[0] = 32
+    image.mask[555] = 192
+    image.mask[16383] = 16
+    image.opts.fx.chars[0] = 44
+    image.opts.fx.chars[1] = 61
+    image.opts.fx.force = 3
+    image.opts.fx.weather = 5
+    let ed = editor(creation_line(image))
+    assert ed.items.len() == 1 && ed.items[0].mask == image.mask && ed.items[0].opts.fx == image.opts.fx
+    let state = initial()
+    state.draft = image.opts
+    state.applied = image.opts
+    state.resume = true
+    assert decode(encode(state), 25) == state
+    assert read_paint("0001").is_empty()
+    assert read_paint("${paint_line(image.mask)}0000").is_empty()
 }

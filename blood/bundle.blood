@@ -1,0 +1,333 @@
+namespace nocturne
+
+// Version 1 transports only canonical recipe values, a brush plane and our
+// bounded pixel timeline. It never transports an executable, path, external
+// reference, original metadata, audio stream or nested archive.
+priv struct Parcel { options: Options, mask: Vec<u8> }
+priv struct Unpacked { options: Options, image: Media }
+
+priv shareable extern service BundleIO {
+    fn module_path(module: u64, @ptr mut buf: [u16], capacity: u32) -> u32 = "GetModuleFileNameW"
+    fn directory(@ptr path: [u16], attr: u64) -> i32 = "CreateDirectoryW"
+    fn attributes(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    fn write(fd: u64, @ptr data: [u8], len: u32, mut written: u32, overlapped: u64) -> i32 = "WriteFile"
+    fn flush(fd: u64) -> i32 = "FlushFileBuffers"
+    fn discard(fd: u64, kind: u32, mut flag: u8, bytes: u32) -> i32 = "SetFileInformationByHandle"
+    fn now() -> u64 = "GetTickCount64"
+    fn error() -> u32 = "GetLastError"
+}
+
+// Maximum of 64 MiB pixels, 2048 frame ends, one 128x128 mask and 4 KiB
+// recipe text. Check the file size on the open handle before allocating.
+priv const PARCEL_LIMIT: u64 = 67141632
+
+priv fn parcel_word(data: [u8], at: u64) -> u32 {
+    data[at].to_u32() | (data[at + 1].to_u32() << 8) |
+        (data[at + 2].to_u32() << 16) | (data[at + 3].to_u32() << 24)
+}
+
+// A transport checksum detects truncated/corrupted copies. Independently
+// validate all fields even on a matching checksum.
+@overflow(wrap)
+priv fn parcel_check(data: [u8]) -> u32 {
+    let v = 2166136261u32
+    for byte in data { v = (v ^ byte.to_u32()) * 16777619 }
+    v
+}
+
+priv fn parcel_finish(mut buf: std.bytes.Bytes) {
+    let check = parcel_check(buf)
+    buf.push_u32_le(check)
+}
+
+priv fn parcel_header(data: [u8], tag: str) -> bool {
+    if data.len() < 20 || data.len() > PARCEL_LIMIT || tag.len() != 8 { return false }
+    for i in 0u64..8 { if data[i] != tag.byte(i) { return false } }
+    let n = data.len() - 4
+    parcel_word(data, n) == parcel_check(data[0..n])
+}
+
+priv fn frame_bounds(width: u64, height: u64, frames: u64) -> bool {
+    width > 0 && width <= 1152 && height > 0 && height <= 720 &&
+        frames > 0 && frames <= 2048 && width * height * frames <= 16777216
+}
+
+priv fn frame_timing(ends: [i32]) -> bool {
+    if ends.len() == 1 { return ends[0] == 0 }
+    let previous = 0i32
+    for t in ends {
+        if t <= previous || t - previous > 655350 { return false }
+        previous = t
+    }
+    !ends.is_empty()
+}
+
+// NOCART01 | width, height, frame count (LE32) | cumulative end times
+// in ms (LE32) | straight-alpha ARGB pixels (LE32) | checksum (LE32).
+priv fn frame_bytes(image: Media) -> Vec<u8> {
+    if image.width < 1 || image.height < 1 { return [] }
+    let w = image.width.to_u64()
+    let h = image.height.to_u64()
+    let n = image.ends.len()
+    if !frame_bounds(w, h, n) || image.pixels.len() != w * h * n ||
+        !frame_timing(image.ends) || image.duration != image.ends[n - 1] { return [] }
+    let buf = std.bytes.Bytes.with_capacity(24 + 4 * (n + image.pixels.len()))
+    buf.push_str("NOCART01")
+    buf.push_u32_le(w.to_u32())
+    buf.push_u32_le(h.to_u32())
+    buf.push_u32_le(n.to_u32())
+    for t in image.ends { buf.push_u32_le(t.to_u32()) }
+    for c in image.pixels { buf.push_u32_le(c) }
+    parcel_finish(mut buf)
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+priv fn read_frames(data: [u8]) -> Option<Media> {
+    if data.len() < 32 || !parcel_header(data, "NOCART01") { return .None }
+    let w = parcel_word(data, 8).to_u64()
+    let h = parcel_word(data, 12).to_u64()
+    let n = parcel_word(data, 16).to_u64()
+    if !frame_bounds(w, h, n) { return .None }
+    let count = w * h * n
+    if data.len() != 24 + 4 * (n + count) { return .None }
+    let ends: Vec<i32> = Vec.with_capacity<i32>(n)
+    for i in 0..n {
+        let t = parcel_word(data, 20 + 4 * i)
+        if t > 1342156800 { return .None }
+        ends.push(t.to_i32())
+    }
+    if !frame_timing(ends) { return .None }
+    let duration = ends[n - 1]
+    let pixels: Vec<u32> = Vec.with_capacity<u32>(count)
+    let start = 20 + 4 * n
+    for i in 0..count { pixels.push(parcel_word(data, start + i * 4)) }
+    .Some(Media { width: w.to_i32(), height: h.to_i32(), pixels, ends, duration, mask: [], error: "" })
+}
+
+priv fn portable_options(o: Options) -> Options {
+    let out = o
+    out.media = 0
+    out.display = 0
+    out.auto_pause = true
+    out
+}
+
+priv fn parcel_options(text: str) -> Option<Options> {
+    if text.is_empty() || text.len() > 4096 { return .None }
+    let o = defaults()
+    for line in text.lines() {
+        let pair = line.split("=")
+        if pair.len() != 2 { return .None }
+        option(mut o, pair[0], pair[1], 25)
+    }
+    // Require canonical output so duplicate/unknown keys, private scenes,
+    // nonlocal IDs and out-of-range values cannot be silently substituted.
+    if o.scene == PERSONAL || text != lines(portable_options(o), "") { return .None }
+    .Some(o)
+}
+
+// NOCBND01 | recipe and mask lengths (LE32) | UTF-8 recipe | mask |
+// optional NOCART01 | checksum (LE32). No filenames in either payload.
+priv fn bundle_bytes(o: Options, mask: [u8], image: Media) -> Vec<u8> {
+    let text = lines(portable_options(o), "")
+    if parcel_options(text).is_none() || (mask.len() != 0 && mask.len() != 16384) { return [] }
+    let art = if o.scene == CREATED { frame_bytes(image) } else { [] }
+    if o.scene == CREATED {
+        if art.is_empty() || o.still < 0 || o.still.to_u64() >= image.ends.len() { return [] }
+    } else if !mask.is_empty() { return [] }
+    let buf = std.bytes.Bytes.with_capacity(20 + text.len() + mask.len() + art.len())
+    buf.push_str("NOCBND01")
+    buf.push_u32_le(text.len().to_u32())
+    buf.push_u32_le(mask.len().to_u32())
+    buf.push_str(text)
+    buf.push_bytes(mask)
+    buf.push_bytes(art)
+    parcel_finish(mut buf)
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+priv fn parse_bundle(data: [u8]) -> Option<Unpacked> {
+    if !parcel_header(data, "NOCBND01") { return .None }
+    let n = parcel_word(data, 8).to_u64()
+    let m = parcel_word(data, 12).to_u64()
+    let end = data.len() - 4
+    let start = 16 + n + m
+    if n > 4096 || (m != 0 && m != 16384) || start > end { return .None }
+    let text = std.text.from_utf8_slice(data[16..(16 + n)]) ?? ""
+    let .Some(options) = parcel_options(text) else { return .None }
+    if options.scene != CREATED {
+        if start != end || m != 0 { return .None }
+        return .Some(Unpacked { options, image: empty_media() })
+    }
+    let .Some(image) = read_frames(data[start..end]) else { return .None }
+    if options.still < 0 || options.still.to_u64() >= image.ends.len() { return .None }
+    image.mask = data[(16 + n)..start].to_vec()
+    .Some(Unpacked { options, image })
+}
+
+priv fn parcel_read(path: str) -> Vec<u8> needs { MediaIO } {
+    if path.is_empty() || path.contains("\0") { return [] }
+    let fd = MediaIO.open(std.sys.utf8_to_utf16_nul(path), 0x80000000, 1, 0, 3, 0x08000000, 0)
+    if fd == std.u64.MAX { return [] }
+    defer { let _ = MediaIO.close(fd) }
+    let size = 0u64
+    if MediaIO.size(fd, mut size) == 0 || size < 20 || size > PARCEL_LIMIT { return [] }
+    let data: Vec<u8> = Vec.filled(size, 0)
+    let n = 0u32
+    if MediaIO.read(fd, mut data, size.to_u32(), mut n, 0) == 0 || n.to_u64() != size { return [] }
+    data
+}
+
+// CREATE_NEW also rejects existing hardlinks and symlinks. A failed write
+// marks only the handle we created for deletion, never a replacement path.
+priv fn write_fresh(path: str, data: [u8]) -> i32 needs { MediaIO, BundleIO } {
+    if path.is_empty() || path.contains("\0") || data.is_empty() || data.len() > PARCEL_LIMIT { return -1 }
+    let fd = MediaIO.open(std.sys.utf8_to_utf16_nul(path), 0x40010000, 0, 0, 1, 0x80, 0)
+    if fd == std.u64.MAX {
+        return if BundleIO.error() == 80 { 0 } else { -1 }
+    }
+    defer { let _ = MediaIO.close(fd) }
+    let n = 0u32
+    if BundleIO.write(fd, data, data.len().to_u32(), mut n, 0) != 0 &&
+        n.to_u64() == data.len() && BundleIO.flush(fd) != 0 { return 1 }
+    let flag = 1u8
+    let _ = BundleIO.discard(fd, 4, mut flag, 1)
+    -1
+}
+
+priv fn assets_sibling(exe: str) -> str {
+    let i = exe.len()
+    while i > 0 && exe.byte(i - 1) != 92 && exe.byte(i - 1) != 47 { i -= 1 }
+    if i == 0 { return "" }
+    let folder = exe[0..i].clone()
+    "${folder}Nocturne Assets"
+}
+
+// Keep the parent directory open without delete sharing during installation.
+// Refuse junctions and symlinks. A package cannot choose a destination.
+priv fn store_art(image: Media, video: bool) -> str needs { MediaIO, BundleIO } {
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let n = BundleIO.module_path(0, mut buf, 32768).to_u64()
+    if n == 0 || n >= buf.len() { return "" }
+    let exe = std.sys.utf16_slice_to_utf8(buf[0..n]) ?? ""
+    let folder = assets_sibling(exe)
+    if folder.is_empty() { return "" }
+    let name = std.sys.utf8_to_utf16_nul(folder)
+    let _ = BundleIO.directory(name, 0)
+    let directory = MediaIO.open(name, 0, 3, 0, 3, 0x02200000, 0)
+    if directory == std.u64.MAX { return "" }
+    defer { let _ = MediaIO.close(directory) }
+    if (BundleIO.attributes(name) & 0x410) != 0x10 { return "" }
+    let data = frame_bytes(image)
+    let stamp = BundleIO.now()
+    let label = if video { "Video" } else { "Imported" }
+    for i in 0i32..64 {
+        let path = "$folder\\$label-$stamp-$i.nframes"
+        let status = write_fresh(path, data)
+        if status == 1 { return path }
+        if status < 0 { break }
+    }
+    ""
+}
+
+priv fn read_source(path: str) -> Media needs { Art, MediaIO, BundleIO } {
+    if !std.text.ascii_lower_str(path).ends_with(".nframes") { return load_media(path) }
+    let data = parcel_read(path)
+    if read_frames(data) is .Some(image) { return image }
+    media_error("Cannot read saved artwork")
+}
+
+priv fn install_source(move image: Media, recipe: Option<Options>) -> Loaded needs { MediaIO, BundleIO } {
+    if !image.error.is_empty() { return Loaded { path: "", image, recipe: .None } }
+    let path = store_art(image, recipe.is_none())
+    if path.is_empty() { return load_error("Cannot write Nocturne Assets beside the app") }
+    Loaded { path, image, recipe }
+}
+
+priv fn open_bundle(path: str) -> Loaded needs { MediaIO, BundleIO } {
+    let data = parcel_read(path)
+    let .Some(bundle) = parse_bundle(data) else { return load_error("Invalid or unsupported .nocturne file") }
+    let recipe: Option<Options> = .Some(bundle.options)
+    if bundle.options.scene != CREATED { return Loaded { path: "", image: empty_media(), recipe } }
+    let image = move bundle.image
+    install_source(move image, recipe)
+}
+
+priv fn write_bundle(file: str, path: str, o: Options, mask: [u8]) -> str needs { Art, MediaIO, BundleIO } {
+    if !std.text.ascii_lower_str(file).ends_with(".nocturne") { return "Use a .nocturne filename" }
+    let image = if o.scene == CREATED { read_source(path) } else { empty_media() }
+    if !image.error.is_empty() { return image.error.clone() }
+    let data = bundle_bytes(o, mask, image)
+    if data.is_empty() { return "Cannot package this wallpaper" }
+    let status = write_fresh(file, data)
+    if status == 0 { return "Choose a new filename. Original kept." }
+    if status < 0 { return "Cannot save package. Check free space." }
+    ""
+}
+
+test "public package is independent of local displays, library IDs and startup state" {
+    let o = defaults()
+    o.scene = 24
+    o.display = 2
+    o.auto_pause = false
+    o.palette = 7
+    o.custom = 0x8474ee
+    let packet = bundle_bytes(o, [], empty_media())
+    assert !packet.is_empty()
+    let .Some(result) = parse_bundle(packet) else { assert false
+        return }
+    assert result.options == portable_options(o) && result.image.pixels.is_empty()
+    let text = lines(result.options, "")
+    assert parcel_options("$text\nPath=..\\hidden.png\n").is_none()
+    assert parcel_options("${text}Scene=3\n").is_none()
+    assert parcel_options(text.replace("Size=65", "Size=999")).is_none()
+    assert parcel_options(text.replace("Display=0", "Display=1")).is_none()
+    o.scene = PERSONAL
+    assert bundle_bytes(o, [], empty_media()).is_empty()
+}
+
+test "portable artwork preserves frame timing, alpha, crop and brush strokes" {
+    let image = Media { width: 2, height: 1, ends: [15, 73], duration: 73,
+        pixels: [0xffc18421, 0, 0x88aabbcc, 0xff002345], mask: [], error: "" }
+    let brush: Vec<u8> = Vec.filled(16384, 0)
+    brush[0] = 255
+    brush[16383] = 101
+    let o = creation_defaults(44)
+    o.still = 1
+    o.crop.zoom = 155
+    o.crop.x = -52
+    o.fx.camera = 2
+    o.fx.weather = 4
+    o.fx.chars[0] = 32
+    o.fx.chars[1] = 35
+    o.speed = 130
+    let data = bundle_bytes(o, brush, image)
+    let .Some(item) = parse_bundle(data) else { assert false
+        return }
+    assert item.options == portable_options(o)
+    assert item.image.ends == image.ends && item.image.pixels == image.pixels
+    assert item.image.mask == brush && item.image.duration == image.duration
+    assert bundle_bytes(o, [1], image).is_empty()
+    assert parse_bundle(data[0..(data.len() - 1)]).is_none()
+    data[22] ^= 1
+    assert parse_bundle(data).is_none()
+    o.still = 2
+    assert bundle_bytes(o, [], image).is_empty()
+}
+
+test "a valid transport checksum never bypasses bounded schema checks" {
+    let bad = std.bytes.Bytes.new()
+    bad.push_str("NOCBND01")
+    bad.push_u32_le(0xffffffff)
+    bad.push_u32_le(16384)
+    parcel_finish(mut bad)
+    assert parse_bundle(bad).is_none()
+    let frames = std.bytes.Bytes.new()
+    frames.push_str("NOCART01")
+    for k in [1u32, 1, 2, 9, 8, 0xff112233, 0xff558899] { frames.push_u32_le(k) }
+    parcel_finish(mut frames)
+    assert read_frames(frames).is_none()
+    assert !frame_bounds(1152, 720, 2048)
+    assert !frame_bounds(0xffffffff, 0xffffffff, 0xffffffff)
+    assert assets_sibling("D:\\Nocturne\\Nocturne-Blood.exe") == "D:\\Nocturne\\Nocturne Assets"
+}

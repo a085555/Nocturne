@@ -1,6 +1,6 @@
 namespace nocturne
 
-// Only the preview and the applied source may be resident. A single
+// The preview and active displays keep their sources resident. A single
 // immutable decoded timeline can be shared by every monitor and preview.
 priv struct Resident { id: i32, image: Media }
 priv fn has_media(lib: Library, id: i32) -> bool {
@@ -77,7 +77,8 @@ priv fn camera(o: Options, m: Motion, w: i32, h: i32, image: Media) -> Camera {
         4 => 1.04,
         _ => 1.0
     }
-    let scale = fit / zoom
+    let (lens, orbit_x, orbit_y) = fx_camera(o.fx, m)
+    let scale = fit / (zoom * lens)
     let (pan, tilt) = match o.effect {
         2 => (0.021 * std.f64.sin(t * 0.49) + 0.041 * x, 0.017 * std.f64.sin(t * 0.34) + 0.041 * y),
         3 => (0.44 * (zoom - 1.0) * x, 0.44 * (zoom - 1.0) * y),
@@ -86,8 +87,8 @@ priv fn camera(o: Options, m: Motion, w: i32, h: i32, image: Media) -> Camera {
     let sx = scale * width
     let sy = scale * height
     Camera { scale, half_w: width * 0.5, half_h: height * 0.5,
-        dx: image.width.to_f64() * 0.5 - o.crop.x.to_f64() * 0.005 * sx + travel(image.width, sx, pan),
-        dy: image.height.to_f64() * 0.5 - o.crop.y.to_f64() * 0.005 * sy + travel(image.height, sy, tilt),
+        dx: image.width.to_f64() * 0.5 - o.crop.x.to_f64() * 0.005 * sx + travel(image.width, sx, pan + orbit_x),
+        dy: image.height.to_f64() * 0.5 - o.crop.y.to_f64() * 0.005 * sy + travel(image.height, sy, tilt + orbit_y),
         wave: if o.effect == 4 { travel(image.width, sx, 0.018) / 2.4 } else { 0.0 },
         phase: t * 2.35 - 1.35 * x - 0.65 * y,
         wave_y: 0.5 + 0.5 * y, wave_gain: 0.18 + 0.79 * gaze.activity }
@@ -180,12 +181,10 @@ priv fn sample_image(lib: Library, o: Options, m: Motion, x: i32, y: i32, rect: 
         let v = cam.dy + dy*cam.scale
         if u < 0.0 || v < 0.0 || u >= entry.image.width.to_f64() || v >= entry.image.height.to_f64() { return -1 }
         let base = frame_at(lib, o, m.time) * entry.image.height * entry.image.width
-        if o.effect == 5 {
-            let field = make_relief(entry.image, base, cam, o, m)
-            let spot = relief_at(field, u, v)
-            u = spot.u
-            v = spot.v
-        }
+        let field = make_relief(entry.image, base, cam, o, m)
+        let spot = relief_at(field, u, v)
+        u = spot.u
+        v = spot.v
         return on_black(entry.image.pixels[(base + v.to_i32() * entry.image.width + u.to_i32()).to_u64()])
     }
     -1
@@ -200,15 +199,20 @@ priv fn ascii_media(mut pixels: [u32], grid: Grid, image: Media, o: Options, fra
     let h = image.height
     let offset = w * h * frame_id
     let cam = camera(o, m, grid.width, grid.height, image)
+    if o.crop.style == -2 {
+        show_paint(mut pixels, grid, image, offset, cam)
+        return
+    }
     let field = make_relief(image, offset, cam, o, m)
     if o.crop.style < 0 {
-        if o.effect == 5 { show_relief(mut pixels, grid, image, offset, cam, field) }
+        if field.cols > 0 { show_relief(mut pixels, grid, image, offset, cam, field) }
         else { show_source(mut pixels, grid, image, offset, cam) }
         return
     }
     let key = if o.sample < 0 { border_ink(image) } else { o.sample }
     let pad = (grid.height - grid.ch * grid.rows) / 2 * grid.width
     media_rows(mut pixels, grid, image, o, offset, cam, field, key, 0, grid.rows, pad)
+    atmosphere(mut pixels, grid, image, o, m, cam, field)
 }
 
 // Workers write directly to disjoint, complete glyph rows. There is one
@@ -230,6 +234,7 @@ priv fn live_media(mut pixels: [u32], grid: Grid, image: Media, o: Options, fram
         let count = (chunk.len() / pitch).to_i32()
         media_rows(mut chunk, grid, image, o, offset, cam, field, key, first, count, 0)
     }
+    atmosphere(mut pixels, grid, image, o, m, cam, field)
 }
 
 @overflow(wrap)
@@ -241,6 +246,10 @@ priv fn media_rows(mut pixels: [u32], grid: Grid, image: Media, o: Options, offs
     let clip_y = grid.ch.to_f64() * cam.scale * 0.25
     let exposure = o.brightness.to_f64() * 0.01
     let contrast = o.contrast.to_f64() * 0.01
+    let custom = ramp_length(o.fx)
+    let painted = image.mask.len() == 16384
+    let cutout = field.matte.len() == 16384
+    let smooth = o.effect >= 2 || field.cols > 0 || o.fx.camera != 0
     for j in first..(first + count) {
         let dest = pad + (j - first) * grid.ch * grid.width + (grid.width - grid.cols * grid.cw) / 2
         let cy = (j.to_f64() - (grid.rows - 1).to_f64() * 0.5) * grid.ch.to_f64()
@@ -255,7 +264,11 @@ priv fn media_rows(mut pixels: [u32], grid: Grid, image: Media, o: Options, offs
             let u = start + i.to_f64() * 4.0 * clip_x
             if u < 0.0 || u >= w.to_f64() { continue }
             let spot = relief_at(field, u, v)
-            let (p, q, r, s) = if o.effect >= 2 {
+            if painted || cutout {
+                let idx = paint_index(spot.u / w.to_f64(), spot.v / h.to_f64())
+                if (painted && (image.mask[idx] & 16) != 0) || (cutout && field.matte[idx] == 2) { continue }
+            }
+            let (p, q, r, s) = if smooth {
                 let left = media_axis(spot.u - clip_x, w, 1)
                 let right = media_axis(spot.u + clip_x, w, 1)
                 let top = media_axis(spot.v - clip_y, h, w)
@@ -267,6 +280,14 @@ priv fn media_rows(mut pixels: [u32], grid: Grid, image: Media, o: Options, offs
                 let x1 = std.num.min(w - 1, (u + clip_x).to_i32())
                 (on_black(image.pixels[(y0 + x0).to_u64()]), on_black(image.pixels[(y0 + x1).to_u64()]),
                  on_black(image.pixels[(y1 + x0).to_u64()]), on_black(image.pixels[(y1 + x1).to_u64()]))
+            }
+            if spot.blur > 0.04 {
+                let low = lens_sample(image, offset, spot, clip_x, clip_y)
+                let weight = (spot.blur * 222.0).to_u32()
+                p = mix_ink(p.to_u32(), low, weight).to_i32()
+                q = mix_ink(q.to_u32(), low, weight).to_i32()
+                r = mix_ink(r.to_u32(), low, weight).to_i32()
+                s = mix_ink(s.to_u32(), low, weight).to_i32()
             }
             let red = ((p >> 16) + (q >> 16) + (r >> 16) + (s >> 16)) >> 2
             let green = (((p >> 8) & 255) + ((q >> 8) & 255) + ((r >> 8) & 255) + ((s >> 8) & 255)) >> 2
@@ -283,7 +304,9 @@ priv fn media_rows(mut pixels: [u32], grid: Grid, image: Media, o: Options, offs
             let color = rgb(red.to_f64() * gain, green.to_f64() * gain, blue.to_f64() * gain)
             let primary = grid.tint == 0 || grid.scope_id == 1 || contrasts((red << 16) | (green << 8) | blue, key) == (o.sample < 0)
             let grain = 0.25 + 0.42 * hash(i, j) + 0.24 * spot.gleam
-            let ch = custom_glyph(o.crop.style, p, q, r, s, ink, grain)
+            let density = sat(ink + spot.shift)
+            let ch = if custom == 0 { custom_glyph(o.crop.style, p, q, r, s, density, grain) }
+                else { o.fx.chars[std.f64.round(sat(density * 0.94 + grain * 0.10) * (custom - 1).to_f64()).to_u64()] }
             if ch != 32 && color != 0 {
                 let rgb_ink = if accented(grid, primary) { colorize(color.to_u32(), grid.tint) } else { color.to_u32() }
                 stamp_at(mut pixels, grid, (dest + i * grid.cw).to_u64(), ch, rgb_ink, (ink * (11.0 + 14.0 * spot.gleam)).to_u32())
@@ -306,10 +329,10 @@ test "variable frame delays loop and skip directly to the right frame" {
 }
 
 test "only motion effects steer and disabling tracking removes cursor impulses" {
-    let image = Media { width: 16, height: 9, pixels: Vec.filled(144, 0xffffffff), ends: [0], duration: 0, error: "" }
+    let image = Media { mask: [], width: 16, height: 9, pixels: Vec.filled(144, 0xffffffff), ends: [0], duration: 0, error: "" }
     let o = defaults()
     let rest = motion()
-    let moved = Motion { time: rest.time, x: 0.9, y: -0.8, activity: 0.7, target_x: 1.0, target_y: -1.0 }
+    let moved = Motion { pulse: 0.0, beat: 0.0, click_x: 0.0, click_y: 0.0, time: rest.time, x: 0.9, y: -0.8, activity: 0.7, target_x: 1.0, target_y: -1.0 }
     for k in 0i32..5 {
         o.effect = k
         o.track = true

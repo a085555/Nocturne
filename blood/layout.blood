@@ -78,6 +78,7 @@ priv fn strip_rect(app: Studio,id: i32) -> Rect {
     match id {
         13 => box(18,y,86,34), 14 => box(128,y,70,34), 17 => box(222,y,112,34),
         16 => box(364,y,94,34), 18 => box(end-116,y+2,30,30), 19 => box(end-28,y+2,30,30),
+        79 => box(464,y+2,std.num.min(144,end-588),30),
         _ => empty_box()
     }
 }
@@ -103,12 +104,17 @@ priv fn action_rect(app: Studio,id: i32,scenes: i32) -> Rect {
         return removal_button(app, id)
     }
     if id == 500 { return hub_rect(app,id) }
+    if id >= 700 && id <= 799 { return fx_rect(app,id) }
     if id == 1 { return box(w-46,1,45,TOOLBAR-2) }
     if id == 29 { return box(w-92,1,46,TOOLBAR-2) }
     if id == 2 { return box(w-138,1,46,TOOLBAR-2) }
     if id == 15 && app.state.resume { return box(w-342,10,106,32) }
     if id == 11 || id == 12 { return player_rect(app,id) }
     if id == 13 || id == 14 || id == 16 || id == 17 { return strip_rect(app,id) }
+    if id == 79 {
+        if app.edit.loading || app.edit.exporting || app.state.draft.scene == PERSONAL { return empty_box() }
+        return strip_rect(app, id)
+    }
     if id == 18 || id == 19 {
         if page_count(app.edit,scenes) > 1 { return strip_rect(app,id) }
         return empty_box()
@@ -143,6 +149,7 @@ priv fn hit(app: Studio, x: i32, y: i32, scenes: i32) -> i32 {
     if x >= rail(app) {
         if app.edit.canvas.open { return std.num.max(0,canvas_hit(app,x,y)) }
         if app.edit.picker { return std.num.max(0,colour_hit(app,x,y)) }
+        if app.fxui.open { return fx_hit(app,x,y) }
         if app.ui.menu {
             for k in 0i32..8 { if in_box(monitor_rect(app,k),x,y) { return 350+k } }
             return 0
@@ -153,13 +160,14 @@ priv fn hit(app: Studio, x: i32, y: i32, scenes: i32) -> i32 {
         return 0
     }
     if in_box(stage(app),x,y) {
+        if fx_painting(app) && in_box(preview_rect(app),x,y) { return 799 }
         if app.state.draft.scene == CREATED && app.edit.sampling && in_box(preview_rect(app),x,y) { return 71 }
         for id in [11i32,12] { if in_box(player_rect(app,id),x,y) { return id } }
         if app.state.draft.scene == CREATED && app.edit.advanced && app.edit.tab == 2 && !app.edit.picker && in_box(preview_rect(app),x,y) { return 204 }
         return 21
     }
     if y < dock(app).y {
-        for id in [13i32,14,16,17,18,19] { if in_box(action_rect(app,id,scenes),x,y) { return id } }
+        for id in [13i32,14,16,17,18,19,79] { if in_box(action_rect(app,id,scenes),x,y) { return id } }
         return 0
     }
     if app.edit.tab >= 2 { return creator_hit(app,x,y) }

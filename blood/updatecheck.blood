@@ -12,10 +12,14 @@ priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO,
     state.draft.media = 1
     state.draft.scene = CREATED
     state.draft.effect = 5
+    state.draft.fx.weather = 2
+    state.draft.fx.camera = 1
     state.draft.contrast = 127
     state.applied = state.draft
     state.resume = true
-    let item = Creation { path: source.clone(), thumb: small_art(image), frames: 1, opts: state.draft }
+    let mask: Vec<u8> = Vec.filled(16384,0)
+    mask[2631] = 4
+    let item = Creation { mask, path: source.clone(), thumb: small_art(image), frames: 1, opts: state.draft }
     let data = encode(state)
     data.push(policy_line(read_policy("")))
     data.push(creation_line(item))
@@ -24,7 +28,7 @@ priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO,
     if !archive_profile(path,data,ticks())? { return false }
     let backup = profile_text("$path.backup.ini")
     let other = editor(backup)
-    if other.items.len() != 1 || other.items[0].path == source || other.items[0].opts != state.draft { return false }
+    if other.items.len() != 1 || other.items[0].path == source || other.items[0].opts != state.draft || other.items[0].mask != item.mask { return false }
     let copy = load_media(other.items[0].path)
     if copy.width != image.width || copy.height != image.height || copy.pixels != image.pixels { return false }
     let clean = encode(initial())

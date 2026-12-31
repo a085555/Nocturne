@@ -1,0 +1,186 @@
+namespace nocturne
+
+// Windows Core Audio metering, x64. These are the only COM methods used:
+// IUnknown.Release, GetDefaultAudioEndpoint, Activate, GetMute,
+// GetMasterVolumeLevelScalar and GetPeakValue. No microphone, stream, audio
+// samples or volume-changing methods are requested.
+priv shareable extern service MeterIO {
+    fn initialize(reserved: u64, flags: u32) -> i32 = "CoInitializeEx"
+    fn finish() = "CoUninitialize"
+    fn create(@ptr clsid: [u32], outer: u64, context: u32, @ptr iid: [u32], mut out: u64) -> i32 = "CoCreateInstance"
+    fn pointer(mut result: u64, source: u64, bytes: u64) = "RtlMoveMemory"
+    @indirect fn release(fp: u64, owner: u64) -> u32
+    @indirect fn endpoint(fp: u64, owner: u64, flow: i32, role: i32, mut device: u64) -> i32
+    @indirect fn activate(fp: u64, owner: u64, @ptr iid: [u32], context: u32, params: u64, mut out: u64) -> i32
+    @indirect fn mute(fp: u64, owner: u64, mut value: i32) -> i32
+    @indirect fn scalar(fp: u64, owner: u64, mut value: f32) -> i32
+}
+
+// Single owner. Keep all operations including close on the same thread.
+priv struct SoundMeter {
+    initialized: bool, devices: u64, volume: u64, meter: u64, methods: Vec<u64>, retry: f64, level: f64
+}
+
+priv fn sound_meter() -> SoundMeter {
+    SoundMeter { initialized: false, devices: 0, volume: 0, meter: 0, methods: [], retry: 0.0, level: 0.0 }
+}
+
+// Only dereference an interface returned by the OS and still held here.
+priv fn meter_method(owner: u64, slot: u64) -> u64 needs { MeterIO } {
+    if owner == 0 { return 0 }
+    let table = 0u64
+    MeterIO.pointer(mut table, owner, 8)
+    if table == 0 { return 0 }
+    let address = 0u64
+    MeterIO.pointer(mut address, table + 8 * slot, 8)
+    address
+}
+
+priv fn meter_release(owner: u64) needs { MeterIO } {
+    let fnptr = meter_method(owner, 2)
+    if fnptr != 0 { let _ = MeterIO.release(fnptr, owner) }
+}
+
+priv fn release_output(mut state: SoundMeter) needs { MeterIO } {
+    state.methods.clear()
+    meter_release(state.meter)
+    meter_release(state.volume)
+    state.meter = 0
+    state.volume = 0
+}
+
+priv fn close_sound(mut state: SoundMeter) needs { MeterIO } {
+    release_output(mut state)
+    meter_release(state.devices)
+    if state.initialized { MeterIO.finish() }
+    state = sound_meter()
+}
+
+priv fn open_output(mut state: SoundMeter) -> bool needs { MeterIO } {
+    if state.devices == 0 {
+        // MTA for a worker. If the host already owns an STA on this thread,
+        // use its apartment without balancing another client's initialization.
+        let status = MeterIO.initialize(0, 0)
+        if status < 0 && status != -2147417850 { return false }
+        state.initialized = status >= 0
+        let clsid: [u32; 4] = [0xbcde0395, 0x467ce52f, 0x57c43d8e, 0x2e699192]
+        let iid: [u32; 4] = [0xa95664d2, 0x4f359614, 0x8dde46a7, 0xe61736b6]
+        if MeterIO.create(clsid, 0, 1, iid, mut state.devices) < 0 || state.devices == 0 { return false }
+    }
+    let get_default = meter_method(state.devices, 4)
+    let device = 0u64
+    // eRender = 0, eConsole = 0. Never request a capture device.
+    if get_default == 0 || MeterIO.endpoint(get_default, state.devices, 0, 0, mut device) < 0 || device == 0 { return false }
+    defer meter_release(device)
+    let activate = meter_method(device, 3)
+    let meter_id: [u32; 4] = [0xc02216f6, 0x4b5b8c67, 0x08d0009d, 0x64003ee7]
+    let volume_id: [u32; 4] = [0x5cdf2c82, 0x4546841e, 0xf70c2297, 0x9a227840]
+    if activate == 0 { return false }
+    release_output(mut state)
+    if MeterIO.activate(activate, device, volume_id, 23, 0, mut state.volume) < 0 || state.volume == 0 ||
+        MeterIO.activate(activate, device, meter_id, 23, 0, mut state.meter) < 0 || state.meter == 0 { return false }
+    state.methods = [meter_method(state.volume, 15), meter_method(state.volume, 9), meter_method(state.meter, 3)]
+    !state.methods.contains(0)
+}
+
+priv fn meter_read(state: SoundMeter) -> f64 needs { MeterIO } {
+    if state.methods.len() != 3 { return -1.0 }
+    let mute = 1i32
+    if MeterIO.mute(state.methods[0], state.volume, mut mute) < 0 { return -1.0 }
+    if mute != 0 { return -2.0 }
+    let level = 0.0f32
+    let peak = 0.0f32
+    if MeterIO.scalar(state.methods[1], state.volume, mut level) < 0 { return -1.0 }
+    if !(level > 0.0 && level <= 1.0) { return -2.0 }
+    if MeterIO.scalar(state.methods[2], state.meter, mut peak) < 0 { return -1.0 }
+    if !(peak >= 0.0 && peak <= 1.0) { return -2.0 }
+    std.f64.sqrt(level.to_f64() * peak.to_f64())
+}
+
+priv fn sound_envelope(previous: f64, value: f64, elapsed: f64) -> f64 {
+    // Mute bypasses the release tail. Ordinary silence decays naturally.
+    if value < 0.0 { return 0.0 }
+    let rate = if value > previous { 45.0 } else { 9.0 }
+    let next = previous + (value - previous) * (1.0 - std.f64.exp(-elapsed * rate))
+    if next < 0.0001 { 0.0 } else { next }
+}
+
+priv fn sound_level(mut state: SoundMeter, enabled: bool, dt: f64) -> f64 needs { MeterIO } {
+    if !enabled {
+        if state.devices != 0 || state.retry > 0.0 { close_sound(mut state) }
+        return 0.0
+    }
+    let elapsed = std.num.clamp(dt, 0.0, 1.0)
+    state.retry -= elapsed
+    if state.retry <= 0.0 {
+        if !open_output(mut state) {
+            close_sound(mut state)
+            state.retry = 2.0
+            return 0.0
+        }
+        state.retry = 1.0
+    }
+    if state.meter == 0 { return 0.0 }
+    let value = meter_read(state)
+    if value == -1.0 {
+        close_sound(mut state)
+        state.retry = 0.5
+        return 0.0
+    }
+    state.level = sound_envelope(state.level, value, elapsed)
+    state.level
+}
+
+// No endpoint polling until requested. A single atomic value replaces the
+// last level, so a delayed UI never drains stale samples or waits on COM.
+priv fn sound_worker(commands: std.sync.Channel<bool>, output: std.sync.Atomic<i32>) needs { MeterIO } {
+    let state = sound_meter()
+    defer { close_sound(mut state)
+        output.store(0, .Relaxed) }
+    let enabled = false
+    while !commands.is_closed() {
+        if enabled {
+            if commands.recv_timeout(16000000) is .Ok(on) { enabled = on }
+        } else {
+            let .Ok(on) = try commands.recv() else { return }
+            enabled = on
+        }
+        if commands.is_closed() { return }
+        let value = sound_level(mut state, enabled, 0.016)
+        let code = if enabled && state.meter == 0 { -1i32 } else { (value * 10000.0).to_i32() }
+        output.store(code, .Relaxed)
+    }
+}
+
+priv fn sound_reaction(commands: std.sync.Channel<bool>, output: std.sync.Atomic<i32>, mut sent: bool, enabled: bool) -> f64 {
+    if sent != enabled && commands.try_send(enabled).is_ok() { sent = enabled }
+    if !enabled { return 0.0 }
+    std.num.max(0, output.load(.Relaxed)).to_f64() / 10000.0
+}
+
+test "system mute clears the reaction immediately while quiet passages decay" {
+    let peak = sound_envelope(0.0, 1.0, 0.016)
+    let tail = sound_envelope(peak, 0.0, 0.016)
+    assert peak > 0.5 && peak < 1.0 && tail > 0.0 && tail < peak
+    assert sound_envelope(peak, -2.0, 0.016) == 0.0
+    assert sound_envelope(tail, 0.0, 1.0) == 0.0
+}
+
+test "disabled audio reactions never initialize COM or obtain an endpoint" {
+    provide { std.Unsafe, MeterIO, std.tasks.PoolTasks } {
+        let state = sound_meter()
+        assert sound_level(mut state, false, 0.016) == 0.0
+        assert !state.initialized && state.devices == 0 && state.volume == 0 && state.meter == 0
+        close_sound(mut state)
+        let commands = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(move commands)
+        let output = std.sync.Atomic.new<i32>(0)
+        let sent = false
+        scope {
+            let worker = fork { sound_worker(commands, output) }
+            assert sound_reaction(commands, output, mut sent, false) == 0.0 && !sent
+            std.sync.Channel.close(commands)
+            std.tasks.Task.join_ok(move worker)
+        }
+    }
+}

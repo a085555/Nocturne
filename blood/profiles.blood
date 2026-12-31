@@ -51,6 +51,8 @@ priv fn valid_snapshot(text: str) -> bool {
         !text.contains("\nPaused=") || !text.contains("\nResume=") { return false }
     let s = decode(text,25)
     let e = editor(text)
+    let play = read_playback(text)
+    for o in play.picks { if o.scene == CREATED && find_art(e,o.media) < 0 { return false } }
     let rows: u64 = 0
     for line in text.lines() { if line.starts_with("Art\t") { rows += 1 } }
     rows == e.items.len() && (s.draft.scene != CREATED || find_art(e,s.draft.media) >= 0) &&
@@ -78,7 +80,8 @@ priv fn archive_profile(path: str, data: str, serial: u64) -> bool needs { std.s
         if name.is_empty() || name.contains(":") || name == "." || name == ".." { return false }
         let id = number(cells[1],0,0,1000000000)
         let dest = "$folder\\$id-$name"
-        let bytes = std.sys.Fs.read_regular_bounded(source,67108864)?
+        let limit = if name.ends_with(".nframes") { PARCEL_LIMIT } else { 67108864u64 }
+        let bytes = std.sys.Fs.read_regular_bounded(source,limit)?
         if bytes.len() == 0 { return false }
         std.sys.Fs.write_atomic(dest,bytes.view_of())?
         for k in 0..cells.len() {

@@ -56,7 +56,7 @@ priv fn removal_prompt(studio: Sheet, app: Studio) needs { Gdi, Art, Win } {
     text_at(dc, x, y + 51, 14, 400, 0xc3c6d0, "Your original file will stay on disk.", 0)
     creator_source(dc, item.thumb, x, y + 110, 84)
     creator_filename(dc, item.path, x + 98, y + 88, r.w - 146)
-    let kind = if item.frames > 1 { "GIF  ·  ${item.frames} frames" } else { "Still image" }
+    let kind = if item.frames > 1 { "Loop  ·  ${item.frames} frames" } else { "Still image" }
     mono(dc, x + 98, y + 115, 13, MUTED, "$kind  /  #${item.opts.media}", 0)
     for id in [CANCEL_REMOVAL, CONFIRM_REMOVAL] {
         let b = removal_button(app, id)

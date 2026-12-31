@@ -125,11 +125,76 @@ priv fn apply(mut d: Desktop, screens: [Screen], o: Options) -> bool needs { Win
     true
 }
 
+// Span uses the actual virtual desktop, including negative origins, offsets
+// and vertical arrangements. Reject oversized buffers before replacing any
+// current windows. Every accepted pixel is rendered at its native density.
+priv fn span_bounds(screens: [Screen]) -> Rect {
+    if screens.is_empty() { return empty_box() }
+    let x = screens[0].x
+    let y = screens[0].y
+    let right = x
+    let bottom = y
+    for s in screens {
+        x = std.num.min(x, s.x)
+        y = std.num.min(y, s.y)
+        right = std.num.max(right, s.x + s.w)
+        bottom = std.num.max(bottom, s.y + s.h)
+    }
+    box(x, y, right - x, bottom - y)
+}
+
+priv fn span_possible(r: Rect) -> bool {
+    r.w > 0 && r.h > 0 && r.w <= 32767 && r.h <= 32767 && r.w * r.h <= 33554432
+}
+
+priv fn span_glyph(screens: [Screen], size: i32) -> i32 {
+    // Deriving this from the area of the union enlarges the glyphs every
+    // time another screen is added. Keep the finest screen's native pitch.
+    let ch = 34i32
+    for s in screens { ch = std.num.min(ch, cell(s.w, s.h, size)) }
+    ch
+}
+
+priv fn playback_apply(mut walls: Desktop, screens: [Screen], o: Options, mode: i32) -> bool needs { Win } {
+    if mode == 2 && !span_possible(span_bounds(screens)) { return false }
+    let cfg = o
+    if mode == 1 || mode == 2 { cfg.display = 0 }
+    apply(mut walls, screens, cfg)
+}
+
+// Point directly into the top-down DIB at this monitor's first scanline.
+// Keep the full mosaic stride. An integer source X offset lets GDI split a
+// glyph across an edge with no CPU row copies or resampling at the seam.
+priv fn show_span(mut s: Surface, f: Frame, r: Rect, wgt: Widget) needs { Win, Gdi } {
+    if Win.window(s.hwnd) == 0 { return }
+    let dc = Win.dc(s.hwnd)
+    if dc == 0 { return }
+    s.fresh = !copy_span(dc, s.screen, f, r)
+    show_widget(dc,s.screen,wgt)
+    let _ = Win.free(s.hwnd, dc)
+}
+
+priv fn copy_span(dc: u64, b: Screen, f: Frame, r: Rect) -> bool needs { Win } {
+    let sx = b.x - r.x
+    let sy = b.y - r.y
+    if sx < 0 || sy < 0 || sx + b.w > f.grid.width || sy + b.h > f.grid.height { return false }
+    let info = Header { size: 40, width: f.grid.width, height: -b.h, planes: 1, bits: 32,
+        compression: 0, length: 0, xp: 0, yp: 0, used: 0, important: 0 }
+    let lo = (sy * f.grid.width).to_u64()
+    let hi = ((sy + b.h) * f.grid.width).to_u64()
+    let rows = Win.copy_rows(dc, 0, 0, b.w.to_u32(), b.h.to_u32(), sx, 0, 0, b.h.to_u32(),
+        f.pixels[lo..hi], info, 0)
+    if rows != b.h {
+        rows = Win.stretch(dc, 0, 0, b.w, b.h, sx, 0, b.w, b.h, f.pixels[lo..hi], info, 0, 0xcc0020)
+    }
+    rows == b.h
+}
+
 priv fn axis(pos: i32, origin: i32, span: i32) -> f64 {
     std.num.clamp(2.0 * (pos - origin).to_f64() / span.to_f64() - 1.0, -1.0, 1.0)
 }
 
-priv fn show_wall(mut s: Surface, f: Frame) needs { Win } {
+priv fn show_wall(mut s: Surface, f: Frame, wgt: Widget) needs { Win, Gdi } {
     if Win.window(s.hwnd) == 0 { return }
     let dc = Win.dc(s.hwnd)
     if dc != 0 {
@@ -150,6 +215,7 @@ priv fn show_wall(mut s: Surface, f: Frame) needs { Win } {
             let _ = Win.black(dc, 0, y + rh, w, h - rh - y, 0x42)
         }
         show_frame(dc, f, x, y, rw, rh)
+        show_widget(dc,s.screen,wgt)
         let _ = Win.free(s.hwnd, dc)
         s.fresh = false
     }
@@ -162,4 +228,17 @@ test "screen coordinates include negative monitor origins" {
     assert cell(1920, 1080, 65) == 7
     assert cell(1080, 1920, 65) == 7
     assert cell(3840, 2160, 65) == 14
+}
+
+test "playback span keeps physical offsets and the finest native glyph pitch" {
+    let app = check_studio(box(0, 0, 1024, 720), 96)
+    let r = span_bounds(app.screens)
+    assert r.x == -1080 && r.y == 0 && r.w == 3640 && r.h == 1920
+    assert span_glyph(app.screens, 65) == cell(1080, 1920, 65)
+    let top = app.screens[1]
+    top.y = -1920
+    let vertical = span_bounds([app.screens[0], top])
+    assert vertical.y == -1920 && vertical.h == 3360
+    assert span_possible(box(0, 0, 7680, 2160))
+    assert !span_possible(box(0, 0, 12288, 4096))
 }

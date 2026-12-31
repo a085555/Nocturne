@@ -1,16 +1,20 @@
 Package {
     name: "nocturne"
-    version: "0.4.3"
+    version: "0.5.0"
     entry: "nocturne.main"
     ffi: Ffi {
         symbols: [
+            "@indirect", "CoInitializeEx", "CoUninitialize", "CoCreateInstance",
+            "GetFileAttributesW", "WriteFile", "FlushFileBuffers", "SetFileInformationByHandle", "GetEnvironmentVariableW",
+            "CreatePipe", "SetHandleInformation", "PeekNamedPipe", "GetExitCodeProcess", "TerminateProcess", "GetTickCount64",
+            "GetLocalTime", "SHQueryUserNotificationState",
             "CreateProcessW", "OpenProcess", "MoveFileExW", "DeleteFileW",
             "GetFileAttributesExW", "CreateDirectoryW", "GetCurrentProcessId", "ShellExecuteW", "GetProcessTimes", "GetCurrentProcess", "K32GetProcessMemoryInfo", "GetActiveProcessorCount",
             "WinHttpOpen", "WinHttpConnect", "WinHttpOpenRequest", "WinHttpSetTimeouts", "WinHttpSendRequest", "WinHttpReceiveResponse", "WinHttpQueryHeaders", "WinHttpReadData", "WinHttpCloseHandle",
             "BCryptOpenAlgorithmProvider", "BCryptCloseAlgorithmProvider", "BCryptImportKeyPair", "BCryptVerifySignature", "BCryptDestroyKey",
             "GdipLoadImageFromFile", "GdipGetImageWidth", "GdipGetImageHeight", "GdipSetInterpolationMode",
             "GdipCreateImageAttributes", "GdipSetImageAttributesWrapMode", "GdipDisposeImageAttributes", "GdipDrawImageRectRectI", "CreateFileW", "ReadFile", "GetFileSizeEx",
-            "GetOpenFileNameW", "PatBlt", "GetSaveFileNameW", "GdipSaveImageToFile", "CommDlgExtendedError", "TextOutW", "GetKeyState",
+            "GetOpenFileNameW", "PatBlt", "GetSaveFileNameW", "GdipSaveImageToFile", "CommDlgExtendedError", "TextOutW", "GetKeyState", "GetAsyncKeyState",
             "OpenClipboard", "GetClipboardData", "CloseClipboard", "GlobalLock", "GlobalUnlock", "GlobalSize",
             "AlphaBlend", "GdipCreateFromHDC", "GdipSetPenLineCap197819", "GdipDrawPath", "SystemParametersInfoW", "SetFocus", "NotifyWinEvent", "SetWindowTextW", "LoadCursorA", "SetCursor", "SaveDC", "RestoreDC", "IntersectClipRect",
             "CreateWaitableTimerExW", "SetWaitableTimer", "SetDIBitsToDevice",
@@ -48,7 +52,7 @@ Package {
             "WaitForSingleObject"
         ]
         windows: Link {
-            libs: ["winhttp", "bcrypt", "libcmt", "libvcruntime", "libucrt", "user32", "gdi32", "gdiplus", "shell32", "advapi32", "kernel32", "shcore", "comdlg32", "msimg32"]
+            libs: ["ole32", "winhttp", "bcrypt", "libcmt", "libvcruntime", "libucrt", "user32", "gdi32", "gdiplus", "shell32", "advapi32", "kernel32", "shcore", "comdlg32", "msimg32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

@@ -8,7 +8,10 @@ priv struct Job {
 }
 
 priv fn job(lib: Library, w: i32, h: i32, size: i32) -> Job {
-    Job { frame: fitted(lib, w, h, size), gaze: motion(), choice: defaults(), cached: -1, render: false, present: false,
+    buffer_job(fitted(lib, w, h, size))
+}
+priv fn buffer_job(move frame: Frame) -> Job {
+    Job { frame: move frame, gaze: motion(), choice: defaults(), cached: -1, render: false, present: false,
         ready: false, fade_until: 0.0, player: 0.0, tooltip: 0, redraw: false }
 }
 
@@ -70,6 +73,9 @@ priv fn render_jobs(mut jobs: [Job], lib: Library) needs { Art, std.tasks.Tasks 
 priv fn reuse_media(mut slot: Job, lib: Library, redraw: bool) {
     let o = slot.choice
     if o.scene == CREATED && o.effect < 2 && slot.cached == frame_at(lib, o, slot.gaze.time) {
+        for entry in lib.imports {
+            if entry.id == o.media && o.crop.style >= 0 && fx_active(o, entry.image) { return }
+        }
         slot.render = false
         slot.present = redraw
     }
@@ -85,23 +91,105 @@ priv fn gif_clock(o: Options, lib: Library) -> bool {
     false
 }
 
+priv fn wall_choice(app: Studio, lib: Library, id: i32) -> Options {
+    let o = output_options(app, id)
+    if (o.scene == CREATED && !has_media(lib, o.media)) || (o.scene != CREATED && o.scene >= count(lib)) {
+        o.scene = 0
+        o.media = 0
+    }
+    o
+}
+
+priv fn spanning(app: Studio) -> bool {
+    if app.play.mode != 2 || app.walls.surfaces.is_empty() || app.walls.surfaces.len() != app.screens.len() { return false }
+    for k in 0..app.screens.len() {
+        if app.walls.surfaces[k].screen != app.screens[k] { return false }
+    }
+    span_possible(span_bounds(app.screens))
+}
+
+priv fn plan_surface(mut slot: Job, mut gaze: Motion, lib: Library, o: Options, area: Rect,
+    cursor: Point, dt: f64, rate: f64, paused: bool, fresh: bool, repaint: bool, click: bool, beat: f64) -> bool {
+    let changed = !slot.ready || slot.choice != o
+    if !fresh && !changed && paused && !repaint { return false }
+    if changed && (!slot.ready || slot.choice.scene != o.scene || slot.choice.media != o.media) {
+        gaze = motion()
+        if o.scene == CREATED { gaze.time = 0.0 }
+        if o.scene == PERSONAL { gaze.time = 0.08 }
+    }
+    if !paused {
+        let x = if o.track { axis(cursor.x, area.x, area.w) } else { 0.0 }
+        let y = if o.track { axis(cursor.y, area.y, area.h) } else { 0.0 }
+        let elapsed = first_delta_at(o, gaze.time, dt, rate)
+        advance(mut gaze, elapsed, o.speed, x, y)
+        gaze.beat = beat
+        if click && o.scene == CREATED && o.track && o.fx.ripples && in_box(area,cursor.x,cursor.y) {
+            fx_splash(mut gaze,area,cursor.x,cursor.y)
+        }
+    }
+    queue(mut slot, o, gaze, fresh || changed || !paused)
+    reuse_media(mut slot, lib, fresh || repaint)
+    slot.present || (!paused && gif_clock(o, lib))
+}
+
+priv fn plan_span(mut app: Studio, mut jobs: Vec<Job>, lib: Library, cursor: Point, dt: f64, click: bool) -> bool needs { Win } {
+    let area = span_bounds(app.screens)
+    let o = wall_choice(app, lib, 0)
+    // The user selected the virtual desktop itself as the canvas. Never
+    // letterbox it to a previous single-screen selection or shrink to 4K.
+    o.crop.width = 0
+    o.crop.height = 0
+    let fresh = false
+    let visible = false
+    for s in app.walls.surfaces {
+        fresh = fresh || s.fresh
+        visible = visible || !o.auto_pause || !covered(app.walls.host, s.screen)
+    }
+    if !fresh && !visible { return false }
+    let ch = span_glyph(app.screens, o.size)
+    if jobs.len() < 2 {
+        jobs.push(buffer_job(frame(lib, area.w, area.h, ch)))
+    } else if jobs[1].frame.grid.width != area.w || jobs[1].frame.grid.height != area.h || jobs[1].frame.grid.ch != ch {
+        jobs[1] = buffer_job(frame(lib, area.w, area.h, ch))
+        fresh = true
+    }
+    let rate = target_rate(app)
+    plan_surface(mut jobs[1], mut app.walls.surfaces[0].gaze, lib, o, area, cursor, dt, rate,
+        app.state.paused, fresh, app.repaint,click,app.gaze.beat)
+}
+
 priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cursor: Point, dt: f64) -> bool needs { Win } {
     let n = app.walls.surfaces.len()
-    if jobs.len() > n + 1 { jobs.truncate(n + 1) }
+    let span = spanning(app)
+    let keep = if span { 2 } else { n + 1 }
+    if jobs.len() > keep { jobs.truncate(keep) }
     for i in 0..jobs.len() {
         jobs[i].render = false
         jobs[i].present = false
     }
+    if app.play.game_active { return false }
     if shown { prepare_preview(mut app, lib, mut jobs[0], dt, cursor) }
     if shown && jobs[0].render {
         let redraw = jobs[0].redraw
         reuse_media(mut jobs[0], lib, redraw)
     }
     let active = jobs[0].present || (shown && !app.state.paused && app.edit.removing == 0 && app.hub.page == 0 && gif_clock(jobs[0].choice,lib))
-    let o = app.state.applied
+    let listening = false
+    if !app.state.paused {
+        for s in app.walls.surfaces {
+            let choice = output_options(app,s.screen.id)
+            if choice.scene == CREATED && choice.track && choice.fx.ripples { listening = true }
+        }
+    }
+    let down = listening && Win.mouse_down(1) < 0
+    let click = down && !app.fxui.primary_down && !(shown && in_box(app.bounds, cursor.x, cursor.y))
+    app.fxui.primary_down = down
+    if span { return plan_span(mut app, mut jobs, lib, cursor, dt,click) || active }
+    let rate = target_rate(app)
     for k in 0..n {
         let fresh = app.walls.surfaces[k].fresh
         let b = app.walls.surfaces[k].screen
+        let o = wall_choice(app, lib, b.id)
         let fixed = valid_canvas(o.crop.width.to_i32(), o.crop.height.to_i32())
         let width0 = if fixed { o.crop.width.to_i32() } else { b.w }
         let height0 = if fixed { o.crop.height.to_i32() } else { b.h }
@@ -109,29 +197,33 @@ priv fn plan(mut app: Studio, mut jobs: Vec<Job>, lib: Library, shown: bool, cur
         let size = live_detail(o.size, app.pace.level)
         if jobs.len() <= k + 1 {
             jobs.push(job(lib, width, height, size))
-        } else if !app.state.paused || fresh {
+        } else if !app.state.paused || fresh || jobs[k + 1].choice != o {
             fit_job(mut jobs[k + 1], lib, width, height, size)
         }
-        if !fresh && app.state.paused && !app.repaint { continue }
         if !fresh && o.auto_pause && covered(app.walls.host, b) { continue }
-        if !app.state.paused {
-            let area = art_bounds(box(b.x,b.y,b.w,b.h),width0,height0)
-            let x = if o.track { axis(cursor.x, area.x, area.w) } else { 0.0 }
-            let y = if o.track { axis(cursor.y, area.y, area.h) } else { 0.0 }
-            let elapsed = first_delta(o,app.walls.surfaces[k].gaze.time,dt)
-            advance(mut app.walls.surfaces[k].gaze, elapsed, o.speed, x, y)
-        }
-        queue(mut jobs[k + 1], o, app.walls.surfaces[k].gaze, fresh || !app.state.paused)
-        reuse_media(mut jobs[k + 1], lib, fresh || app.repaint)
-        active = active || jobs[k + 1].present || (!app.state.paused && gif_clock(o,lib))
+        let area = art_bounds(box(b.x, b.y, b.w, b.h), width0, height0)
+        let visible = plan_surface(mut jobs[k + 1], mut app.walls.surfaces[k].gaze, lib, o, area,
+            cursor, dt, rate, app.state.paused, fresh, app.repaint,click,app.gaze.beat)
+        active = active || visible
     }
     active
 }
 
 priv fn present(mut app: Studio, jobs: [Job], view: Viewport, studio: Sheet, personal: bool) needs { Win, Gdi } {
     if jobs[0].present { show_preview(mut app, jobs[0].frame, view, studio, personal) }
-    for k in 0..app.walls.surfaces.len() {
-        if jobs[k + 1].present { show_wall(mut app.walls.surfaces[k], jobs[k + 1].frame) }
+    if spanning(app) {
+        if jobs.len() > 1 && jobs[1].present {
+            let area = span_bounds(app.screens)
+            for k in 0..app.walls.surfaces.len() {
+                // A panorama shares one frame cache. Keep all slices together
+                // so uncovering a still image cannot reveal a stale half.
+                show_span(mut app.walls.surfaces[k], jobs[1].frame, area,app.hub.widget)
+            }
+        }
+    } else {
+        for k in 0..app.walls.surfaces.len() {
+            if jobs[k + 1].present { show_wall(mut app.walls.surfaces[k], jobs[k + 1].frame,app.hub.widget) }
+        }
     }
     app.repaint = false
 }

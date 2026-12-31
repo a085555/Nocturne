@@ -80,7 +80,7 @@ priv fn point_for(app: Studio,r: Rect) -> Point {
 priv fn pointer_icon(id: i32) -> u64 {
     match id {
         401 | 402 => 32644, 404 | 408 => 32645, 405 | 410 => 32642, 406 | 409 => 32643,
-        204 => 32646, 40 | 41 | 71 => 32515, 42 | 43 | 44 | 45 | 58 | 59 | 320 | 321 => 32513,
+        204 => 32646, 40 | 41 | 71 | 799 => 32515, 42 | 43 | 44 | 45 | 58 | 59 | 320 | 321 | 740 => 32513,
         0 | 20 | 21 => 32512, _ => 32649
     }
 }
@@ -150,7 +150,9 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
             if msg.id == TRAY_EVENT {
                 if msg.lp == 514 { open_studio(mut app) }
                 if msg.lp == 517 {
-                    let id = tray_menu(app.hwnd,app.state,count(lib))
+                    let state = snapshot(app.state)
+                    state.applied = output_options(app,state.applied.display)
+                    let id = tray_menu(app.hwnd,state,count(lib))
                     command(mut app,lib,id)
                 }
                 continue
@@ -159,8 +161,10 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                 close_studio(mut app)
                 continue
             }
+            if msg.id == 258 && main && app.hub.page == 0 && app.edit.removing == 0 && fx_char(mut app,msg.wp) { continue }
             if msg.id == 256 {
                 if (app.edit.removing != 0 || app.hub.page != 0) && (msg.lp & 0x40000000) != 0 { continue }
+                if app.fxui.typing && main && app.hub.page == 0 && app.edit.removing == 0 { let _ = Win.translate(msg) }
                 keyboard(mut app,lib,msg.wp)
                 continue
             }
@@ -204,8 +208,8 @@ priv fn events(mut app: Studio, lib: Library) needs { Win, Shell, Login } {
                     if id != 0 && id == pressed { click(mut app,lib,id,Point { x: msg.x, y: msg.y }) }
                     continue
                 }
-                if app.held == 20 || app.held >= 400 { settle_window(mut app) }
-                else if app.held != 0 { drag(mut app,Point { x: msg.x, y: msg.y }) }
+                if app.held == 20 || (app.held >= 400 && app.held < 500) { settle_window(mut app) }
+                else if app.held != 0 { drag_input(mut app,lib,Point { x: msg.x, y: msg.y }) }
                 app.held = 0
                 let _ = Win.release()
                 continue

@@ -1,0 +1,571 @@
+namespace nocturne
+
+// Editor state stays separate from automatic playback and persisted recipes.
+// Layout changes take effect only when the user applies the current preview.
+@derive(Copy)
+priv struct PlayUI {
+    calendar: bool, layout: i32, display: i32
+    minute: i32, scene: i32, offset: i32, editing: i32
+}
+priv fn play_ui() -> PlayUI {
+    PlayUI { calendar: false, layout: -1, display: 0,
+        minute: 480, scene: 0, offset: 0, editing: -1 }
+}
+priv fn play_tab(app: Studio) -> i32 {
+    if app.hub.page == 4 { 0 } else if app.hub.player.calendar { 2 } else { 1 }
+}
+priv fn play_layout(app: Studio) -> i32 {
+    if app.hub.player.layout < 0 { app.play.mode } else { app.hub.player.layout }
+}
+priv fn play_screen(app: Studio) -> i32 {
+    let wanted = if app.hub.player.display == 0 { app.state.draft.display } else { app.hub.player.display }
+    for k in 0..app.screens.len() { if app.screens[k].id == wanted { return k.to_i32() } }
+    0
+}
+priv fn play_monitor(app: Studio) -> Screen { app.screens[play_screen(app).to_u64()] }
+priv fn play_table(app: Studio) -> i32 {
+    let n = app.play.schedule.len().to_i32()
+    std.num.clamp(app.hub.player.offset, 0, std.num.max(0, (n - 1) / 6 * 6))
+}
+priv fn play_rate(k: i32) -> i32 {
+    match k { 0 => 0, 1 => 15, 2 => 24, 3 => 30, 4 => 60, 5 => 90, 6 => 120, 7 => 144, 8 => 165, _ => 240 }
+}
+priv fn play_seconds(p: Studio) -> i32 {
+    if p.play.interval > 0 { p.play.interval } else { p.play.period }
+}
+priv fn play_interval(current: i32, dir: i32) -> i32 {
+    let periods = [15i32, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400]
+    pop_next(periods, current, dir < 0)
+}
+priv fn play_duration(seconds: i32) -> str {
+    if seconds % 3600 == 0 { "${seconds / 3600} h" }
+    else if seconds % 60 == 0 { "${seconds / 60} min" } else { "$seconds sec" }
+}
+priv fn play_two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn play_time(minute: i32) -> str { "${play_two(minute / 60)}:${play_two(minute % 60)}" }
+priv fn play_order(p: Playback, scene: i32) -> i32 {
+    for k in 0..p.list.len() { if p.list[k] == scene { return k.to_i32() + 1 } }
+    0
+}
+priv fn play_pending(app: Studio) -> bool {
+    for slot in app.play.schedule {
+        if slot.minute == app.hub.player.minute { return true }
+    }
+    false
+}
+priv fn play_map(app: Studio, r: Rect, k: i32) -> Rect {
+    if k < 0 || k >= app.screens.len().to_i32() { return empty_box() }
+    let a = span_bounds(app.screens)
+    if a.w <= 0 || a.h <= 0 { return empty_box() }
+    let s = app.screens[k.to_u64()]
+    let frame = art_bounds(box(r.x + 8, r.y + 108, 234, 116), a.w, a.h)
+    let x = (s.x - a.x) * frame.w / a.w
+    let y = (s.y - a.y) * frame.h / a.h
+    let w = (s.x + s.w - a.x) * frame.w / a.w - x
+    let h = (s.y + s.h - a.y) * frame.h / a.h - y
+    box(frame.x + x + 2, frame.y + y + 2, std.num.max(1, w - 4), std.num.max(1, h - 4))
+}
+
+// One source for painting, hit-testing, focus traversal and disabled states.
+priv fn play_rect(app: Studio, id: i32, r: Rect) -> Rect {
+    if id < 600 || id > 685 || (app.hub.page != 4 && app.hub.page != 5) { return empty_box() }
+    let x = r.x
+    let y = r.y
+    if id <= 602 { return box(x + (id - 600) * 101, y, 94, 35) }
+    let tab = play_tab(app)
+    if tab == 0 {
+        if id >= 603 && id <= 605 { return box(x + 146 + (id - 603) * 148, y + 55, 144, 32) }
+        if play_layout(app) == 1 {
+            if (id == 606 || id == 607) && app.screens.len() > 1 {
+                return box(x + 520 + (id - 606) * 36, y + 107, 34, 30)
+            }
+            if id == 608 && pick_position(app.play, play_monitor(app).id) >= 0 {
+                return box(x + 267, y + 195, 112, 30)
+            }
+            if id >= 610 && id < 618 {
+                let monitor = play_map(app, r, id - 610)
+                if monitor.w >= 16 && monitor.h >= 16 { return monitor }
+            }
+        }
+        if id >= 620 && id <= 629 { return box(x + 131 + (id - 620) * 46, y + 263, 44, 32) }
+        if id == 630 { return box(x, y + 331, 590, 58) }
+        if id == 631 && (play_layout(app) != 2 || span_possible(span_bounds(app.screens))) {
+            return box(x + 388, y + 410, 202, 41)
+        }
+    } else if tab == 1 {
+        if id == 632 || id == 633 { return box(x + 68 + (id - 632) * 126, y + 52, 32, 32) }
+        if id == 634 { return box(x + 268, y + 52, 115, 32) }
+        if id == 635 { return box(x + 460, y + 52, 130, 32) }
+        if id >= 636 && id <= 660 {
+            let k = id - 636
+            return box(x + k / 9 * 199, y + 100 + (k % 9) * 32, 192, 30)
+        }
+        if id == 661 && app.play.list.len() > 1 && app.play.interval > 0 && !app.play.schedule_on {
+            return box(x + 333, y + 410, 82, 41)
+        }
+        if id == 662 && !app.play.list.is_empty() { return box(x + 425, y + 410, 165, 41) }
+    } else {
+        if id >= 663 && id <= 666 {
+            return box(x + (id - 663) / 2 * 113 + (id - 663) % 2 * 70, y + 81, 30, 32)
+        }
+        if id == 667 || id == 668 { return box(x + 235 + (id - 667) * 180, y + 81, 30, 32) }
+        if id == 669 { return box(x + 463, y + 81, 127, 32) }
+        if (id == 670 || id == 671) && app.play.schedule.len() > 6 {
+            return box(x + 522 + (id - 670) * 36, y + 139, 32, 30)
+        }
+        if id >= 672 && id <= 683 {
+            let slot = (id - 672) / 2
+            if play_table(app) + slot >= app.play.schedule.len().to_i32() { return empty_box() }
+            if id % 2 == 0 { return box(x, y + 174 + slot * 36, 548, 34) }
+            return box(x + 554, y + 174 + slot * 36, 36, 34)
+        }
+        if id == 684 && app.hub.player.editing >= 0 { return box(x + 464, y + 45, 126, 29) }
+        if id == 685 && !app.play.schedule.is_empty() { return box(x + 415, y + 410, 175, 41) }
+    }
+    empty_box()
+}
+
+priv fn play_label(app: Studio, id: i32) -> str {
+    if id >= 610 && id <= 617 {
+        let k = (id - 610).to_u64()
+        if k < app.screens.len() { return "Select display ${app.screens[k].id}" }
+        return ""
+    }
+    if id >= 620 && id <= 629 {
+        let rate = play_rate(id - 620)
+        return if rate == 0 { "Automatic frame rate" } else { "Target $rate FPS" }
+    }
+    if id >= 636 && id <= 660 {
+        let scene = ordered_scene(id - 636)
+        let name = title(scene)
+        return if play_order(app.play, scene) > 0 { "Remove $name from playlist" } else { "Add $name to playlist" }
+    }
+    if id >= 672 && id <= 683 {
+        let k = (play_table(app) + (id - 672) / 2).to_u64()
+        if k >= app.play.schedule.len() { return "" }
+        let slot = app.play.schedule[k]
+        let verb = if id % 2 == 0 { "Edit" } else { "Remove" }
+        return "$verb ${title(slot.scene)} at ${play_time(slot.minute)}"
+    }
+    match id {
+        600 => "Displays", 601 => "Playlist", 602 => "Schedule",
+        603 => "One wallpaper", 604 => "Per display", 605 => "Panorama",
+        606 => "Previous display", 607 => "Next display", 608 => "Clear assignment",
+        630 => "Pause all displays while gaming",
+        631 => if play_layout(app) == 1 { "Assign to display ${play_monitor(app).id}" } else { "Apply preview" },
+        632 => "Shorter interval", 633 => "Longer interval", 634 => "Shuffle playlist",
+        635 => if app.play.list.is_empty() { "Select all" } else { "Clear selection" },
+        661 => "Next scene",
+        662 => if app.play.interval > 0 && !app.play.schedule_on { "Stop playlist" } else { "Start playlist" },
+        663 => "Previous hour", 664 => "Next hour", 665 => "Earlier minute", 666 => "Later minute",
+        667 => "Previous scene", 668 => "Next scene",
+        669 => if app.hub.player.editing != app.hub.player.minute && play_pending(app) { "Replace" }
+            else if app.hub.player.editing >= 0 { "Update" } else { "Add time" },
+        670 => "Previous times", 671 => "Next times", 684 => "Cancel edit",
+        685 => if app.play.schedule_on { "Stop schedule" } else { "Start schedule" },
+        _ => ""
+    }
+}
+
+priv fn play_pin(mut app: Studio) needs { Win, Shell } {
+    let layout = play_layout(app)
+    let old_mode = app.play.mode
+    let o = app.state.draft
+    if layout == 1 { o.display = play_monitor(app).id }
+    if layout == 2 {
+        if !span_possible(span_bounds(app.screens)) { return }
+        o.display = 0
+    }
+    app.play.mode = layout
+    if !activate(mut app, o, false) {
+        app.play.mode = old_mode
+        return
+    }
+    app.hub.player.layout = -1
+    app.state.draft.display = o.display
+    app.edit.changed = true
+}
+
+priv fn play_begin(mut app: Studio, timed: bool) needs { Win, Shell } {
+    if !app.state.resume || app.walls.surfaces.is_empty() {
+        let o = if app.play.mode == 1 && !app.play.picks.is_empty() { app.play.picks[0] } else { app.state.draft }
+        if !activate(mut app, o, false) { return }
+    }
+    app.play.schedule_on = timed
+    app.play.interval = if timed { 0 } else { app.play.period }
+    app.play.poll = 0.0
+    app.play.elapsed = 0.0
+    app.play.index = 0
+    app.play.dealt = false
+    app.play.bag = []
+    app.repaint = true
+}
+
+priv fn play_action(mut app: Studio, id: i32) needs { Win, Shell } {
+    if play_rect(app, id, box(0, 0, 590, 460)).w == 0 { return }
+    app.dirty = true
+    if id <= 602 {
+        app.hub.page = if id == 600 { 4 } else { 5 }
+        app.hub.player.calendar = id == 602
+        if id == 602 && app.hub.player.editing < 0 && app.state.draft.scene < PERSONAL {
+            app.hub.player.scene = app.state.draft.scene
+        }
+        return
+    }
+    if id <= 605 {
+        app.hub.player.layout = id - 603
+        return
+    }
+    if id == 606 || id == 607 || (id >= 610 && id <= 617) {
+        let n = app.screens.len().to_i32()
+        let which = if id >= 610 { id - 610 } else { (play_screen(app) + n + (if id == 606 { -1 } else { 1 })) % n }
+        app.hub.player.display = app.screens[which.to_u64()].id
+        return
+    }
+    if id == 608 {
+        let display = play_monitor(app).id
+        clear_display(mut app.play, display)
+    } else if id >= 620 && id <= 629 {
+        app.play.fps = play_rate(id - 620)
+    } else if id == 630 {
+        app.play.gaming = !app.play.gaming
+        app.play.poll = 0.0
+    } else if id == 631 {
+        play_pin(mut app)
+        return
+    } else if id == 632 || id == 633 {
+        let duration = play_interval(play_seconds(app), if id == 632 { -1 } else { 1 })
+        app.play.period = duration
+        app.edit.changed = true
+        if app.play.interval == 0 { return }
+        app.play.interval = duration
+        app.play.elapsed = 0.0
+    } else if id == 634 {
+        app.play.shuffle = !app.play.shuffle
+        app.play.dealt = false
+        app.play.bag = []
+    } else if id == 635 {
+        if app.play.list.is_empty() {
+            for k in 0i32..25 { app.play.list.push(ordered_scene(k)) }
+        } else {
+            app.play.list = []
+            app.play.interval = 0
+        }
+        app.play.bag = []
+        app.play.dealt = false
+        app.play.index = 0
+        app.play.elapsed = 0.0
+    } else if id >= 636 && id <= 660 {
+        playlist_toggle(mut app.play, ordered_scene(id - 636))
+        if app.play.list.is_empty() { app.play.interval = 0 }
+    } else if id == 661 {
+        next_wallpaper(mut app.play)
+    } else if id == 662 {
+        if app.play.interval > 0 && !app.play.schedule_on {
+            app.play.period = app.play.interval
+            app.play.interval = 0
+        } else { play_begin(mut app, false) }
+    } else if id >= 663 && id <= 666 {
+        let step: i32 = if id <= 664 { 60 } else if Win.pressed(16) < 0 { 1 } else { 5 }
+        app.hub.player.minute = (app.hub.player.minute + 1440 + (if id % 2 == 0 { step } else { -step })) % 1440
+        return
+    } else if id == 667 || id == 668 {
+        let s = app.hub.player.scene
+        let k = if s >= PERSONAL { 0 } else { ordinal(s) + collection(s) * 15 }
+        app.hub.player.scene = ordered_scene((k + (if id == 667 { 24 } else { 1 })) % 25)
+        return
+    } else if id == 669 {
+        let minute = app.hub.player.minute
+        let scene = app.hub.player.scene
+        let old = app.hub.player.editing
+        let enabled = app.play.schedule_on
+        if old >= 0 && old != minute { schedule_set(mut app.play, old, -1) }
+        schedule_set(mut app.play, minute, scene)
+        app.play.schedule_on = enabled
+        for i in 0..app.play.schedule.len() {
+            if app.play.schedule[i].minute == minute { app.hub.player.offset = i.to_i32() / 6 * 6 }
+        }
+        app.hub.player.editing = -1
+        app.hub.player.minute = (minute + 60) % 1440
+    } else if id == 670 || id == 671 {
+        let pages = (app.play.schedule.len().to_i32() + 5) / 6
+        let page = play_table(app) / 6
+        app.hub.player.offset = ((page + pages + (if id == 670 { -1 } else { 1 })) % pages) * 6
+        return
+    } else if id >= 672 && id <= 683 {
+        let k = (play_table(app) + (id - 672) / 2).to_u64()
+        let item = app.play.schedule[k]
+        if id % 2 == 0 {
+            app.hub.player.editing = item.minute
+            app.hub.player.minute = item.minute
+            app.hub.player.scene = item.scene
+            return
+        }
+        schedule_set(mut app.play, item.minute, -1)
+        if app.hub.player.editing == item.minute { app.hub.player.editing = -1 }
+    } else if id == 684 {
+        app.hub.player.editing = -1
+        app.hub.player.minute = 480
+        return
+    } else if id == 685 {
+        if app.play.schedule_on { app.play.schedule_on = false }
+        else { play_begin(mut app, true) }
+    }
+    app.edit.changed = true
+    app.repaint = true
+}
+
+priv fn play_fill(dc: u64, app: Studio, id: i32, r: Rect, base: u32, highlight: u32) needs { Art, Gdi } {
+    let fill = wash(app, id, base, highlight)
+    panel(dc, r.x, r.y, r.w, r.h, 10, fill, if app.ui.focus == id { CORAL } else { fill })
+}
+
+priv fn play_button(dc: u64, app: Studio, id: i32, r: Rect, label: str, active: bool, primary: bool) needs { Art, Gdi } {
+    let enabled = play_rect(app, id, box(0, 0, 590, 460)).w > 0
+    let base = if !enabled { EDGE } else if primary { CORAL } else if active { POP_TINT } else { SURFACE }
+    let hot = if !enabled { EDGE } else if primary { ACCENT_HOVER } else { HOT }
+    let ink = if !enabled { MUTED } else if primary { BG } else if active { ACCENT_HOVER } else { WHITE }
+    play_fill(dc, app, id, r, base, hot)
+    if primary && app.ui.focus == id { outline(dc, inset(r, -2), 12, 0xffffffff, WHITE, 1.25) }
+    text_at(dc, centre(r).x, centre(r).y - 9, 14, 600, ink, label, 6)
+}
+
+priv fn play_arrow(dc: u64, app: Studio, r: Rect, id: i32, left: bool) needs { Art, Gdi } {
+    let b = play_rect(app, id, r)
+    if b.w == 0 { return }
+    play_fill(dc, app, id, b, SURFACE, HOT)
+    glyph_icon(dc, if left { 18 } else { 19 }, centre(b).x, centre(b).y, wash(app, id, MUTED, WHITE))
+}
+
+priv fn play_switch(dc: u64, app: Studio, r: Rect, id: i32, on: bool) needs { Art, Gdi } {
+    let b = play_rect(app, id, r)
+    let x = b.x + b.w - 38
+    let y = centre(b).y
+    let fill = if on { wash(app, id, CORAL, ACCENT_HOVER) } else { wash(app, id, 0x454955, 0x626674) }
+    panel(dc, x, y - 9, 34, 19, 19, fill, fill)
+    panel(dc, x + (if on { 18 } else { 3 }), y - 6, 13, 13, 13, WHITE, WHITE)
+    if app.ui.focus == id { outline(dc, inset(box(x - 4, y - 13, 42, 27), -2), 17, 0xffffffff, CORAL, 1.25) }
+}
+
+priv fn play_displays(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
+    let x = r.x
+    let y = r.y
+    let mode = play_layout(app)
+    let screen = play_monitor(app)
+    let area = span_bounds(app.screens)
+    let okay = mode != 2 || span_possible(area)
+    let draft = app.state.draft
+    text_at(dc, x, y + 61, 15, 600, WHITE, "Layout", 0)
+    for k in 0i32..3 {
+        let id = 603 + k
+        play_button(dc, app, id, play_rect(app, id, r), play_label(app, id), mode == k, false)
+    }
+    for k in 0..app.screens.len() {
+        let b = play_map(app, r, k.to_i32())
+        let s = app.screens[k]
+        let selected = if mode == 1 { s.id == screen.id } else { mode == 2 || draft.display == 0 || draft.display == s.id }
+        let id = if k < 8 && mode == 1 { 610 + k.to_i32() } else { -1 }
+        let fill = wash(app, id, if selected { POP_TINT } else { SURFACE }, HOT)
+        let ink = if selected { ACCENT_HOVER } else { MUTED }
+        let edge = if app.ui.focus == id { WHITE } else if selected { CORAL } else { 0x444751 }
+        panel(dc, b.x, b.y, b.w, b.h, 9, fill, edge)
+        if b.w >= 25 && b.h >= 23 { mono(dc, centre(b).x, centre(b).y - 8, 15, ink, "${s.id}", 6) }
+    }
+    let left = x + 270
+    if mode == 1 {
+        text_at(dc, left, y + 111, 16, 600, WHITE, "Display ${screen.id}", 0)
+        play_arrow(dc, app, r, 606, true)
+        play_arrow(dc, app, r, 607, false)
+        mono(dc, left, y + 139, 14, MUTED, "${screen.w} × ${screen.h}   ·   ${screen.refresh_hz} Hz", 0)
+        let at = pick_position(app.play, screen.id)
+        let name = if at < 0 { "Follows the applied wallpaper" } else { heading_for(app.play.picks[at.to_u64()], app.edit) }
+        text_at(dc, left, y + 165, 14, 500, if at >= 0 { WHITE } else { MUTED }, name, 0)
+        if at >= 0 { play_button(dc, app, 608, play_rect(app, 608, r), "Clear pin", false, false) }
+        else { text_at(dc, left, y + 198, 13, 400, MUTED, "Assign the preview to this display.", 0) }
+    } else {
+        let name = if mode == 2 { "One continuous canvas" } else { display_name(app.screens, draft.display) }
+        text_at(dc, left, y + 122, 16, 600, WHITE, name, 0)
+        if mode == 2 {
+            mono(dc, left, y + 151, 14, MUTED, "${area.w} × ${area.h}   ·   Native pixels", 0)
+            let note = if okay { "Uses the arrangement from Windows." } else { "Layout exceeds the 32 MP buffer limit." }
+            text_at(dc, left, y + 181, 13, 400, if okay { MUTED } else { ACCENT_HOVER }, note, 0)
+        } else {
+            text_at(dc, left, y + 153, 14, 400, MUTED, "Uses the display selected in the inspector.", 0)
+            text_at(dc, left, y + 178, 13, 400, MUTED, "Each screen keeps its own proportions.", 0)
+        }
+    }
+    stroke(dc, x, y + 244, x + 590, y + 244, 1, EDGE)
+    text_at(dc, x, y + 269, 15, 600, WHITE, "Frame rate", 0)
+    for k in 0i32..10 {
+        let id = 620 + k
+        let b = play_rect(app, id, r)
+        let rate = play_rate(k)
+        let active = app.play.fps == rate
+        play_fill(dc, app, id, b, if active { POP_TINT } else { SURFACE }, HOT)
+        mono(dc, centre(b).x, b.y + 8, 14, if active { ACCENT_HOVER } else { WHITE }, if rate == 0 { "Auto" } else { "$rate" }, 6)
+    }
+    let note = if app.play.fps == 0 { "Auto follows the display cadence. Creations target 60 FPS." }
+        else { "Targets ${app.play.fps} FPS. Lower rates use less power." }
+    text_at(dc, x, y + 303, 13, 400, MUTED, note, 0)
+    text_at(dc, x, y + 338, 15, 600, WHITE, "Pause while gaming", 0)
+    text_at(dc, x, y + 363, 13, 400, MUTED, "Suspend all displays when Windows reports a fullscreen game.", 0)
+    play_switch(dc, app, r, 630, app.play.gaming)
+    text_at(dc, x, y + 411, 13, 400, MUTED, "Preview", 0)
+    text_at(dc, x, y + 429, 15, 600, WHITE, scene_name(app), 0)
+    play_button(dc, app, 631, box(x + 388, y + 410, 202, 41), play_label(app, 631), false, true)
+}
+
+priv fn play_playlist(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
+    let x = r.x
+    let y = r.y
+    text_at(dc, x, y + 58, 14, 500, WHITE, "Every", 0)
+    play_arrow(dc, app, r, 632, true)
+    play_arrow(dc, app, r, 633, false)
+    mono(dc, x + 147, y + 60, 14, WHITE, play_duration(play_seconds(app)), 6)
+    text_at(dc, x + 270, y + 58, 14, 500, WHITE, "Shuffle", 0)
+    play_switch(dc, app, r, 634, app.play.shuffle)
+    play_button(dc, app, 635, play_rect(app, 635, r), play_label(app, 635), false, false)
+    let playing = app.play.interval > 0 && !app.play.schedule_on && !app.play.list.is_empty()
+    for k in 0i32..25 {
+        let scene = ordered_scene(k)
+        let id = 636 + k
+        let b = play_rect(app, id, r)
+        let pos = play_order(app.play, scene)
+        let on = pos > 0
+        let current = playing && rotation_scene(app.play) == scene
+        play_fill(dc, app, id, b, if current { POP_TINT } else if on { SURFACE } else { PANEL }, HOT)
+        if on { mono(dc, b.x + 20, b.y + 8, 13, ACCENT_HOVER, play_two(pos), 6) }
+        else { glyph_icon(dc, 23, b.x + 20, b.y + 15, wash(app, id, MUTED, WHITE)) }
+        text_at(dc, b.x + 38, b.y + 6, 14, if on { 600 } else { 400 }, if on { WHITE } else { 0xbfc1cb }, title(scene), 0)
+        if current { panel(dc, b.x + 175, b.y + 12, 6, 6, 6, MINT, MINT) }
+    }
+    let n = app.play.list.len()
+    let status = if playing { "Playing ${title(rotation_scene(app.play))}" }
+        else if n == 0 { "Choose scenes in playback order." } else if n == 1 { "1 scene selected" } else { "$n scenes selected" }
+    text_at(dc, x, y + 420, 14, 500, if playing { MINT } else { MUTED }, status, 0)
+    if playing && n > 1 { play_button(dc, app, 661, play_rect(app, 661, r), "Next", false, false) }
+    play_button(dc, app, 662, box(x + 425, y + 410, 165, 41), play_label(app, 662), false, !playing)
+}
+
+priv fn play_schedule(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
+    let x = r.x
+    let y = r.y
+    let ui = app.hub.player
+    text_at(dc, x, y + 52, 13, 600, MUTED, "Local time", 0)
+    text_at(dc, x + 235, y + 52, 13, 600, MUTED, "Scene", 0)
+    if ui.editing >= 0 { play_button(dc, app, 684, play_rect(app, 684, r), "Cancel edit", false, false) }
+    for id in 663i32..669 { play_arrow(dc, app, r, id, id % 2 == 1) }
+    mono(dc, x + 50, y + 89, 15, WHITE, play_two(ui.minute / 60), 6)
+    mono(dc, x + 106, y + 89, 15, MUTED, ":", 6)
+    mono(dc, x + 163, y + 89, 15, WHITE, play_two(ui.minute % 60), 6)
+    text_at(dc, x + 340, y + 87, 14, 600, WHITE, title(ui.scene), 6)
+    play_button(dc, app, 669, play_rect(app, 669, r), play_label(app, 669), true, false)
+    stroke(dc, x, y + 131, x + 590, y + 131, 1, EDGE)
+    let n = app.play.schedule.len().to_i32()
+    let first = play_table(app)
+    text_at(dc, x, y + 144, 14, 600, WHITE, "Daily schedule", 0)
+    text_at(dc, x + 124, y + 145, 13, 400, MUTED, "Hold Shift for one-minute steps.", 0)
+    if n == 0 {
+        let g = vector_pen(dc, x + 295, y + 238)
+        curve(g, MUTED.to_i32(), 1.5, -13.0, 0.0, -13.0, -17.3, 13.0, -17.3, 13.0, 0.0, 255)
+        curve(g, MUTED.to_i32(), 1.5, 13.0, 0.0, 13.0, 17.3, -13.0, 17.3, -13.0, 0.0, 255)
+        icon_lines(g, CORAL.to_i32(), [0,-7,0,0, 0,0,6,3])
+        end_vector(g)
+        text_at(dc, x + 295, y + 265, 16, 600, WHITE, "Choose a scene for each time of day", 6)
+        text_at(dc, x + 295, y + 290, 14, 400, MUTED, "The last scene stays on until the next switch.", 6)
+    }
+    if n > 6 {
+        mono(dc, x + 510, y + 146, 13, MUTED, "${first / 6 + 1} / ${(n + 5) / 6}", 2)
+        play_arrow(dc, app, r, 670, true)
+        play_arrow(dc, app, r, 671, false)
+    }
+    for k in 0i32..6 {
+        let i = first + k
+        if i >= n { break }
+        let item = app.play.schedule[i.to_u64()]
+        let next = app.play.schedule[((i + 1) % n).to_u64()]
+        let minute = app.play.minute
+        let active = app.play.schedule_on && minute >= 0 &&
+            (if item.minute < next.minute { minute >= item.minute && minute < next.minute }
+                else { minute >= item.minute || minute < next.minute })
+        let id = 672 + k * 2
+        let b = play_rect(app, id, r)
+        play_fill(dc, app, id, b, if ui.editing == item.minute { POP_TINT } else { PANEL }, HOT)
+        mono(dc, b.x + 12, b.y + 9, 14, if active { MINT } else { WHITE }, play_time(item.minute), 0)
+        text_at(dc, b.x + 116, b.y + 7, 14, 500, WHITE, title(item.scene), 0)
+        if active { text_at(dc, b.x + b.w - 16, b.y + 7, 13, 500, MINT, "Now", 2) }
+        let remove = play_rect(app, id + 1, r)
+        play_fill(dc, app, id + 1, remove, PANEL, POP_TINT)
+        glyph_icon(dc, 1, centre(remove).x, centre(remove).y, wash(app, id + 1, MUTED, ACCENT_HOVER))
+    }
+    let status = if n == 0 { "Add a time to start scheduling." } else if app.play.schedule_on { "Repeats every day." }
+        else if app.play.interval > 0 { "Starting this schedule stops the playlist." } else { "Select a time to edit it." }
+    text_at(dc, x, y + 420, 14, 400, MUTED, status, 0)
+    play_button(dc, app, 685, box(x + 415, y + 410, 175, 41), play_label(app, 685), false, !app.play.schedule_on)
+}
+
+priv fn play_panel(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
+    let tab = play_tab(app)
+    stroke(dc, r.x, r.y + 38, r.x + 590, r.y + 38, 1, EDGE)
+    stroke(dc, r.x, r.y + 396, r.x + 590, r.y + 396, 1, EDGE)
+    for id in 600i32..603 {
+        let b = play_rect(app, id, r)
+        let selected = tab == id - 600
+        let ink = if selected { WHITE } else { wash(app, id, MUTED, WHITE) }
+        if app.ui.focus == id { outline(dc, inset(b, 1), 10, 0xffffffff, CORAL, 1.0) }
+        text_at(dc, centre(b).x, b.y + 7, 14, 600, ink, play_label(app, id), 6)
+        if selected { panel(dc, b.x + 12, r.y + 37, b.w - 24, 2, 0, CORAL, CORAL) }
+    }
+    let idle = !app.state.resume || app.play.game_active || app.state.paused
+    let status = if !app.state.resume { "Not applied" } else if app.play.game_active { "Paused for game" }
+        else if app.state.paused { "Paused" } else if app.play.schedule_on { "Schedule active" }
+        else if app.play.interval > 0 && !app.play.list.is_empty() { "Playlist active" } else { "Wallpaper active" }
+    text_at(dc, r.x + 590, r.y + 8, 13, 500, if idle { MUTED } else { MINT }, status, 2)
+    if tab == 0 { play_displays(dc, app, r) }
+    else if tab == 1 { play_playlist(dc, app, r) }
+    else { play_schedule(dc, app, r) }
+}
+
+priv fn play_controls_fit(app: Studio) -> bool {
+    let area = box(231, 73, 590, 460)
+    let seen: Vec<Rect> = []
+    for id in 600i32..700 {
+        let r = play_rect(app, id, area)
+        if r.w == 0 { continue }
+        if r.x < area.x || r.y < area.y || r.x + r.w > area.x + area.w || r.y + r.h > area.y + area.h { return false }
+        if r.h <= 0 || play_label(app, id).is_empty() { return false }
+        for prev in seen {
+            if r.x < prev.x + prev.w && prev.x < r.x + r.w && r.y < prev.y + prev.h && prev.y < r.y + r.h { return false }
+        }
+        seen.push(r)
+    }
+    seen.len() >= 3
+}
+
+test "playback controls fit the content area with unique targets and names" {
+    let app = check_studio(box(0, 0, 1024, 720), 96)
+    app.hub.page = 4
+    let o = defaults()
+    o.display = 1
+    remember_display(mut app.play, o)
+    for k in 0i32..3 {
+        app.hub.player.layout = k
+        assert play_controls_fit(app)
+    }
+    app.hub.page = 5
+    assert play_controls_fit(app)
+    for k in 0i32..25 { playlist_toggle(mut app.play, ordered_scene(k)) }
+    app.play.interval = 60
+    assert play_controls_fit(app)
+    app.hub.player.calendar = true
+    assert play_controls_fit(app)
+    for k in 0i32..13 { schedule_set(mut app.play, k * 60, k) }
+    app.hub.player.editing = 120
+    for k in [0i32, 6, 12] {
+        app.hub.player.offset = k
+        assert play_controls_fit(app)
+        assert play_table(app) == k
+    }
+    assert play_interval(15, -1) == 86400 && play_interval(86400, 1) == 15
+    assert play_time(0) == "00:00" && play_time(1439) == "23:59"
+}

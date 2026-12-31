@@ -4,7 +4,7 @@
 
 **[Download Nocturne-Blood.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe)** · [Release notes](https://github.com/a085555/Nocturne/releases/latest) · [Build from source](#build-from-source)
 
-Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Explore **15 Originals and 10 Anime scenes**, or turn a local photo or GIF into a wallpaper. Follow the cursor with a blinking eye, race down a neon highway or sail past a golden sun.
+Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Explore **15 Originals and 10 Anime scenes**, or turn a local photo, GIF or short video into a wallpaper. Follow the cursor with a blinking eye, race down a neon highway or sail past a golden sun.
 
 **Blood is the default edition.** It runs as a single portable executable on Windows 10 and 11 x64 with Windows Explorer. No installer or .NET runtime is required.
 
@@ -65,7 +65,32 @@ Generated wallpapers target **60 fps** across displays. Nocturne keeps your chos
 
 **My Creations** saves edits automatically. Choose **Duplicate** before trying a variation. Each creation remembers its source and adjustments. Select × to review the thumbnail and filename, then **Remove** to delete that entry. **Cancel** or **Esc** keeps it. The original file stays on disk.
 
-Images are processed locally. Keep the source files in place. The INI stores paths, small thumbnails, settings and favourites. Keep that file private. To move a creation to another PC, take the source image along and import it from its new location.
+Images are processed locally. Keep the source files, the **Nocturne Assets** folder and your profile together. The INI stores paths, thumbnails, settings and brush strokes. Keep it private.
+
+### Motion Studio
+
+![Motion Studio editing a ship at sunset](docs/motion-studio.png)
+
+Open a creation and choose **Studio** beside **Export PNG**. To experiment without changing a live paint mask, start with **Duplicate**. Use **Undo** and **Redo** for up to 24 studio edits. Saving the creation preserves its effects and brushwork.
+
+- **Motion** adds a camera path, depth of field, cursor attraction, scatter, swirl and click ripples.
+- **Sky** adds embers, snow, rain, petals, lightning or smoke. Raise **Audio response** to follow the Windows output meter. It reads a volume level locally and respects mute. No microphone or recording is involved.
+- **Type** accepts up to 16 printable ASCII characters ordered from light to dense. Try a preset or add morphing and glitch.
+- **Paint** works on the original image. Paint motion, near and far depth, front and back layers, locked areas, transparency or a cursor-following pupil. Turn off **Paint view** to see the result. Automatic background removal works best with a distinct subject against a simple background.
+
+### Import video and share a wallpaper
+
+Use **Import** with an MP4 or WebM to make a silent loop. Video import needs FFmpeg on your Windows PATH. Nocturne uses up to the first six seconds at 24 fps, fitting frames inside 448 × 256. Playback uses its own local cache and preserves source timing. The display refresh setting does not create extra source frames.
+
+Choose **Export .nocturne** or **Export file** in a narrow window. A package contains the recipe and, for a creation, a copy of the decoded artwork, timing and brush mask. Anyone with the file can access that artwork. It excludes local paths, display assignments and account settings. Open it with **Import** on another PC. Choose a new filename for each export.
+
+### Displays, playlists and desktop widgets
+
+Open **Settings → Playback**. Select **Per display**, choose a screen and assign the current preview. Repeat with a different creation on the other screen. **Panorama** renders one image across the entire Windows display layout, including offsets. The total canvas is limited to 33,554,432 pixels.
+
+Use **Playlist** to rotate built-in scenes in order or shuffle them. **Schedule** changes them at local times each day. Applying a new scene manually stops rotation and keeps the list. **Pause while gaming** relies on Windows reporting a fullscreen game. Frame rates from 15 to 240 fps are targets. Choose **Auto** to let Nocturne manage pacing.
+
+Open **Settings → Desktop** to add an ASCII clock, date and performance readout. Choose a corner, accent colour and time format. These layers stay off exported artwork.
 
 ![Creating an ASCII wallpaper from a local image](docs/create.png)
 

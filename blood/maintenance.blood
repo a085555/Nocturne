@@ -19,6 +19,7 @@ priv fn read_policy(data: str) -> Policy {
 }
 
 priv struct Hub {
+    widget: Widget, player: PlayUI
     page: i32, confirm: i32, request: i32, busy: i32, official: bool, reload: bool
     prefs: Policy, status: str, storage: str, pending: str, offered: str, previous: str
     timer: f64, since: f64, backup: bool, undo: bool, before: bool
@@ -26,7 +27,7 @@ priv struct Hub {
 }
 priv fn new_hub(data: str) -> Hub {
     let prefs = read_policy(data)
-    Hub { page: 0, confirm: 0, request: 0, busy: 0, official: true, reload: false,
+    Hub { widget: widget(data), player: play_ui(), page: 0, confirm: 0, request: 0, busy: 0, official: true, reload: false,
         prefs, status: "Ready to check GitHub", storage: "", pending: "", offered: "", previous: "",
         timer: if prefs.startup { 5.0 } else { 21600.0 }, since: -1.0, backup: false, undo: false, before: false,
         elapsed: 0.0, cpu_time: 0, cpu: 0, ram: 0, frames: 0, fps: 0, cost: 0.0, average: 0 }
@@ -61,6 +62,8 @@ priv fn maintenance(requests: std.sync.Channel<Maintenance>, results: std.sync.C
 priv fn app_data(app: Studio) -> str {
     let data = encode(app.state)
     data.push(policy_line(app.hub.prefs))
+    data.push(playback_lines(app.play))
+    data.push(widget_line(app.hub.widget))
     for item in app.edit.items { data.push(creation_line(item)) }
     data
 }
