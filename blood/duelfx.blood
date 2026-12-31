@@ -17,15 +17,15 @@ priv fn plum_blizzard(g: Brushwork, m: Motion) needs { Art } {
     }
 }
 
-priv fn steel_flash(g: Brushwork, p: Joint, age: f64, intensity: f64, seed: i32) needs { Art } {
+priv fn steel_flash(g: Brushwork, p: Joint, age: f64, intensity: f64, seed: i32, tangent: f64) needs { Art } {
     if age < 0.0 || age >= 0.56 { return }
     let flash = square(sat(1.0 - age / 0.22)) * intensity
     if flash > 0.01 {
-        glow(g, 0xff8142, p.x, p.y, 106.0 * flash, 99.0 * flash, 48)
-        oval(g, 0xffdf9e, p.x, p.y, 158.0 * flash, 5.0 * flash, 215)
-        ink_star(g, p.x, p.y, 69.0 * flash, 0xfffeed)
+        glow(g, 0xff8142, p.x, p.y, 79.0 * flash, 68.0 * flash, 31)
+        oval(g, 0xffdf9e, p.x, p.y, 74.0 * flash, 4.0 * flash, 215)
+        ink_star(g, p.x, p.y, 47.0 * flash, 0xfffeed)
     }
-    if intensity >= 0.95 && age < 0.38 {
+    if intensity >= 1.24 && age < 0.38 {
         // Two interrupted expanding arcs. Ease out as they clear the blades.
         let q = age / 0.38
         let r = (1.0 - square(1.0 - q)) * 142.0 * intensity
@@ -40,15 +40,17 @@ priv fn steel_flash(g: Brushwork, p: Joint, age: f64, intensity: f64, seed: i32)
         }
         restore(g, ring)
     }
-    for i in 0i32..29 {
-        let angle = i.to_f64() * 2.39996 + hash(i, seed) * 0.3
-        let u = age / (0.21 + 0.35 * hash(seed, i + 144))
+    let count = (5.0 + 13.0 * intensity * intensity).to_i32()
+    for i in 0i32..count {
+        let angle = tangent + (if i%2 == 0 { 0.0 } else { 3.14159265359 }) + (hash(i,seed) - 0.5) * (0.86 + intensity)
+        let u = age / (0.13 + 0.29 * hash(seed, i + 144))
         if u >= 1.0 { continue }
         let speed = intensity * (195.0 + hash(seed, i) * 483.0)
         let dx = speed * std.f64.cos(angle)
         let dy = speed * std.f64.sin(angle) - 78.0
         let x = p.x + age * dx
         let y = p.y + age * (dy + 566.0 * age)
+        if y > 280.0 { continue }
         let length = (0.011 + 0.051 * square(1.0 - u))
         let alpha = (255.0 * sat(1.5 - 1.5 * u)).to_i32()
         line(g, if i % 3 == 0 { 0xff8834 } else { 0xffed97 }, 6.5 - 3.0 * u,
@@ -72,31 +74,26 @@ priv fn blade_cinders(g: Brushwork, p: Joint, first: bool, j: i32, t: f64, speed
     }
 }
 
-priv fn throwing_star(g: Brushwork, keys: [DuelBeat], cycle: f64, t: f64, start: f64, finish: f64, first: bool) needs { Art } {
-    if t < start || t > finish + 0.57 { return }
-    let src = ninja_at(keys, cycle + start, first)
-    let dst = ninja_at(keys, cycle + finish, !first)
-    let point = between(dst.grip, dst.end, 0.58)
-    let q = (t - start) / (finish - start)
-    let p = between(src.fist, point, sat(q))
-    let dt = t - finish
-    let dir = src.facing_x
-    let c = silk(first)
-    if dt > 0.0 {
-        steel_flash(g, point, dt, 0.78, 655)
-        p.x -= dir * dt * 754.0
-        p.y -= dt * (1410.0 - dt * 408.0)
-    } else {
-        p.y -= 127.0 * q * (1.0 - q)
-    }
+priv fn throwing_star(g: Brushwork, keys: [DuelBeat], m: Motion, bare: bool) needs { Art } {
+    let t = m.time
+    let release = cue_at(keys,RELEASE)
+    if t < release.at { return }
+    let bracket = cue_at(keys,BRACKET)
+    if t > bracket.at { return }
+    let parry = cue_at(keys,DEFLECT)
+    let hit = cue_point(keys,parry)
+    let p = if t < parry.at {
+        between(cue_point(keys,release),hit,sat((t-release.at)/(parry.at-release.at)))
+    } else { between(hit,lamp_target(m),sat((t-parry.at)/(bracket.at-parry.at))) }
     let state = save(g)
-    translate(g, p.x, p.y)
-    let fade = 1.0 - ease((dt - 0.25) / 0.31)
-    scale(g, fade, fade)
-    let x = if dt > 0.0 { 91.0 } else { -129.0 }
-    let y = if dt > 0.0 { 121.0 } else { 28.0 * (1.0 - 2.0 * q) }
-    line(g, c.dye, 15.0, 0.0, 0.0, x * dir, y, 140)
-    line(g, c.edge, 5.0, 0.0, 0.0, x * 0.71 * dir, y * 0.71, 233)
+    translate(g,p.x,p.y)
+    let dir = 1.0
+    let c = silk(true)
+    if !bare {
+        let y = if t < parry.at { 14.0 } else { 67.0 }
+        line(g, c.dye, 12.0, 0.0, 0.0, -101.0, y, 128)
+        line(g, c.edge, 4.0, 0.0, 0.0, -64.0, 0.64 * y, 203)
+    }
     rotate(g, dir * t * 1340.0)
     oval(g, c.dye, 0.0, 0.0, 43.0, 43.0, 96)
     for k in 0i32..4 {
@@ -107,17 +104,76 @@ priv fn throwing_star(g: Brushwork, keys: [DuelBeat], cycle: f64, t: f64, start:
     restore(g, state)
 }
 
-priv fn roof_dust(g: Brushwork, x: f64, age: f64, hue: i32) needs { Art } {
-    let u = age / 0.51
-    if u < 0.0 || u >= 1.0 { return }
-    let alpha = (205.0 * square(1.0 - u)).to_i32()
-    oval(g, hue, x, 285.0, 116.0 + u * 221.0, 9.0, alpha)
-    for k in 0i32..21 {
-        let d = (if k % 2 == 0 { 1.0 } else { -1.0 }) * (64.0 + hash(k, 113) * 164.0)
-        let px = x + d * (0.49 + u)
-        let py = 277.0 - (u - u * u) * 194.0 * hash(k, 669)
-        line(g, if k % 3 == 0 { 0xffc6bc } else { hue }, 6.0, px, py, px + d * 0.099, py - 4.0, alpha)
+// One tracked blossom on the line of a cut. Inherit the prevailing
+// drift and part only on the edge itself, never on its afterimage.
+priv fn split_blossom(g: Brushwork, keys: [DuelBeat], t: f64) needs { Art } {
+    for k in keys {
+        if k.kind != METAL { continue }
+        let dt = t - k.at
+        if dt < -1.25 || dt >= 0.76 { continue }
+        let n = ninja_at(keys,k.at,k.cyan)
+        let at = between(n.grip,n.end,0.81)
+        let step = ninja_at(keys,k.at - 1.0/60.0,k.cyan)
+        let a = if dt < 0.0 { ease((dt + 1.25) * 2.0) } else { 1.0 - ease(dt/0.76) }
+        let age = std.num.max(dt,0.0)
+        let x = at.x - 119.0 * dt + 18.0 * std.f64.sin(dt*5.0)
+        let y = at.y + 97.0 * dt + 196.0 * age * age
+        for d in [-1.0f64,1.0] {
+            let u = x + age * (0.7 * (n.end.x - step.end.x) + d * 69.0)
+            let v = y + age * (2.0 * (n.end.y - step.end.y) - d * 86.0)
+            let angle = dt * (3.0 + 11.0 * d)
+            line(g,0xffb7bf,6.5,u,v,u + d*11.0*std.f64.cos(angle),v + 9.0*std.f64.sin(angle),(a*238.0).to_i32())
+        }
     }
+}
+
+// Apply reflected colour only on the receiving material. Keep the mask
+// slit and the black outer contour intact, including on a held pose.
+priv fn edge_light(g: Brushwork, n: Ninja, other: Ninja, lamp: DuelLamp, flash: f64) needs { Art } {
+    let c = silk(n.facing < 0.0)
+    let m = between(other.grip,other.end,0.46)
+    let proximity = square(sat(1.0 - apart(n.grip,m) / 352.0))
+    let source = joint(n.head.x*0.9, n.head.y*0.9+28.5)
+    let warm = lamp.light * square(sat(1.0 - apart(source,lamp.center) / 480.0))
+    let side = n.facing_x
+    stroke_joint(g, c.light, between(n.elbow,n.grip,0.32), between(n.elbow,n.grip,0.82), 9.0, (proximity*225.0).to_i32())
+    stroke_joint(g, c.dye, between(n.grip,n.end,0.06), between(n.grip,n.end,0.19), 8.0, (proximity*249.0).to_i32())
+    let p = n.head
+    if warm > 0.003 {
+        line(g, 0xffb552, 9.0,p.x+18.0,p.y-36.0,p.x+35.0,p.y-22.0,(warm*244.0).to_i32())
+        stroke_joint(g, 0xffaf5b, n.elbow, between(n.elbow,n.grip,0.4),7.0,(warm*222.0).to_i32())
+    }
+    if flash > 0.0 {
+        let a = (211.0 * flash).to_i32()
+        line(g,0xffde99,9.0,p.x+31.0*side,p.y+22.0,p.x+16.0*side,p.y+31.0,a)
+        stroke_joint(g,0xffe6bd,n.elbow,between(n.elbow,n.grip,0.85),10.0,a)
+    }
+}
+
+priv fn hand_flash(keys: [DuelBeat], t: f64) -> f64 {
+    for k in keys {
+        if k.at > t { break }
+        if metal_cue(k) && t - k.at < 0.29 {
+            return sat(k.clash * square(1.0 - (t - k.at) / 0.29))
+        }
+    }
+    0.0
+}
+
+priv fn pressure(g: Brushwork, keys: [DuelBeat], a: Ninja, b: Ninja, t: f64) needs { Art } {
+    // A sliding bind begins with one impact. Follow the touching edges
+    // for the rest of the shove. Only shed filings when steel moves.
+    let slide = cue_at(keys,SHOVE)
+    if t < slide.at - 2.1 || t >= slide.at { return }
+    let p = blade_contact(a,b)
+    if apart(p,b.grip) + apart(p,b.end) - apart(b.grip,b.end) > 0.3 { return }
+    let q = blade_contact(ninja_at(keys,t-0.04,true),ninja_at(keys,t-0.04,false))
+    let gain = sat((apart(p,q)-1.5)/4.0)
+    if gain <= 0.0 { return }
+    let age = frac(t*6.0)
+    let x = p.x + age*31.0
+    let y = p.y - age*27.0 + 80.0*square(age)
+    line(g,0xffc477,6.0,x,y,x+10.0,y+15.0*age,(255.0*gain*(1.0-age)).to_i32())
 }
 
 priv fn duel_impacts(g: Brushwork, keys: [DuelBeat], clock: f64) needs { Art } {
@@ -127,23 +183,18 @@ priv fn duel_impacts(g: Brushwork, keys: [DuelBeat], clock: f64) needs { Art } {
         let age = t - k.at
         if age < 0.0 { break }
         if age >= 0.56 { continue }
-        let hit = k.at + cycle
-        if k.clash > 0.0 {
-            let p = blade_contact(ninja_at(keys, hit, true), ninja_at(keys, hit, false))
-            steel_flash(g, p, age, k.clash, (k.at * 100.0).to_i32())
+        if metal_cue(k) || k.kind == DEFLECT {
+            let p = cue_point(keys, k)
+            let n = ninja_at(keys,k.at,k.cyan)
+            steel_flash(g, p, age, k.clash, cue_frame(k),std.f64.atan2(n.end.y-n.grip.y,n.end.x-n.grip.x))
         }
-        if k.first is .Heel || k.second is .Heel {
-            let foot = ninja_at(keys, hit, k.first is .Heel)
-            steel_flash(g, foot.front, age, 0.63, 52)
-        }
-        for first in [true, false] {
-            if leap_height(k.at, first) == 0.0 && leap_height(k.at - 0.02, first) > 0.0 {
-                roof_dust(g, if first { k.left } else { k.right }, age, silk(first).dye)
+        if k.kind == GRAZE && age < 0.19 {
+            let p = cue_point(keys,k)
+            for d in [-1.0f64,1.0] {
+                let x = p.x - age * 211.0
+                let y = p.y + d * 215.0 * age + 420.0 * square(age)
+                line(g, 0xffcb83, 8.0, x,y,x + 17.0,y + d * 9.0, (255.0 * (1.0 - age / 0.19)).to_i32())
             }
         }
     }
-    throwing_star(g, keys, cycle, t, 10.25, 10.72, false)
-    throwing_star(g, keys, cycle, t, 24.37, 24.92, true)
-    throwing_star(g, keys, cycle, t, 39.28, 39.58, false)
-    throwing_star(g, keys, cycle, t, 40.12, 40.45, false)
 }

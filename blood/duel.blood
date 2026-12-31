@@ -3,8 +3,8 @@ namespace nocturne
 @derive(Copy)
 priv struct Silk { dye: i32, light: i32, fold: i32, edge: i32 }
 priv fn silk(first: bool) -> Silk {
-    if first { Silk { dye: 0x15dffa, light: 0xa5fcff, fold: 0x1166ae, edge: 0xdfffff } }
-    else { Silk { dye: 0xff3940, light: 0xff9979, fold: 0xba193d, edge: 0xffefd4 } }
+    if first { Silk { dye: 0x23eaff, light: 0xa5fcff, fold: 0x177bc0, edge: 0xdfffff } }
+    else { Silk { dye: 0xff4c48, light: 0xff9979, fold: 0xc62a42, edge: 0xffefd4 } }
 }
 
 priv fn stroke_joint(g: Brushwork, ink: i32, a: Joint, b: Joint, width: f64, alpha: i32) needs { Art } {
@@ -20,7 +20,7 @@ priv fn limb(g: Brushwork, c: Silk, a: Joint, knee: Joint, b: Joint, width: f64,
     let rim = if near { c.light } else { c.dye }
     let core = if near { 0x080e23 } else { 0x17132a }
     for depth in 0i32..3 {
-        let w = width + (if depth == 0 { 13.0 } else if depth == 1 { 2.0 } else { -14.0 })
+        let w = width + (if depth == 0 { 17.0 } else if depth == 1 { 2.0 } else { -14.0 })
         let col = if depth == 0 { 0x030514 } else if depth == 1 { rim } else { core }
         stroke_joint(g, col, a, knee, w + 2.0, 255)
         round_joint(g, col, knee, w + 2.0)
@@ -37,9 +37,11 @@ priv fn limb(g: Brushwork, c: Silk, a: Joint, knee: Joint, b: Joint, width: f64,
         round_joint(g, 0x101024, knee, width - 22.0)
     }
 }
-priv fn boot(g: Brushwork, c: Silk, p: Joint, n: Ninja) needs { Art } {
-    let tip = joint(p.x + 26.0 * n.facing_x * std.f64.cos(n.rotation), p.y + 24.0 * std.f64.sin(n.rotation))
-    stroke_joint(g, c.dye, p, tip, 23.0, 255)
+priv fn boot(g: Brushwork, c: Silk, p: Joint, n: Ninja, roll: f64) needs { Art } {
+    let tip = joint(p.x + 26.0 * n.facing_x * std.f64.cos(n.rotation), p.y + 24.0 * std.f64.sin(n.rotation) + roll)
+    stroke_joint(g, 0x030512, p, tip, 32.0, 255)
+    stroke_joint(g, c.dye, p, tip, 24.0, 255)
+    round_joint(g, c.light, p, 16.0)
     stroke_joint(g, 0x070819, p, tip, 11.0, 255)
 }
 
@@ -48,7 +50,11 @@ priv fn ribbons(g: Brushwork, c: Silk, n: Ninja, late: Ninja, t: f64) needs { Ar
     let flutter = std.f64.sin(duel_phase(t, 58.0) + n.facing * 1.1)
     let dx = late.neck.x - p.x
     let dy = late.neck.y - p.y
-    let wind = n.facing_x + n.facing * 0.49 * (1.0 - square(n.facing_x))
+    // The breeze blows left. The wrist-side tail is shorter when the
+    // fighter faces into it. Delay at the tip grows along the cloth.
+    let wind = 0.80 * n.facing_x + 0.19 + 0.055 * flutter
+    dx = std.num.clamp(dx, -118.0, 118.0)
+    dy = std.num.clamp(dy, -124.0, 124.0)
     for j in 0i32..2 {
         let side = j.to_f64() * 2.0 - 1.0
         let x = p.x - wind * (212.0 + 31.0 * side) + dx * 0.62
@@ -68,7 +74,7 @@ priv fn masked_head(g: Brushwork, c: Silk, n: Ninja) needs { Art } {
     translate(g, n.head.x, n.head.y)
     rotate(g, n.rotation * n.facing_x / DUEL_DEG)
     let dx = n.facing_x
-    oval(g, 0x020412, 0.0, 0.0, 52.0, 52.0, 255)
+    oval(g, 0x020412, 0.0, 0.0, 56.0, 56.0, 255)
     oval(g, c.dye, 0.0, 0.0, 46.0, 46.0, 255)
     oval(g, c.light, 0.0, -5.0, 44.0, 40.0, 255)
     oval(g, 0x060819, 0.0, 1.0, 38.0, 39.0, 255)
@@ -86,8 +92,10 @@ priv fn masked_head(g: Brushwork, c: Silk, n: Ninja) needs { Art } {
     }
     shape(g, c.fold, [-22.0 * dx, 4.0, 21.0 * dx, 12.0, 45.0 * dx, 8.0, 31.0 * dx, 32.0, 8.0 * dx, 39.0])
     line(g, c.dye, 6.0, -24.0 * dx, 7.0, 14.0 * dx, 27.0, 255)
-    line(g, 0x040617, 19.0, -6.0 * dx, 0.0, 41.0 * dx, 5.0, 255)
-    line(g, c.edge, 12.0, -3.0 * dx, 0.0, 37.0 * dx, 6.0, 255)
+    line(g, 0x040617, 23.0, -6.0 * dx, 0.0, 41.0 * dx, 5.0, 255)
+    line(g, c.edge, 13.0, 1.0 * dx, 0.0, 36.0 * dx, 4.0, 255)
+    oval(g, 0x060819, 24.0 * dx, 2.0 + n.gaze, 4.3, 6.5, 255)
+    oval(g, 0xffffff, 28.0 * dx, 3.0 + n.gaze, 4.1, 5.0, 255)
     line(g, c.edge, 8.0, -21.0 * (1.0 - std.f64.abs(dx)), 5.0, 18.0 * dx, 3.0, 255)
     line(g, c.light, 5.0, 30.0 * dx, 6.0, 69.0 * dx, 4.0, 146)
     oval(g, c.dye, -41.0 * dx, -12.0, 11.0, 12.0, 255)
@@ -102,7 +110,8 @@ priv fn katana(g: Brushwork, c: Silk, n: Ninja, t: f64) needs { Art } {
     rotate(g, std.f64.atan2(b.y - a.y, b.x - a.x) / DUEL_DEG)
     scale(g, std.num.max(0.045, apart(a, b) / 209.0), n.facing)
     // Tempered steel, polished cutting edge, spine and forged tip.
-    line(g, c.dye, 54.0, 24.0, 2.0, 202.0, 2.0, 53)
+    line(g, 0x05051b, 42.0, 5.0, 2.0, 210.0, 2.0, 229)
+    line(g, c.dye, 57.0, 24.0, 2.0, 202.0, 2.0, 45)
     line(g, c.dye, 35.0, 24.0, 2.0, 202.0, 2.0, 116)
     if n.facing > 0.0 {
         shape(g, c.fold, [19.0, -12.0, 126.0, -5.0, 210.0, -3.0, 183.0, 13.0, 108.0, 16.0, 19.0, 11.0])
@@ -116,7 +125,7 @@ priv fn katana(g: Brushwork, c: Silk, n: Ninja, t: f64) needs { Art } {
         shape(g, c.edge, [22.0, 6.0, 159.0, 5.0, 211.0, -1.0, 165.0, 16.0, 21.0, 17.0])
     }
     // Braided hilt, rim of the guard, ferrule and a moving glint.
-    line(g, 0x090819, 25.0, -66.0, 0.0, 26.0, 0.0, 255)
+    line(g, 0x090819, 34.0, -66.0, 0.0, 26.0, 0.0, 255)
     line(g, c.fold, 17.0, -64.0, 0.0, 26.0, 0.0, 255)
     for i in 0i32..3 {
         let x = -59.0 + 16.0 * i.to_f64()
@@ -128,8 +137,24 @@ priv fn katana(g: Brushwork, c: Silk, n: Ninja, t: f64) needs { Art } {
     let u = frac(t * 53.0 / DUEL_ROUND + n.facing * 0.19)
     ink_star(g, 42.0 + u * 156.0, 8.0, 26.0 * std.f64.sin(u * 3.141592653589793), 0xffffff)
     restore(g, k)
-    round_joint(g, c.dye, a, 34.0)
-    round_joint(g, 0x120e25, a, 19.0)
+    round_joint(g, 0x030514, a, 45.0)
+    round_joint(g, c.light, a, 35.0)
+    round_joint(g, 0x120e25, a, 22.0)
+    round_joint(g, 0xffcf84, a, 10.0)
+    let hand = save(g)
+    translate(g,a.x,a.y)
+    rotate(g,std.f64.atan2(b.y-a.y,b.x-a.x)/DUEL_DEG)
+    let tension = camera_ease(t*60.0,2095.0,2120.0,2137.0,2165.0)
+    for i in 0i32..3 {
+        let x = (i.to_f64()-1.0)*(7.5-tension)
+        line(g,c.light,4.2,x-2.5,-11.0,x+1.0,1.0+4.5*tension,238)
+    }
+    restore(g,hand)
+    if n.clasp > 0.0 {
+        round_joint(g, 0x0a0920, n.fist, 32.0 * n.clasp)
+        round_joint(g, c.dye, n.fist, 25.0 * n.clasp)
+        round_joint(g, c.edge, n.fist, 12.0 * n.clasp)
+    }
 }
 
 priv fn lamellar(g: Brushwork, c: Silk, n: Ninja) needs { Art } {
@@ -157,10 +182,10 @@ priv fn lamellar(g: Brushwork, c: Silk, n: Ninja) needs { Art } {
 priv fn shinobi(g: Brushwork, c: Silk, n: Ninja, late: Ninja, t: f64) needs { Art } {
     ribbons(g, c, n, late, t)
     limb(g, c, n.hip, n.shin, n.heel, 28.0, false)
-    boot(g, c, n.heel, n)
+    boot(g, c, n.heel, n,0.0)
     limb(g, c, n.neck, n.arm, n.fist, 24.0, false)
     limb(g, c, n.hip, n.knee, n.front, 31.0, true)
-    boot(g, c, n.front, n)
+    boot(g, c, n.front, n,if n.facing < 0.0 { 13.0 * camera_ease(t*60.0,3086.0,3103.0,3106.0,3116.0) } else { 0.0 })
     stroke_joint(g, 0x020413, n.hip, n.neck, 56.0, 255)
     stroke_joint(g, c.light, n.hip, n.neck, 45.0, 255)
     stroke_joint(g, 0x0a0d20, n.hip, n.neck, 31.0, 255)
@@ -178,18 +203,22 @@ priv fn blade_ribbon(g: Brushwork, keys: [DuelBeat], now: f64, first: bool, n: N
     let c = silk(first)
     let tip = n.end
     let grip = n.grip
-    for j in 1i32..10 {
-        let past = ninja_at(keys, now - j.to_f64() * 0.016, first)
+    for j in 1i32..8 {
+        let then = now - j.to_f64() / 60.0
+        // The film starts from stillness instead of borrowing a history
+        // from the two very different poses of the ending.
+        if then < 0.0 && film_score(keys) { break }
+        let past = ninja_at(keys, then, first)
         let speed = sat((std.f64.abs(past.end.x - tip.x) + std.f64.abs(past.end.y - tip.y) - 4.0) / 36.0)
-        let fade = speed * square(1.0 - j.to_f64() * 0.1)
+        let fade = speed * square(1.0 - j.to_f64() * 0.125)
         if fade > 0.004 {
             let a = between(grip, tip, 0.21)
             let b = between(past.grip, past.end, 0.21)
             let pts = [a.x.to_f32(), a.y.to_f32(), tip.x.to_f32(), tip.y.to_f32(),
                 past.end.x.to_f32(), past.end.y.to_f32(), b.x.to_f32(), b.y.to_f32()]
-            let _ = Art.set_fill(g.brush, argb(c.dye, (fade * 194.0).to_i32()))
+            let _ = Art.set_fill(g.brush, argb(c.dye, (fade * 105.0).to_i32()))
             let _ = Art.polygon(g.dc, g.brush, pts, 4, 0)
-            stroke_joint(g, c.light, tip, past.end, 10.0, (fade * 255.0).to_i32())
+            stroke_joint(g, c.light, tip, past.end, 7.0, (fade * 212.0).to_i32())
             stroke_joint(g, c.dye, between(grip, tip, 0.84), between(past.grip, past.end, 0.84), 6.0, (fade * 236.0).to_i32())
             blade_cinders(g, past.end, first, j, now, speed)
         }
@@ -203,23 +232,51 @@ priv fn duel_shadow(g: Brushwork, n: Ninja) needs { Art } {
     oval(g, 0x02020e, n.hip.x, 286.0, 159.0, 15.0, (236.0 * fade).to_i32())
 }
 
-priv fn moonlit_duel(g: Brushwork, m: Motion) needs { Art } {
-    let keys = duel_score()
-    let t = m.time - std.f64.floor(m.time / DUEL_ROUND) * DUEL_ROUND
+priv fn moonlit_duel(g: Brushwork, m: Motion, view: DuelView) needs { Art } {
+    let keys = directed_score(view.cinematic)
+    // Use the same local clock for the valley, interactive petals and rig.
+    // Keep frame-aligned samples exact without quantising live refresh rates.
+    let frame_time = (m.time - std.f64.floor(m.time / DUEL_ROUND) * DUEL_ROUND) * 60.0
+    let t = std.f64.round(frame_time * 1000000.0) / 60000000.0
+    let local = m
+    local.time = t
     let a = ninja_at(keys, t, true)
     let b = ninja_at(keys, t, false)
-    duel_scenery(g, m)
-    plum_blizzard(g, m)
+    let lens = duel_lens(keys,t,view)
+    let camera = save(g)
+    duel_scenery(g, local, keys, view.bare,lens)
+    if !view.bare { plum_blizzard(g, local) }
     let stage = save(g)
     // Scale around the bridge deck so feet and landing effects stay planted.
     translate(g, 0.0, 28.5)
     scale(g, 0.9, 0.9)
+    if !view.bare {
+        duel_boards(g,keys,t,a,b)
+        split_blossom(g,keys,t)
+    }
     duel_shadow(g, a)
     duel_shadow(g, b)
-    blade_ribbon(g, keys, t, true, a)
-    blade_ribbon(g, keys, t, false, b)
-    shinobi(g, silk(false), b, ninja_at(keys, t - 0.18, false), t)
-    shinobi(g, silk(true), a, ninja_at(keys, t - 0.18, true), t)
-    duel_impacts(g, keys, t)
+    if !view.bare {
+        blade_ribbon(g, keys, t, true, a)
+        blade_ribbon(g, keys, t, false, b)
+    }
+    // The brightest impact sits behind the two edges, so they stay
+    // crossed and readable on every held sample against the moon.
+    let backlight = t >= cue_at(keys,CLIMAX).at
+    if !view.bare && backlight { duel_impacts(g,keys,t) }
+    let lamp = right_lamp(keys,local)
+    let glint = hand_flash(keys,t)
+    let cloth_time = if view.cinematic { std.num.max(0.0,t-0.18) } else { t-0.18 }
+    shinobi(g, silk(false), b, ninja_at(keys, cloth_time, false), t)
+    if !view.bare { edge_light(g,b,a,lamp,glint) }
+    shinobi(g, silk(true), a, ninja_at(keys, cloth_time, true), t)
+    if !view.bare {
+        edge_light(g,a,b,lamp,glint)
+        pressure(g,keys,a,b,t)
+        if !backlight { duel_impacts(g,keys,t) }
+    }
+    throwing_star(g,keys,local,view.bare)
+    if view.markers { duel_marks(g, keys, t, a, b) }
     restore(g, stage)
+    restore(g,camera)
 }

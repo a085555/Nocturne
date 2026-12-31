@@ -1,0 +1,69 @@
+namespace nocturne
+
+// Coordinates describe a crop of the original stage. The scene is projected
+// into the two-by-two sampling surface *before* the alphabet is selected.
+@derive(Copy)
+priv struct DuelLens { x: f64, y: f64, zoom: f64, insert: bool }
+priv fn camera_ease(f: f64, start: f64, in_at: f64, out_at: f64, end: f64) -> f64 {
+    ease((f - start) / (in_at - start)) * ease((end - f) / (end - out_at))
+}
+priv fn duel_lens(keys: [DuelBeat], t: f64, view: DuelView) -> DuelLens {
+    let lens = DuelLens { x: 0.0, y: 0.0, zoom: 1.0, insert: false }
+    if view.locked { return lens }
+    let f = t * 60.0
+    // Hard cuts occur only in stationary passages. No motion tracking.
+    if f >= 2092.0 && f < 2156.0 {
+        let u = ease((f - 2113.0)/39.0)
+        return DuelLens { x: 231.0+54.0*u, y: 58.0, zoom: 3.51+0.12*u, insert: true }
+    }
+    if f >= 3045.0 && f < 3090.0 {
+        return DuelLens { x: -345.0, y: 8.0, zoom: 6.30+0.22*ease((f-3045.0)/45.0), insert: true }
+    }
+    if f >= 3090.0 && f < 3137.0 {
+        return DuelLens { x: 294.0, y: 233.0, zoom: 4.72, insert: true }
+    }
+    let opening = camera_ease(f,0.0,154.0,170.0,234.0)
+    let block = camera_ease(f,766.0,868.0,897.0,1038.0)
+    let draw = camera_ease(f,2398.0,2490.0,2569.0,2660.0)
+    let flight = camera_ease(f,1072.0,1141.0,1211.0,1284.0) +
+        camera_ease(f,1580.0,1636.0,1691.0,1734.0) +
+        camera_ease(f,2794.0,2846.0,2920.0,2977.0)
+    lens.zoom += 0.066 * opening + 0.246 * block + 0.146 * draw
+    lens.x = -128.0*block + 26.0*draw
+    lens.y = 15.0*opening + 89.0*block + 42.0*draw - 22.0*flight
+    if !view.bare {
+        for k in keys {
+            if k.at > t { break }
+            if !metal_cue(k) || k.clash < 1.1 { continue }
+            let age = f - cue_frame(k).to_f64() - k.hold.to_f64() + 1.0
+            if age > 0.0 && age < 9.0 {
+                let bump = square(1.0 - age/9.0) * std.f64.sin(age*1.29)
+                lens.x += (if k.cyan { 2.8 } else { -2.8 }) * bump
+            }
+        }
+    }
+    lens
+}
+priv fn set_lens(g: Brushwork, lens: DuelLens, depth: f64) needs { Art } {
+    // Close inserts share the principal framing. In the wide shots the
+    // hanging branch travels farther than the valley and the moon.
+    let d = if lens.insert { 1.0 } else { depth }
+    let z = 1.0 + (lens.zoom - 1.0) * d
+    scale(g,z,z)
+    translate(g,-lens.x*d,-lens.y*d)
+}
+
+test "Duel camera matches at the loop seam and clears the crossings" {
+    let keys = directed_score(false)
+    let view = wallpaper_view()
+    for f in [0i32,1670,2891,3360,3361,3362,3363,3599,3600] {
+        let lens = duel_lens(keys,f.to_f64()/60.0,view)
+        assert lens.zoom == 1.0 && lens.x == 0.0 && !lens.insert
+    }
+    let locked = view
+    locked.locked = true
+    for f in [2121i32,3057,3120] {
+        assert duel_lens(keys,f.to_f64()/60.0,view).insert
+        assert duel_lens(keys,f.to_f64()/60.0,locked).zoom == 1.0
+    }
+}

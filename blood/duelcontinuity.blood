@@ -1,0 +1,107 @@
+namespace nocturne
+
+// Test the finite segment. Extending the line past a blade tip or an
+// ankle would turn a convincing near miss into a false contact.
+priv fn duel_nearest(p: Joint, a: Joint, b: Joint) -> Joint {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let dot = (p.x - a.x) * dx + (p.y - a.y) * dy
+    between(a, b, sat(dot / std.num.max(0.0001, dx * dx + dy * dy)))
+}
+
+test "Duel contacts occur once in order and hold both fighters for the scored frames" {
+    for cinematic in [false, true] {
+        let keys = directed_score(cinematic)
+        let stage: i32 = 0
+        let next: i32 = 0
+        for k in keys {
+            if k.kind == 0 { continue }
+            let f = cue_frame(k)
+            assert f >= next && f < 3600
+            next = f + std.num.max(1, k.hold)
+            if f == 2524 {
+                assert stage == 0 && k.cyan && k.hold == 2
+                let expected = if cinematic { GRAZE } else { MISS }
+                assert k.kind == expected
+                stage = 1
+            } else if f == 2565 {
+                assert stage == 1 && k.kind == BIND && k.hold == 3
+                stage = 2
+            } else if f == 3360 {
+                assert stage == 2 && k.kind == CLIMAX && k.hold == 4
+                stage = 3
+            } else { assert k.hold < 4 }
+            if !cinematic { assert k.kind != GRAZE }
+            if !metal_cue(k) && k.hold < 2 { continue }
+            let point = cue_point(keys, k)
+            for first in [true, false] {
+                let pose = ninja_at(keys, f.to_f64() / 60.0, first)
+                if metal_cue(k) {
+                    let steel = between(pose.grip, pose.end, 20.0 / 209.0)
+                    assert apart(point, duel_nearest(point, steel, pose.end)) < 0.1
+                }
+                for j in 1i32..k.hold {
+                    let held = ninja_at(keys, (f + j).to_f64() / 60.0, first)
+                    assert apart(held.grip, pose.grip) < 0.01
+                    assert apart(held.end, pose.end) < 0.01
+                    assert apart(held.head, pose.head) < 0.01
+                }
+                if first && (f == 2524 || f == 2565 || f == 3360) {
+                    let release = ninja_at(keys, (f + k.hold).to_f64() / 60.0, first)
+                    assert apart(release.end, pose.end) > 0.01
+                }
+            }
+        }
+        assert stage == 3
+    }
+}
+
+test "Duel low counter brushes the outside of the shin only in the film" {
+    for cinematic in [true, false] {
+        let keys = directed_score(cinematic)
+        for f in 2524i32..2526 {
+            let t = f.to_f64() / 60.0
+            let cyan = ninja_at(keys, t, true)
+            let red = ninja_at(keys, t, false)
+            let leg = duel_nearest(cyan.end, red.knee, red.front)
+            let gap = apart(leg, cyan.end)
+            if cinematic {
+                assert cyan.end.x > leg.x && gap < 22.0
+                assert std.f64.abs(red.front.y - 273.0) < 0.01
+            } else {
+                assert gap > 60.0 && red.front.y < cyan.end.y
+            }
+        }
+    }
+}
+
+test "Duel guard stays planted and the two endings finish on opposite sides" {
+    for cinematic in [true, false] {
+        let keys = directed_score(cinematic)
+        for first in [true, false] {
+            let guard = ninja_at(keys, 0.0, first)
+            assert std.f64.abs(guard.front.y - 273.0) < 0.01
+            assert std.f64.abs(guard.heel.y - 273.0) < 0.01
+            for f in 1i32..12 {
+                let pose = ninja_at(keys, f.to_f64() / 60.0, first)
+                assert apart(guard.front, pose.front) < 0.01
+                assert apart(guard.heel, pose.heel) < 0.01
+            }
+        }
+        let pre = 3359.0 / 60.0
+        assert ninja_at(keys,pre,true).end.x < ninja_at(keys,pre,false).end.x
+        if cinematic {
+            let h = 0.0
+            for f in 3430i32..3468 {
+                let n = ninja_at(keys,f.to_f64()/60.0,false)
+                assert n.front.y >= h
+                h = n.front.y
+            }
+            assert std.f64.abs(ninja_at(keys,59.9,false).end.y - 285.0) < 0.01
+        }
+        let cyan = ninja_at(keys, 3599.0 / 60.0, true)
+        let red = ninja_at(keys, 3599.0 / 60.0, false)
+        if cinematic { assert cyan.head.x > red.head.x }
+        else { assert cyan.head.x < red.head.x }
+    }
+}

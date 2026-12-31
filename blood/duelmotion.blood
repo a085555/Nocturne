@@ -25,7 +25,7 @@ priv struct Ninja {
     hip: Joint, neck: Joint, head: Joint
     grip: Joint, end: Joint, elbow: Joint, fist: Joint, arm: Joint
     front: Joint, knee: Joint, heel: Joint, shin: Joint
-    rotation: f64, facing: f64, facing_x: f64, elevation: f64
+    rotation: f64, facing: f64, facing_x: f64, elevation: f64, gaze: f64, clasp: f64
 }
 priv fn mix_pose(a: Stance, b: Stance, u: f64) -> Stance {
     Stance {
@@ -44,15 +44,39 @@ priv fn somersault(t: f64, start: f64, land: f64) -> f64 {
     if t <= start || t >= land { return 0.0 }
     -6.283185307179586 * ease((t - start) / (land - start))
 }
-priv fn leap_height(t: f64, first: bool) -> f64 {
-    let shared = 296.0 * launch(t, 12.91, 14.81) + 348.0 * launch(t, 54.87, 57.17)
-    if first {
-        shared + 287.0 * launch(t, 8.19, 9.35) + 288.0 * launch(t, 19.62, 20.57) +
-        390.0 * launch(t, 27.27, 28.76) + 281.0 * launch(t, 31.77, 32.93)
-    } else {
-        shared + 279.0 * launch(t, 4.36, 5.54) + 288.0 * launch(t, 5.92, 6.88) +
-        357.0 * launch(t, 35.89, 37.29) + 394.0 * launch(t, 47.55, 49.04)
+// Take-off and landing times are the named beats, including the stagger
+// at the moon. The last exchange spends more samples near the apex.
+priv fn leap_height(keys: [DuelBeat], index: u64, t: f64, first: bool) -> f64 {
+    let i = index
+    while i > 0 {
+        let k = keys[i]
+        if k.cyan == first && k.kind == LAND { return 0.0 }
+        if k.cyan == first && k.kind == TAKEOFF {
+            for j in (i+1)..keys.len() {
+                if keys[j].kind != LAND || keys[j].cyan != first { continue }
+                let end = keys[j].at
+                let f = cue_frame(k)
+                if f >= 3200 {
+                    let apex = 56.0
+                    let u = if t <= apex { 0.5 * sat((t-k.at)/(apex-k.at)) } else { 0.5 + 0.5 * sat((t-apex)/(end-apex)) }
+                    let arc = 4.0 * u * (1.0-u)
+                    if film_score(keys) && t > 56.05 {
+                        // Recoil sends Red down and Cyan over the back shoulder.
+                        // Red descends monotonically to the supporting foot.
+                        let q = sat((t-56.05)/(end-56.05))
+                        if !first { return 346.68 * (1.0 - q) * (1.0 + 0.08*q) }
+                        return 347.0 * arc + 79.0 * launch(t,56.05,end)
+                    }
+                    return 347.0 * arc
+                }
+                let peak = match f { 241 => 295.0, 1141 => 324.0, 1906 => 280.0, _ => 399.0 }
+                return peak * launch(t,k.at,end)
+            }
+        }
+        if t-k.at > 3.8 { break }
+        i -= 1
     }
+    0.0
 }
 // Carry momentum through consecutive strides. Flat intervals, planted feet
 // and direction changes enter and leave at zero speed.
@@ -86,6 +110,65 @@ priv fn root_at(keys: [DuelBeat], i: u64, u: f64, first: bool) -> f64 {
 priv fn stage_joint(hip: Joint, p: Joint, dir: f64, ca: f64, sa: f64) -> Joint {
     joint(hip.x + dir * (ca * p.x - sa * p.y), hip.y + sa * p.x + ca * p.y)
 }
+// Endpoints of a step belong to the boards. A fighter takes weight on
+// the advancing foot before collecting the other one. The leg about to
+// kick folds instead of taking another step. In flight use hip coordinates.
+priv fn boot_offset(k: DuelBeat, first: bool, lead: bool) -> f64 {
+    let action = if first { k.first } else { k.second }
+    if lead {
+        if action is .Point || action is .Sweep { return 140.0 }
+        return if first { 84.0 } else { 107.0 }
+    }
+    if action is .Heel || action is .Chamber || action is .SetKick { return -21.0 }
+    if action is .Point { return -97.0 }
+    if first { -91.0 } else { -111.0 }
+}
+priv fn footstep(a: DuelBeat, b: DuelBeat, u: f64, root: f64, first: bool, lead: bool,
+    facing: f64, p: Stance, tuck: f64) -> Joint {
+    let xa = if first { a.left } else { a.right }
+    let xb = if first { b.left } else { b.right }
+    let x = boot_offset(a, first, lead)
+    let y = boot_offset(b, first, lead)
+    let forward = (xb - xa) * facing >= 0.0
+    let skid = a.kind == SKID && a.cyan == first
+    let span = std.f64.abs(xb - xa)
+    let strides = 1.0 + std.f64.floor(span / 96.0)
+    let phase = if span > 8.0 { sat((root - xa) / (xb - xa)) } else { u }
+    let complete = std.f64.floor(strides * phase)
+    let part = frac(strides * phase)
+    let q = if skid { u } else if forward == lead { sat(part / 0.53) } else { sat((part - 0.53) / 0.47) }
+    let delta = (xb - xa) * facing + y - x
+    let travel = std.f64.abs(delta) / strides
+    let lift = if skid { 0.0 } else { (if first { 40.0 } else { 32.0 }) * sat(travel / 46.0) * square(std.f64.sin(q * 3.14159265359)) }
+    let progress = if skid { phase } else { (complete + ease(q)) / strides }
+    let on_board = x + (xa - root) * facing + delta * progress
+    // During a pivot the foot sweeps around the hip instead of striding
+    // through the entire distance travelled by the opposite heel.
+    let pivot = ease((1.0 - std.f64.abs(facing)) * 5.0)
+    let at = on_board + (x + (y - x) * ease(u) - on_board) * pivot
+    let folded = if lead { 46.0 } else { -110.0 }
+    joint((at - p.shift) * (1.0 - tuck) + folded * tuck, lift * (1.0 - tuck) + (if lead { 113.0 } else { 56.0 }) * tuck)
+}
+
+priv fn clasped(action: DuelMove) -> f64 {
+    match action {
+        .Guard | .Press | .Block | .Brace | .Wall | .Roof | .Salute | .High | .Fend => 1.0,
+        _ => 0.0
+    }
+}
+// Project onto the intersection of the two reach discs. At a depth
+// crossing the projected bones can shorten but never stretch.
+priv fn folded_joint(a: Joint, mid: Joint, b: Joint, span: f64) -> Joint {
+    let m = mid
+    for i in 0i32..3 {
+        let d = apart(a, m)
+        if d > span { m = between(a, m, span / d) }
+        let e = apart(b, m)
+        if e > span { m = between(b, m, span / e) }
+    }
+    m
+}
+
 priv fn ninja_at(keys: [DuelBeat], clock: f64, first: bool) -> Ninja {
     let t = clock - std.f64.floor(clock / DUEL_ROUND) * DUEL_ROUND
     let i: u64 = 0
@@ -96,46 +179,101 @@ priv fn ninja_at(keys: [DuelBeat], clock: f64, first: bool) -> Ninja {
     }
     let a = keys[i]
     let b = keys[i + 1]
-    let u = (t - a.at) / (b.at - a.at)
-    let p = if first { mix_pose(duel_pose(a.first), duel_pose(b.first), ease(u)) } else { mix_pose(duel_pose(a.second), duel_pose(b.second), ease(u)) }
-    let air = leap_height(t, first)
+    let time = action_time(a, b, t)
+    let u = (time - a.at) / (b.at - a.at)
+    // Accelerate into the shared lock. The tips close their last air
+    // gap on the accented sample instead of sliding through early.
+    let approach = if b.kind == CLIMAX { (1.0 - std.f64.sqrt(sat(1.0-u))) * (1.0 - 0.82 * (1.0-u)) } else { u }
+    let from = if first { a.first } else { a.second }
+    let to = if first { b.first } else { b.second }
+    let start = duel_pose(from)
+    let finish = duel_pose(to)
+    let p = mix_pose(start, finish, ease(approach))
+    // Overlapping action, with all channels arriving at the authored pose.
+    let pulse = 4.0 * u * (1.0 - u)
+    let drive = ease(u + pulse * (if first { 0.056 } else { 0.094 }))
+    let hand = ease(approach - pulse * 0.043)
+    let edge = ease(approach - pulse * (if first { 0.061 } else { 0.094 }))
+    p.height = start.height + (finish.height - start.height) * drive
+    p.shift = start.shift + (finish.shift - start.shift) * drive
+    p.reach = start.reach + (finish.reach - start.reach) * hand
+    if to is .Fly { p.reach -= 63.0 * pulse }
+    p.wrist = start.wrist + (finish.wrist - start.wrist) * hand
+    p.blade = start.blade + (finish.blade - start.blade) * edge
+    let clasp = clasped(from) + (clasped(to) - clasped(from)) * hand
+    let air = leap_height(keys,i,time, first)
     let tuck = ease(air / 205.0)
-    let spin = if first { somersault(t, 8.19, 9.35) + somersault(t, 31.77, 32.93) }
-        else { somersault(t, 4.36, 5.54) }
+    let spin = if first { somersault(time, 1906.0/60.0, 1977.0/60.0) }
+        else { somersault(time, 241.0/60.0, 312.0/60.0) }
     let ca = std.f64.cos(spin)
     let sa = std.f64.sin(spin)
     let face = if first { 1.0 } else { -1.0 }
-    let turn = ease((t - 27.84) / 0.47) - ease((t - 48.16) / 0.47)
+    let turn = ease((time - 27.84) / 0.47) - ease((time - 47.96) / 0.57) +
+        (if film_score(keys) { ease((time - 56.29) / 0.61) } else { 0.0 })
     let dir = face * std.f64.cos(3.141592653589793 * turn)
     let root = root_at(keys, i, u, first)
-    let breath = std.f64.sin(duel_phase(t, 37.0) + face * 1.4) * (1.0 - tuck)
-    let height = p.height + breath * 4.0
+    let breath = std.f64.sin(duel_phase(time, 37.0) + face * 1.4) * (1.0 - tuck)
+    let fatigue = ease((time - 24.0) / 26.0) * (1.0 - ease((time - 57.0) / 2.8))
+    let height = p.height + breath * (4.0 + fatigue * (if first { 1.7 } else { 3.1 }))
+    let ankle = footstep(a,b,u,root,first,true,dir,p,tuck)
+    let rear = footstep(a,b,u,root,first,false,dir,p,tuck)
+    if air > 0.0 {
+        // No ground stride while both feet are unloaded. Unfold only
+        // towards a landing pose, with no extra procedural step.
+        let front = boot_offset(a,first,true) + (boot_offset(b,first,true)-boot_offset(a,first,true))*ease(u)
+        let back = boot_offset(a,first,false) + (boot_offset(b,first,false)-boot_offset(a,first,false))*ease(u)
+        ankle = between(joint(front-p.shift,0.0),joint(46.0,113.0),tuck)
+        rear = between(joint(back-p.shift,0.0),joint(-110.0,56.0),tuck)
+        if first && film_score(keys) {
+            let lift = camera_ease(time*60.0,3364.0,3381.0,3397.0,3420.0)
+            rear.y += 96.0*lift
+            ankle.y += 36.0*lift
+        }
+    }
+    let tuck_in = std.num.min(0.0, rear.x + 183.0) + std.num.max(0.0, ankle.x - 184.0)
+    p.shift += tuck_in
+    rear.x -= tuck_in
+    ankle.x -= tuck_in
+    // Settle the pelvis before a reach can pull either leg straight.
+    height = std.num.min(height, rear.y + std.f64.sqrt(std.num.max(1.0, 48390.0 - square(rear.x))))
+    if p.kick == 0.0 {
+        height = std.num.min(height, ankle.y + std.f64.sqrt(std.num.max(1.0, 50170.0 - square(ankle.x))))
+    }
+    rear.y = height - rear.y
+    ankle.y = height - ankle.y
     let hip = joint(root + dir * p.shift, 273.0 - height - air)
     let theta = (p.lean + breath * 1.55) * DUEL_DEG
     let shoulder = joint(104.0 * std.f64.sin(theta), -104.0 * std.f64.cos(theta))
-    let eye = joint(shoulder.x + 10.0 + shoulder.x * 0.23, shoulder.y - 42.0 + shoulder.x * 0.12)
+    let gaze = std.num.clamp((finish.wrist - start.wrist) * 0.04 * pulse, -5.0, 5.0)
+    if first { gaze += 3.9 * camera_ease(time*60.0,3058.0,3073.0,3095.0,3122.0) }
+    // Roll the lead boot onto the toe, then let it drop back onto the plank.
+    if !first { ankle.y -= 13.0 * camera_ease(time*60.0,3086.0,3103.0,3106.0,3116.0) }
+    let eye = joint(shoulder.x + 10.0 + shoulder.x * 0.23, shoulder.y - 42.0 + shoulder.x * 0.12 + gaze * 0.4)
     let grip = joint(shoulder.x + p.reach, shoulder.y + p.wrist + breath * 2.3)
+    // Keep a raised weapon inside the top of the wide composition.
+    // Tuck the sword arm on the way up, preserving the radius of the arc.
+    let projected = hip.y + grip.y + 209.0 * std.f64.sin(DUEL_DEG * p.blade)
+    if spin == 0.0 && projected < -540.0 {
+        grip.y += square(std.num.min(40.0, -540.0 - projected)) / 80.0 + std.num.max(0.0,-580.0-projected)
+    }
+    if from is .Prop {
+        grip.y = 285.0 - hip.y - 209.0 * std.f64.sin(DUEL_DEG * p.blade)
+    }
     let tip = joint(grip.x + 209.0 * std.f64.cos(DUEL_DEG * p.blade), grip.y + 209.0 * std.f64.sin(DUEL_DEG * p.blade))
-    let other = joint(shoulder.x + p.off_x, shoulder.y + p.off_y)
-    // Advance the leading ankle first and lift it, then collect the trailing
-    // foot. At rest both soles are pinned even while the hips shift.
-    let travel = if first { b.left - a.left } else { b.right - a.right }
-    let moving = sat(std.f64.abs(travel) / 87.0) * (1.0 - tuck) * (1.0 - p.kick)
-    let lead = 0.5 + (u - 0.5) * dir * sign(travel).to_f64()
-    let step = moving * 39.0 * square(std.f64.sin(u * 3.141592653589793))
-    let lift_a = moving * 35.0 * square(std.f64.sin(sat(lead / 0.68) * 3.141592653589793))
-    let lift_b = moving * 39.0 * square(std.f64.sin(sat((lead - 0.32) / 0.68) * 3.141592653589793))
-    let ankle = joint(99.0 - p.shift + step - 56.0 * tuck, height - lift_a - 107.0 * tuck)
+    let other = between(joint(shoulder.x + p.off_x, shoulder.y + p.off_y), between(grip,tip,-0.193), clasp)
     if p.kick > 0.0 {
         ankle = between(ankle, joint(82.0, 41.0), ease(p.kick / 0.53))
         ankle = between(ankle, joint(203.0, -82.0), ease((p.kick - 0.53) / 0.47))
     }
-    let rear = joint(-107.0 - p.shift - step - 17.0 * tuck, height - lift_b - 50.0 * tuck)
+    let lift = if from is .Hop { 1.0 } else { 0.0 }
+    let escape = lift + ((if to is .Hop { 1.0 } else { 0.0 }) - lift) * ease(u)
+    ankle.y -= 115.0 * escape
+    ankle.x -= 37.0 * escape
     let zero = joint(0.0, 0.0)
     let bend = hinge(zero, ankle, 112.0, 1.0)
-    let back = hinge(zero, rear, 110.0, 0.82)
+    let back = hinge(zero, rear, 110.0, 1.0)
     let elbow = hinge(shoulder, grip, 73.0, -1.0)
-    let arm = hinge(shoulder, other, 72.0, -std.num.clamp(p.off_x / 64.0, -1.0, 1.0))
+    let arm = hinge(shoulder, other, 72.0, -1.0)
     // At the two crossings, project the distance between the two sides
     // of the body as well as the forward reach. The sword arm opens to
     // the side as the torso turns through the front view.
@@ -147,17 +285,30 @@ priv fn ninja_at(keys: [DuelBeat], clock: f64, first: bool) -> Ninja {
         arm: stage_joint(hip, arm, dir, ca, sa), knee: stage_joint(hip, bend, dir, ca, sa),
         front: stage_joint(hip, ankle, dir, ca, sa), heel: stage_joint(hip, rear, dir, ca, sa),
         shin: stage_joint(hip, back, dir, ca, sa),
-        rotation: spin, facing: face, facing_x: dir, elevation: air
+        rotation: spin, facing: face, facing_x: dir, elevation: air, gaze, clasp
     }
-    pose.grip.x += 85.0 * side
-    pose.end.x += 196.0 * side
-    pose.elbow.x += 69.0 * side
-    pose.arm.x -= 64.0 * side
-    pose.fist.x -= 90.0 * side
-    pose.knee.x += 47.0 * side
-    pose.shin.x -= 48.0 * side
-    pose.heel.x -= 74.0 * side
-    pose.front.x += 72.0 * side
+    // Project limb spans around a vertical axis. Give a foreshortened
+    // arm a little depth without adding length on either side of a hinge.
+    if std.f64.abs(side) > 0.0001 {
+        let spread = 68.0 * side * std.f64.abs(side)
+        let w = spread
+        pose.grip.x += w
+        pose.end.x += w
+        pose.elbow.x += w * 0.5
+        pose.arm.x += spread * (clasp - 0.5)
+        pose.fist.x += spread * (2.0 * clasp - 1.0)
+        pose.knee.x += spread * 0.5
+        pose.shin.x -= spread * 0.5
+        pose.heel.x -= spread
+        pose.front.x += spread
+        pose.elbow = folded_joint(pose.neck, pose.elbow, pose.grip, 73.0)
+        pose.shin = folded_joint(hip, pose.shin, pose.heel, 110.0)
+        pose.knee = folded_joint(hip, pose.knee, pose.front, 112.0)
+    }
+    // In a kneeling stance the rear knee rolls out of the picture
+    // plane when the pad reaches the deck. The boot stays on its board.
+    pose.shin.y = std.num.min(264.0, pose.shin.y)
+    pose.knee.y = std.num.min(264.0, pose.knee.y)
     pose
 }
 

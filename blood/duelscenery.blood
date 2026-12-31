@@ -3,7 +3,7 @@ namespace nocturne
 // A continuous clock drives the valley, independent of every exchange.
 // The moon and distant ridges barely move, the overhanging bough leans
 // with the pointer, and the stage stays fixed under the fighters' feet.
-priv fn duel_sky(g: Brushwork, m: Motion) needs { Art } {
+priv fn duel_sky(g: Brushwork, m: Motion, keys: [DuelBeat], bare: bool) needs { Art } {
     let t = m.time
     let _ = Art.smooth(g.dc, 3)
     // Paint adjacent indigo bands, covering each row just once.
@@ -49,19 +49,25 @@ priv fn duel_sky(g: Brushwork, m: Motion) needs { Art } {
     oval(g, 0xffdeb1, 0.0, -300.0, 130.0, 130.0, 255)
     oval(g, 0xfff6d9, -5.0, -313.0, 115.0, 114.0, 255)
     // Warm seas on cold paper. Leave a thin bright lip around the disc.
+    let seas = save(g)
+    let age = m.time - cue_at(keys, CLIMAX).at
+    if !bare && age >= 0.0 && age < 0.18 {
+        translate(g, 4.0 * std.f64.sin(age * 49.0) * square(1.0 - age / 0.18), 0.0)
+    }
     shape(g, 0xffe3b7, [-97.0, -331.0, -84.0, -378.0, -50.0, -399.0, -36.0, -385.0,
         -46.0, -365.0, -13.0, -350.0, -29.0, -325.0, -67.0, -326.0, -66.0, -295.0])
     oval(g, 0xe49681, 54.0, -353.0, 26.0, 23.0, 88)
     oval(g, 0xd77467, 88.0, -320.0, 14.0, 11.0, 71)
+    restore(g, seas)
     // Parallel wisps move at different speeds across the lower limb.
     for k in 0i32..5 {
         let u = k.to_f64()
         let x = 226.0 * std.f64.sin(duel_phase(t, 1.0) - 1.7 * u) + 80.0
         let y = -278.0 + 35.0 * u + 9.0 * std.f64.cos(duel_phase(t, 2.0) + u)
         let a = 0x64518d
-        oval(g, a, x, y, 311.0, 11.0 + 8.0 * hash(k, 188), 126)
-        oval(g, 0x7c7db4, x + 93.0, y - 10.0, 247.0, 9.0, 92)
-        oval(g, 0xf4bdce, x + 57.0, y - 19.0, 134.0, 4.0, 113)
+        oval(g, a, x, y, 311.0, 11.0 + 8.0 * hash(k, 188), 83)
+        oval(g, 0x7c7db4, x + 93.0, y - 10.0, 247.0, 9.0, 70)
+        oval(g, 0xf4bdce, x + 57.0, y - 19.0, 134.0, 4.0, 86)
     }
     restore(g, sky)
 }
@@ -117,10 +123,12 @@ priv fn duel_temple(g: Brushwork, m: Motion) needs { Art } {
     restore(g, tower)
 }
 
-priv fn duel_valley(g: Brushwork, m: Motion) needs { Art } {
+priv fn duel_valley(g: Brushwork, m: Motion, lens: DuelLens) needs { Art } {
+    let ridge = save(g)
+    set_lens(g,lens,0.56)
     let _ = Art.smooth(g.dc, 3)
-    duel_ridge(g, m, 0, 0x333665)
-    duel_ridge(g, m, 1, 0x1b2142)
+    duel_ridge(g, m, 0, 0x292f59)
+    duel_ridge(g, m, 1, 0x181e3c)
     let _ = Art.smooth(g.dc, 4)
     duel_temple(g, m)
     let _ = Art.smooth(g.dc, 3)
@@ -132,7 +140,11 @@ priv fn duel_valley(g: Brushwork, m: Motion) needs { Art } {
         let a = 100.0 + 61.0 * std.f64.sin(i.to_f64() + duel_phase(m.time, 10.0))
         oval(g, 0xffac6c, x + 26.0 * m.x, y + 14.0 * m.y, 5.0, 5.0, a.to_i32())
     }
-    oval(g, 0x403a7d, 54.0 * std.f64.sin(duel_phase(m.time, 3.0)), 217.0, 622.0, 64.0, 68)
+    oval(g, 0x403a7d, 54.0 * std.f64.sin(duel_phase(m.time, 3.0)), 217.0, 622.0, 64.0, 46)
+    restore(g,ridge)
+}
+
+priv fn duel_river(g: Brushwork, m: Motion) needs { Art } {
     for i in 0i32..10 {
         let k = i.to_f64() / 10.0
         let y = 816.0 - k * 590.0
@@ -185,16 +197,20 @@ priv fn duel_bridge(g: Brushwork) needs { Art } {
     let _ = Art.smooth(g.dc, 4)
 }
 
-priv fn duel_lamp(g: Brushwork, m: Motion, x: f64, y: f64, size: f64) needs { Art } {
+priv fn duel_lamp(g: Brushwork, lamp: DuelLamp, bare: bool) needs { Art } {
+    if lamp.wet >= 0.0 { return }
     let suspension = save(g)
-    translate(g, x, y)
-    let t = m.time + 5.3 * size
-    rotate(g, 4.0 * std.f64.sin(duel_phase(t, 15.0)) + 2.0 * std.f64.sin(duel_phase(t, 29.0)) - 5.0 * m.x)
-    scale(g, size, size)
-    line(g, 0x120816, 7.0, 0.0, -5.0, 0.0, 206.0, 255)
-    let _ = Art.smooth(g.dc, 3)
-    glow(g, 0xff5331, 0.0, 99.0, 118.0, 142.0, (28.0 + 6.0 * std.f64.sin(duel_phase(t, 40.0))).to_i32())
-    let _ = Art.smooth(g.dc, 4)
+    translate(g, lamp.center.x, lamp.center.y)
+    rotate(g, lamp.tilt)
+    scale(g, lamp.size, lamp.size)
+    translate(g, 0.0, -98.0)
+    let cord = if lamp.cut < 0.0 { -5.0 } else { 32.0 }
+    line(g, 0x120816, 7.0, 0.0, cord, 0.0, 206.0, 255)
+    if !bare {
+        let _ = Art.smooth(g.dc, 3)
+        glow(g, 0xff5331, 0.0, 99.0, 118.0, 142.0, (34.0 * lamp.light).to_i32())
+        let _ = Art.smooth(g.dc, 4)
+    }
     oval(g, 0xe9392d, 0.0, 98.0, 35.0, 53.0, 255)
     oval(g, 0xff933a, 0.0, 96.0, 27.0, 50.0, 255)
     oval(g, 0xffdf8b, -7.0, 95.0, 16.0, 46.0, 246)
@@ -221,8 +237,6 @@ priv fn duel_bough(g: Brushwork, m: Motion) needs { Art } {
         628.0, -493.0, 817.0, -366.0])
     curve(g, ink, 11.0, 481.0, -347.0, 403.0, -328.0, 368.0, -275.0, 245.0, -276.0, 255)
     curve(g, ink, 9.0, 366.0, -303.0, 352.0, -278.0, 373.0, -259.0, 299.0, -202.0, 255)
-    duel_lamp(g, m, 709.0, -244.0, 1.0)
-    duel_lamp(g, m, 518.0, -340.0, 0.62)
     // Scatter light and shade across the ends of the flowering spurs.
     for (x, y) in [(319.0f64, -364.0f64), (400.0, -381.0), (486.0, -357.0), (274.0, -282.0),
                     (359.0, -292.0), (318.0, -230.0), (569.0, -226.0), (643.0, -244.0),
@@ -244,9 +258,32 @@ priv fn duel_bough(g: Brushwork, m: Motion) needs { Art } {
     restore(g, trunk)
 }
 
-priv fn duel_scenery(g: Brushwork, m: Motion) needs { Art } {
-    duel_sky(g, m)
-    duel_valley(g, m)
+priv fn duel_scenery(g: Brushwork, m: Motion, keys: [DuelBeat], bare: bool, lens: DuelLens) needs { Art } {
+    let sky = save(g)
+    set_lens(g,lens,0.24)
+    duel_sky(g, m, keys, bare)
+    restore(g,sky)
+    duel_valley(g, m, lens)
+    let river = save(g)
+    set_lens(g,lens,1.0)
+    duel_river(g,m)
+    let right = right_lamp(keys, m)
+    let left = hanging_lamp(m, joint(518.0 + 49.0 * m.x, -340.0 + 34.0 * m.y), 0.62, 0.0)
+    if !bare {
+        lamp_reflection(g, left, m.time)
+        lamp_reflection(g, right, m.time)
+        duel_water(g, keys, m.time)
+        lamp_splash(g, right)
+    }
+    restore(g,river)
+    let near = save(g)
+    set_lens(g,lens,1.18)
     duel_bough(g, m)
+    if right.cut >= 0.0 { lamp_cord(g, m, right.cut) }
+    duel_lamp(g, left, bare)
+    duel_lamp(g, right, bare)
+    restore(g,near)
+    set_lens(g,lens,1.0)
+    // The housing, reflected light and spray are all behind the bridge.
     duel_bridge(g)
 }

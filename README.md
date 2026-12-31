@@ -21,9 +21,9 @@ The gallery and applied wallpaper have separate settings in `Nocturne-Blood.prof
 
 ### Moonlit Duel
 
-Open **Originals → page 2 → Moonlit Duel**. The two fighters trade sides during a minute of swordplay at **1.00×** speed. Watch for the throwing-star deflections and the last aerial clash. The fighters return to their opening guard as the wind keeps moving through the trees.
+Open **Originals → page 2 → Moonlit Duel**. The two fighters trade sides during a minute of swordplay at **1.00×** speed. Watch Red deflect the throwing star into the lantern bracket and lift a boot clear of Cyan’s counter. After the clash against the moon, the fighters land separately and return to guard as the lantern settles.
 
-Move the pointer to shift the view and stir the petals. In the colour picker, choose **Ice** to tint the blue fighter’s highlights. Choose **All** to recolour the full scene. The duel runs locally and needs no video files.
+Move the pointer to shift the view and stir the petals. In the colour picker, choose **Ice** to tint the blue fighter’s highlights. Choose **All** to recolour the full scene. The silent wallpaper runs locally and needs no video files. The [offline renderer](tools/duel/) also supports a separate cinematic ending and optional stereo sound.
 
 ### Workspace controls
 

@@ -1,0 +1,50 @@
+namespace nocturne
+
+// Developer console entry. Windows console output carries only packed BGR0 pixels.
+priv shareable extern service FilmPipe {
+    fn stdout(id: i32) -> u64 = "GetStdHandle"
+    fn send(fd: u64, @ptr data: [u32], len: u32, mut written: u32, overlapped: u64) -> i32 = "WriteFile"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.Unsafe, Art, Assets, Win, FilmPipe, Clock, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 10 { return 2 }
+        let name = args[0]
+        let start = number(args[1], 0, 0, 3599)
+        let frames = number(args[2], 3600, 1, 3600)
+        if start + frames > 3600 { return 2 }
+        let w = number(args[3], 1920, 320, 7680)
+        let h = number(args[4], 1080, 180, 7680)
+        let view = DuelView { cinematic: args[5] == "1", locked: args[6] == "1", bare: args[7] == "1", markers: args[8] == "1" }
+        std.sys.Fs.write_atomic("$name-trace.csv", duel_trace(start, frames, view.cinematic))?
+        if args[9] == "1" { return 0 }
+
+        let _ = Win.dpi(-4)
+        let token: u64 = 0
+        let cfg = GdiInput { version: 1, debug_fn: 0, no_thread: 0, no_codecs: 0 }
+        if Art.start(mut token, cfg, 0) != 0 { return 1 }
+        defer Art.finish(token)
+        let fd = FilmPipe.stdout(-11)
+        if fd == 0 { return 3 }
+        let o = defaults()
+        o.scene = DUEL
+        let buf = frame(library(), w, h, cell(w, h, 65))
+        let m = motion()
+        let hz = frequency()
+        let log = "frame,us\n"
+        for i in start..(start + frames) {
+            m.time = i.to_f64() / 60.0
+            let tick = ticks()
+            fit_artwork(mut buf, o, 1.0)
+            live_duel_view(mut buf.pixels, buf.grid, m, view)
+            let us = ((ticks() - tick).to_f64() * 1000000.0 / hz).to_u64()
+            log.push("$i,$us\n")
+            let written = 0u32
+            let bytes = (w * h * 4).to_u32()
+            if FilmPipe.send(fd, buf.pixels, bytes, mut written, 0) == 0 || written != bytes { return 5 }
+        }
+        std.sys.Fs.write_atomic("$name-paint.csv", log)?
+        0
+    }
+}

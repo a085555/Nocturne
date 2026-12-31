@@ -1,0 +1,111 @@
+namespace nocturne
+
+// The water uses scenery coordinates. The bridge is painted over these
+// bands so the arch and piers occlude the reflection at every camera angle.
+priv fn duel_water(g: Brushwork, keys: [DuelBeat], t: f64) needs { Art } {
+    for first in [true, false] {
+        let n = ninja_at(keys, t, first)
+        let palette = silk(first)
+        for i in 0i32..8 {
+            let p = between(n.grip, n.end, 0.19 + i.to_f64() * 0.113)
+            let phase = duel_phase(t, 7.0) + 37.0 * hash(i, 365)
+            let x = 0.9 * p.x + 24.0 * std.f64.sin(phase)
+            let y = 440.0 + (285.0 - p.y) * 0.112 + 6.0 * std.f64.cos(phase)
+            let light = sat((p.y + 485.0) / 650.0) * (65.0 + 33.0 * std.f64.sin(phase + 1.4))
+            oval(g, palette.dye, x, y, 12.0 + 26.0 * hash(402, i), 3.6, light.to_i32())
+        }
+    }
+    for k in keys {
+        let clash = k.kind == CLIMAX
+        if !clash && (k.kind != LAND || k.clash < 0.83) { continue }
+        let age = t - k.at - (if clash { 0.34 } else { 0.18 })
+        if age < 0.0 || age >= 2.48 { continue }
+        let x = 0.9 * cue_point(keys, k).x
+        for j in 0i32..2 {
+            let u = (age - 0.18 * j.to_f64()) / (if clash { 2.30 } else { 1.59 })
+            if u < 0.0 || u >= 1.0 { continue }
+            let r = 24.0 + (if clash { 524.0 } else { 398.0 }) * (1.0 - square(1.0 - u))
+            let power = (if clash { 189.0 } else { 122.0 }) * ease(u * 11.0) * square(1.0 - u)
+            for i in 0i32..16 {
+                let a = i.to_f64() * 0.39269908 + 0.15 * hash(i, 248)
+                let px = x + r * std.f64.cos(a)
+                let py = 463.0 + 0.105 * r * std.f64.sin(a)
+                let span = 3.0 + 0.115 * r * std.f64.abs(std.f64.sin(a))
+                oval(g, 0x191529, px, py - 3.5, span, 5.0, power.to_i32())
+                oval(g, 0xffd7b6, px, py, span, 3.0, (power * (0.63 + 0.37 * hash(312,i))).to_i32())
+            }
+        }
+    }
+}
+
+// Loose grain and petals share the contact origin. Chips fall quickly;
+// blossoms catch the prevailing leftward wind and turn edge-on in flight.
+priv fn board_debris(g: Brushwork, k: DuelBeat, x: f64, age: f64, film: bool) needs { Art } {
+    let seed = cue_frame(k)
+    for i in 0i32..9 {
+        let petal = i < 4
+        if !petal && k.kind == TAKEOFF { continue }
+        if petal && k.kind == PLANT { continue }
+        let life = (if petal { 0.57 } else { 0.23 }) + 0.21 * hash(i,seed)
+        let u = age / life
+        if u >= 1.0 { continue }
+        let side = 2.0 * hash(seed, i) - 1.0
+        let spin = 19.0 * age + 7.0 * side
+        let px = x + side * (18.0 + age * 193.0) - (if petal { age * age * 140.0 } else { 0.0 })
+        let py = 281.0 - k.clash * age * (life - age) * (if petal { 595.0 } else { 985.0 })
+        let ink = if petal { 0xff97a7 } else if film { 0xe5a364 } else { 0xc5988a }
+        let size = if petal { 12.0 } else if film { 8.0 } else { 4.0 }
+        line(g, ink, 5.0, px, py, px + size * std.f64.cos(spin), py + 6.0 * std.f64.sin(spin),
+             (218.0 * ease(3.0 - 3.0 * u)).to_i32())
+    }
+}
+
+// Fighter coordinates, with the deck at y = 285. Resolve old scars from
+// the score at seek time. Nothing accumulates in memory across cycles.
+priv fn duel_boards(g: Brushwork, keys: [DuelBeat], t: f64, a: Ninja, b: Ninja) needs { Art } {
+    let film = film_score(keys)
+    for i in 0..(keys.len() - 1) {
+        let k = keys[i]
+        if t < k.at { break }
+        let skid = k.kind == SKID
+        if !skid && k.kind != LAND && k.kind != PLANT && k.kind != TAKEOFF { continue }
+        let age = t - k.at
+        let scar = film && (skid || k.kind == PLANT || (k.kind == LAND && k.clash >= 0.90))
+        if age >= 0.8 && !scar { continue }
+        let n = ninja_at(keys, k.at, k.cyan)
+        let x = if k.kind == PLANT { n.end.x } else if k.kind == LAND { n.front.x } else { n.heel.x }
+        let at = if skid {
+            let slide = ninja_at(keys, std.num.min(t, keys[i+1].at), k.cyan)
+            slide.heel.x
+        } else { x }
+        let end = if skid { at } else { x + 39.0 * ease(age * 11.0) }
+        if scar || (skid && age < 0.8) {
+            let fade = if scar { 1.0 } else { ease(4.0 - 5.0 * age) }
+            line(g, 0x321e2d, 8.0, x - 8.0, 305.0, end, 310.0, (251.0 * fade).to_i32())
+            line(g, 0xdc8d61, 4.0, x - 8.0, 309.0, end, 313.0, (147.0 * fade).to_i32())
+            if scar { line(g, 0xcd7748, 4.0, x, 308.0, x - 13.0, 323.0, 159) }
+        }
+        if age >= 0.8 { continue }
+        board_debris(g, k, x, age, film)
+        if k.kind == TAKEOFF { continue }
+        let impulse = k.clash * std.f64.sin(23.0 * age) * square(sat(1.0 - age / 0.55))
+        let bend = 14.0 * impulse
+        if std.f64.abs(bend) > 0.15 {
+            let y = 285.0 + bend
+            let alpha = (248.0 * sat(std.f64.abs(bend) / 4.0)).to_i32()
+            line(g, 0x120e25, 9.0, at - 94.0, 285.0, at + 94.0, 285.0, alpha)
+            curve(g, 0xdca782, 6.0, at - 94.0, 285.0, at - 38.0, y, at + 38.0, y, at + 94.0, 285.0, alpha)
+        }
+    }
+    for first in [true, false] {
+        let palette = silk(first)
+        for u in [0.43f64, 0.91] {
+            let p = if first { between(a.grip,a.end,u) } else { between(b.grip,b.end,u) }
+            let light = square(sat(1.0 - std.f64.abs(285.0 - p.y) / 242.0))
+            if light > 0.01 {
+                oval(g, palette.dye, p.x, 291.0, 116.0, 9.0, (119.0 * light).to_i32())
+                oval(g, palette.light, p.x, 285.0, 47.0, 4.0, (185.0 * light).to_i32())
+            }
+        }
+    }
+}

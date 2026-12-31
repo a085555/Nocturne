@@ -9,7 +9,7 @@ test "Duel timeline runs for one minute with contact on both blades" {
     for beat in score {
         assert beat.at > last
         last = beat.at
-        if beat.clash <= 0.0 { continue }
+        if !metal_cue(beat) { continue }
         contacts += 1
         for cycle in [0.0f64, 60.0, 480.0] {
             let a = ninja_at(score, beat.at + cycle, true)
@@ -20,7 +20,7 @@ test "Duel timeline runs for one minute with contact on both blades" {
             assert apart(p, a.grip) > 25.0 && apart(p, b.grip) > 25.0
         }
     }
-    assert contacts == 27
+    assert contacts == 9
 }
 
 test "Duel vaults clear the opponent and kicks reach the blocking hand" {
@@ -34,7 +34,7 @@ test "Duel vaults clear the opponent and kicks reach the blocking hand" {
             kicks += 1
         }
     }
-    assert kicks == 5
+    assert kicks == 1
     for i in 0i32..3600 {
         let t = i.to_f64() / 60.0
         let a = ninja_at(keys, t, true)

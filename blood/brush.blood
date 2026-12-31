@@ -83,6 +83,9 @@ priv fn curve(g: Brushwork, c: i32, width: f64, x: f64, y: f64, a: f64, b: f64, 
     let _ = Art.curve(g.dc, g.pen, x.to_f32(), y.to_f32(), a.to_f32(), b.to_f32(), u.to_f32(), v.to_f32(), e.to_f32(), f.to_f32())
 }
 priv fn illustrate(scene: i32, m: Motion, w: i32, h: i32, sx: f64, sy: f64) -> Vec<i32> needs { Art } {
+    illustrate_view(scene, m, w, h, sx, sy, wallpaper_view())
+}
+priv fn illustrate_view(scene: i32, m: Motion, w: i32, h: i32, sx: f64, sy: f64, view: DuelView) -> Vec<i32> needs { Art } {
     let wash: Vec<i32> = Vec.filled((w * h).to_u64(), 0)
     let bmp: u64 = 0
     let dc: u64 = 0
@@ -103,7 +106,7 @@ priv fn illustrate(scene: i32, m: Motion, w: i32, h: i32, sx: f64, sy: f64) -> V
     match scene {
         10 => mask(g, m), 11 => sword(g, m), 12 => moon(g, m),
         13 => chakra(g, m), 14 => shrine(g, m),
-        DUEL => moonlit_duel(g, m),
+        DUEL => moonlit_duel(g, m, view),
         _ => anime_extra_art(g, m, scene - 20)
     }
     let _ = Art.dispose_dc(dc)

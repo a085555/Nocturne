@@ -1,0 +1,138 @@
+namespace nocturne
+
+// Branch and lamp use scene coordinates. The star travels in the smaller
+// coordinate system of the bridge, including its vertical deck offset.
+priv fn lamp_hook(m: Motion) -> Joint {
+    joint(709.0 + 49.0 * m.x, -244.0 + 34.0 * m.y)
+}
+priv fn lamp_target(m: Motion) -> Joint {
+    let p = lamp_hook(m)
+    joint(p.x / 0.9, (p.y - 28.5) / 0.9)
+}
+
+@derive(Copy)
+priv struct DuelLamp {
+    center: Joint, tilt: f64, size: f64, light: f64
+    cut: f64, wet: f64
+}
+
+priv fn hanging_lamp(m: Motion, hook: Joint, size: f64, swing: f64) -> DuelLamp {
+    let t = m.time + 5.3 * size
+    let tilt = 4.0 * std.f64.sin(duel_phase(t, 15.0)) + 2.0 * std.f64.sin(duel_phase(t, 29.0)) - 5.0 * m.x + swing
+    let r = 98.0 * size
+    let center = joint(hook.x - r * std.f64.sin(tilt * DUEL_DEG), hook.y + r * std.f64.cos(tilt * DUEL_DEG))
+    DuelLamp { center, tilt, size, light: 0.82 + 0.18 * std.f64.sin(duel_phase(t, 40.0)), cut: -1.0, wet: -1.0 }
+}
+
+// Reconstruct the whole event at the requested instant. No particle or
+// lamp state carries across seeks, speed changes or the wallpaper seam.
+priv fn right_lamp(keys: [DuelBeat], m: Motion) -> DuelLamp {
+    let hit = cue_at(keys,BRACKET)
+    let age = m.time - hit.at
+    let hook = lamp_hook(m)
+    if age < 0.0 { return hanging_lamp(m, hook, 1.0, 0.0) }
+    if !film_score(keys) {
+        let impulse = -45.0 * std.f64.sin(4.4 * age) * std.f64.exp(-0.52 * age) * ease(10.0 - age)
+        return hanging_lamp(m, hook, 1.0, impulse)
+    }
+    let entry = cue_at(keys,WATER)
+    let release = m
+    release.time = hit.at
+    let lamp = hanging_lamp(release, hook, 1.0, 0.0)
+    lamp.cut = age
+    lamp.wet = m.time - entry.at
+    // The wind carries the freed paper housing towards the open arch.
+    // Gravity accelerates its fall. Keep the descending light attached.
+    let u = sat(age / (entry.at - hit.at))
+    let p = lamp.center
+    let target = cue_point(keys, entry)
+    let x = p.x + (target.x * 0.9 - p.x) * u * (0.63 + 0.37 * u)
+    let y = p.y + (target.y * 0.9 + 28.5 - p.y) * square(u)
+    lamp.center = joint(x, y)
+    lamp.tilt += 102.0 * u + 12.0 * std.f64.sin(6.0 * u)
+    lamp.size = 1.0 - 0.31 * ease(u)
+    lamp.light = if lamp.wet >= 0.0 { 0.0 } else { 0.82 + 0.18 * std.f64.sin(duel_phase(m.time + 5.3, 40.0)) }
+    lamp
+}
+
+// The short end remains on the branch after the cord parts.
+priv fn lamp_cord(g: Brushwork, m: Motion, age: f64) needs { Art } {
+    let p = lamp_hook(m)
+    let recoil = 39.0 * std.f64.sin(15.4 * age) * std.f64.exp(-2.1 * age)
+    let x = p.x + recoil - 6.0 * std.f64.sin(duel_phase(m.time, 22.0))
+    let y = p.y + 37.0 - 0.016 * square(recoil)
+    curve(g, 0x170d21, 7.0, p.x, p.y, p.x, p.y+15.0, x+9.0, y-13.0, x, y, 255)
+    line(g, 0xc47959, 5.0, x, y-5.0, x-3.0, y+4.0, 172)
+}
+
+// Broken bands recede towards the centre of the inlet. As the lantern
+// descends its reflected column converges on the water entry point.
+priv fn lamp_reflection(g: Brushwork, lamp: DuelLamp, t: f64) needs { Art } {
+    if lamp.light <= 0.0 { return }
+    let p = lamp.center
+    let depth = 1.0 / (1.0 + 0.0027 * (477.6 - p.y))
+    for i in 0i32..10 {
+        let phase = 1.72 * i.to_f64() + duel_phase(t, 18.0) + lamp.size
+        let band = i.to_f64() - 4.0
+        let x = p.x * depth + 2.2 * band + 13.0 * std.f64.sin(phase)
+        let y = 477.6 + band * 8.3 + 3.1 * std.f64.cos(phase)
+        let strength = lamp.light * lamp.size * (0.71 + 0.29 * std.f64.sin(phase + 1.0))
+        let r = 11.0 + 19.0 * hash(i, 118) + 8.0 * std.f64.cos(phase)
+        oval(g, 0xff6a34, x, y, r, 3.8, (165.0 * strength).to_i32())
+        if i % 3 != 0 { oval(g, 0xffca75, x + 5.0, y, r * 0.53, 2.6, (197.0 * strength).to_i32()) }
+    }
+}
+
+priv fn lamp_splash(g: Brushwork, lamp: DuelLamp) needs { Art } {
+    let t = lamp.wet
+    if t < 0.0 || t > 2.7 { return }
+    let p = lamp.center
+    // A leading wave and two trailing crests spread under the arch.
+    for i in 0i32..3 {
+        let age = t - 0.17 * i.to_f64()
+        if age < 0.0 || age > 2.3 { continue }
+        let r = 15.0 + 186.0 * age
+        let a = (215.0 * square(1.0 - age / 2.3) / (1.0 + 0.37 * i.to_f64())).to_i32()
+        for side in [-1.0f64, 1.0] {
+            let y = p.y + side * r * 0.18
+            curve(g, 0xade6ff, 6.0, p.x-r,p.y, p.x-r,y, p.x+r,y, p.x+r,p.y, a)
+        }
+    }
+    if t >= 0.57 { return }
+    for i in 0i32..17 {
+        let dt = t - 0.059 * hash(i, 144)
+        let life = 0.22 + 0.28 * hash(322, i)
+        if dt < 0.0 || dt >= life { continue }
+        let vx = (hash(122, i) - 0.54) * 443.0
+        let x = p.x + dt * vx
+        let y = p.y + 835.0 * dt * (dt - life)
+        let alpha = (255.0 * ease((life-dt) * 9.0)).to_i32()
+        line(g, 0xebfaff, 8.0, x,y, x+0.032*vx,y+25.0*(2.0*dt-life), alpha)
+    }
+}
+
+test "The bracket hit swings a loop lantern and extinguishes a falling one on water entry" {
+    let film = directed_score(true)
+    let looped = directed_score(false)
+    let m = motion()
+    m.time = 0.0
+    let start = right_lamp(looped,m)
+    let hit = cue_at(film,BRACKET)
+    assert apart(lamp_target(m),cue_point(film,hit)) < 0.001
+    m.time = hit.at + 0.32
+    let swing = right_lamp(looped,m)
+    assert swing.cut < 0.0 && swing.light > 0.0 && std.f64.abs(swing.tilt) > 20.0
+    assert std.f64.abs(apart(swing.center,lamp_hook(m)) - 98.0) < 0.001
+    let drop = right_lamp(film,m)
+    assert drop.cut > 0.0 && drop.center.y > start.center.y && drop.center.x < start.center.x
+    let water = cue_at(film,WATER)
+    m.time = water.at - 1.0/60.0
+    assert right_lamp(film,m).light > 0.0
+    m.time = water.at
+    let wet = right_lamp(film,m)
+    assert wet.wet == 0.0 && wet.light == 0.0 && apart(wet.center,joint(162.0,477.6)) < 0.001
+    m.time = DUEL_ROUND
+    assert right_lamp(film,m).light == 0.0
+    let end = right_lamp(looped,m)
+    assert apart(start.center,end.center) < 0.001 && std.f64.abs(start.light-end.light) < 0.001
+}

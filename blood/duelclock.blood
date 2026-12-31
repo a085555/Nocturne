@@ -1,0 +1,145 @@
+namespace nocturne
+
+@derive(Copy)
+priv struct DuelView { cinematic: bool, locked: bool, bare: bool, markers: bool }
+priv fn wallpaper_view() -> DuelView {
+    DuelView { cinematic: false, locked: false, bare: false, markers: false }
+}
+priv const METAL: i32 = 1
+priv const BIND: i32 = 2
+priv const MISS: i32 = 3
+priv const GRAZE: i32 = 4
+priv const KICK: i32 = 5
+priv const LAND: i32 = 6
+priv const RELEASE: i32 = 7
+priv const DEFLECT: i32 = 8
+priv const BRACKET: i32 = 9
+priv const WATER: i32 = 10
+priv const TAKEOFF: i32 = 11
+priv const SKID: i32 = 12
+priv const PLANT: i32 = 13
+priv const FEINT: i32 = 14
+priv const SHOVE: i32 = 15
+priv const STRAIN: i32 = 16
+priv const CLIMAX: i32 = 17
+
+priv fn cue_name(kind: i32) -> str {
+    match kind {
+        METAL => "parry", BIND => "bind", MISS => "miss", GRAZE => "graze", KICK => "kick",
+        LAND => "land", RELEASE => "throw", DEFLECT => "deflect", BRACKET => "bracket",
+        WATER => "splash", TAKEOFF => "jump", SKID => "skid", PLANT => "wood",
+        FEINT => "feint", SHOVE => "shove", STRAIN => "strain", CLIMAX => "climax", _ => ""
+    }
+}
+priv fn cue_frame(k: DuelBeat) -> i32 { std.f64.round(k.at * 60.0).to_i32() }
+priv fn metal_cue(k: DuelBeat) -> bool { k.kind == METAL || k.kind == BIND || k.kind == CLIMAX }
+priv fn cue_target(k: DuelBeat) -> str {
+    match k.kind {
+        LAND | TAKEOFF | SKID | PLANT => "bridge",
+        RELEASE | DEFLECT => "star", BRACKET => "lantern", WATER => "water",
+        _ => if k.cyan { "red" } else { "cyan" }
+    }
+}
+
+priv fn directed_score(cinematic: bool) -> Vec<DuelBeat> { fight(cinematic) }
+priv fn film_score(keys: [DuelBeat]) -> bool { keys[keys.len()-1].second is .Prop }
+priv fn cue_at(keys: [DuelBeat], kind: i32) -> DuelBeat {
+    for k in keys { if k.kind == kind { return k } }
+    keys[0]
+}
+
+// Only the rig pauses. Recover the spent time gradually before the next key.
+// Frame n is the first held sample. At n + hold the release is under way.
+priv fn action_time(a: DuelBeat, b: DuelBeat, t: f64) -> f64 {
+    if a.hold <= 1 { return t }
+    let pause = (a.hold - 1).to_f64() / 60.0
+    let duration = b.at - a.at
+    let u = sat((t - a.at - pause) / (duration - pause))
+    a.at + u * duration
+}
+priv fn cue_point(keys: [DuelBeat], k: DuelBeat) -> Joint {
+    if k.kind == BRACKET { return lamp_target(motion()) }
+    if k.kind == WATER { return joint(180.0,499.0) }
+    let p = ninja_at(keys, k.at, k.cyan)
+    let q = ninja_at(keys, k.at, !k.cyan)
+    if metal_cue(k) { return blade_contact(p, q) }
+    match k.kind {
+        KICK => p.front, LAND => joint(p.front.x, 284.0), SKID | TAKEOFF => joint(p.heel.x, 284.0),
+        GRAZE | MISS => p.end, RELEASE => p.fist, DEFLECT => between(p.grip, p.end, 0.58),
+        SHOVE => between(p.grip, q.grip, 0.5), STRAIN => p.front, _ => p.end
+    }
+}
+priv fn duel_marks(g: Brushwork, keys: [DuelBeat], t: f64, a: Ninja, b: Ninja) needs { Art } {
+    for p in [a.front, a.heel, b.front, b.heel] { oval(g, 0x20ff35, p.x, p.y, 13.0, 13.0, 255) }
+    for k in keys {
+        if k.kind == 0 || t < k.at || t >= k.at + 0.12 { continue }
+        let p = cue_point(keys, k)
+        line(g, 0xff36f3, 7.0, p.x - 32.0, p.y, p.x + 32.0, p.y, 255)
+        line(g, 0xff36f3, 7.0, p.x, p.y - 32.0, p.x, p.y + 32.0, 255)
+    }
+}
+priv fn joint_log(p: Joint) -> str {
+    let x = std.f64.round(p.x * 100.0).to_i32()
+    let y = std.f64.round(p.y * 100.0).to_i32()
+    ",$x,$y"
+}
+priv fn ninja_log(mut log: str, n: Ninja) {
+    for p in [n.hip,n.neck,n.head,n.grip,n.end,n.front,n.knee,n.heel,n.fist,n.elbow,n.shin] {
+        log.push(joint_log(p))
+    }
+}
+priv fn duel_trace(start: i32, frames: i32, cinematic: bool) -> str {
+    let keys = directed_score(cinematic)
+    let log = "frame,id,kind,actor,target,strength,hold,x,y"
+    for who in ["c","r"] {
+        for name in ["hip","neck","head","grip","tip","front","knee","heel","fist","elbow","shin"] {
+            log.push(",${who}_${name}_x,${who}_${name}_y")
+        }
+    }
+    log.push(",c_turn,r_turn,lamp_x,lamp_y,light,injury,cue_age\n")
+    for index in start..(start + frames) {
+        let t = index.to_f64() / 60.0
+        let row = "$index,,,,,0,0,0,0"
+        for k in keys {
+            if k.kind == 0 || cue_frame(k) != index % 3600 { continue }
+            let name = cue_name(k.kind)
+            let actor = if k.kind == BRACKET { "star" } else if k.kind == WATER { "lantern" } else if k.cyan { "cyan" } else { "red" }
+            let power = std.f64.round(100.0 * k.clash).to_i32()
+            row = "$index,$name-$index,$name,$actor,${cue_target(k)},$power,${k.hold}${joint_log(cue_point(keys,k))}"
+            break
+        }
+        log.push(row)
+        ninja_log(mut log, ninja_at(keys, t, true))
+        ninja_log(mut log, ninja_at(keys, t, false))
+        let turn: i32 = if std.f64.abs(ninja_at(keys,t,true).facing_x) < 0.9999999 { 1 } else { 0 }
+        let m = motion()
+        m.time = t
+        let lamp = right_lamp(keys,m)
+        let light = std.f64.round(100.0*lamp.light).to_i32()
+        let injury: i32 = 0
+        let age: i32 = -1
+        for k in keys {
+            if k.at > t { break }
+            if k.kind == GRAZE { injury = 1 }
+            if k.kind != 0 { age = index - cue_frame(k) }
+        }
+        log.push(",$turn,$turn${joint_log(lamp.center)},$light,$injury,$age\n")
+    }
+    log
+}
+
+test "The duel resolves holds from frame numbers and emits each cue once" {
+    let keys = directed_score(true)
+    for i in 0..(keys.len() - 1) {
+        let k = keys[i]
+        let next = keys[i+1]
+        assert cue_frame(next) > cue_frame(k) + std.num.max(0,k.hold - 1)
+        if k.hold < 2 { continue }
+        let a = ninja_at(keys, k.at, true)
+        for f in 1..k.hold {
+            let b = ninja_at(keys, k.at + f.to_f64()/60.0, true)
+            assert apart(a.end,b.end) < 0.01 && apart(a.head,b.head) < 0.01
+        }
+        assert action_time(k,next,k.at + k.hold.to_f64()/60.0) > k.at
+    }
+}

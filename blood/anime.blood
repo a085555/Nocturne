@@ -19,6 +19,27 @@ priv fn stroke_glyph(p: i32, q: i32, r: i32, s: i32, shade: f64, grain: f64) -> 
     tone(shade, grain)
 }
 
+// The art surface has two samples on each cell axis. Gradients use
+// physical distance, not row/column distance. Keep the contour attached
+// to the lighter side and use the measured Consolas ramp in the interior.
+priv fn duel_ink(p: i32, q: i32, r: i32, s: i32, shade: f64, grain: f64, cw: i32, ch: i32) -> u8 {
+    if shade > 0.22 && shade < 0.70 {
+        let a = (p >> 16) + ((p >> 8) & 255) + (p & 255)
+        let b = (q >> 16) + ((q >> 8) & 255) + (q & 255)
+        let c = (r >> 16) + ((r >> 8) & 255) + (r & 255)
+        let d = (s >> 16) + ((s >> 8) & 255) + (s & 255)
+        let dx = (b + d - a - c) * ch
+        let dy = (c + d - a - b) * cw
+        if absi(dx) + absi(dy) > 525 * cw {
+            if absi(dx) > absi(dy) * 4 { return 124 }
+            if absi(dy) > absi(dx) * 3 { return if dy > 0 { 95 } else { 45 } }
+            return if dx * dy > 0 { 47 } else { 92 }
+        }
+    }
+    let ramp = r".,,::~~;;**vvxxooXX##MM&&@"
+    ramp.byte((sat(shade * 0.93 + grain * 0.125) * (ramp.len() - 1).to_f64()).to_u64())
+}
+
 priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art } {
     let wash = illustrate(scene, m, grid.cols * 2, grid.rows * 2, grid.sx, grid.sy)
     let pad = (grid.height - grid.rows * grid.ch) / 2 * grid.width
@@ -28,7 +49,11 @@ priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art 
 // The backdrop illuminates nearly every glyph. Draw its vectors once,
 // then split the immutable samples into complete output rows.
 priv fn live_duel(mut pixels: [u32], grid: Grid, m: Motion) needs { Art, std.tasks.Tasks } {
-    let wash = illustrate(DUEL, m, grid.cols * 2, grid.rows * 2, grid.sx, grid.sy)
+    live_duel_view(mut pixels, grid, m, wallpaper_view())
+}
+
+priv fn live_duel_view(mut pixels: [u32], grid: Grid, m: Motion, view: DuelView) needs { Art, std.tasks.Tasks } {
+    let wash = illustrate_view(DUEL, m, grid.cols * 2, grid.rows * 2, grid.sx, grid.sy, view)
     let pitch = (grid.width * grid.ch).to_u64()
     let top = ((grid.height - grid.rows * grid.ch) / 2 * grid.width).to_u64()
     let end = top + grid.rows.to_u64() * pitch
@@ -87,7 +112,9 @@ priv fn ink_rows(mut pixels: [u32], grid: Grid, scene: i32, m: Motion, wash: [i3
                 DUEL => blue > 0.46 && green > red * 1.28 && green > blue * 0.72,
                 _ => anime_extra_focus(scene - 20, red, green, blue)
             }
-            let ch = stroke_glyph(p, q, r, s, b, grain)
+            let ch = if scene == DUEL {
+                duel_ink(p, q, r, s, b, grain, grid.cw, grid.ch)
+            } else { stroke_glyph(p, q, r, s, b, grain) }
             if ch == 32 { continue }
             let color = rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b).to_u32()
             let ink = if accented(grid, focus) { colorize(color, grid.tint) } else { color }
