@@ -4,9 +4,9 @@ namespace nocturne
 // buttons that attach real desktops and register a tray icon are excluded.
 priv fn playback_controls(mut app: Studio, lib: Library, preview: Frame, mut view: Viewport, studio: Sheet,
     images: [Sheet]) -> bool needs { Win, Shell, Login, Art, Gdi, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
-    for id in [504i32, 604, 626, 630, 601, 636, 646, 653, 640, 634, 602, 669, 664, 664, 668, 669, 664, 668, 669, 672] {
+    for id in [504i32, 604, 626, 630, 601, 636, 646, 651, 661, 634, 602, 669, 664, 664, 668, 669, 664, 668, 669, 672] {
         let p = centre(hub_rect(app,id))
-        if hit(app,p.x,p.y,25) != id { return false }
+        if hit(app,p.x,p.y,PUBLIC_SCENES) != id { return false }
         let at = p.x.to_u64() | (p.y.to_u64() << 16)
         let _ = Win.post(app.hwnd,513,1,at)
         let _ = Win.post(app.hwnd,514,0,at)
@@ -23,6 +23,7 @@ priv fn playback_controls(mut app: Studio, lib: Library, preview: Frame, mut vie
     let saved = read_playback(app_data(app))
     let ok = app.hub.player.editing == -1 && app.hub.player.layout == 1 && app.edit.changed &&
         saved.mode == 0 && saved.fps == 120 && saved.gaming && saved.list.len() == 4 &&
+        saved.list[2] == DUEL && saved.list[3] == 24 &&
         saved.shuffle && saved.schedule.len() == 3 && saved.schedule[0].minute == 480 && !saved.schedule_on
     app.play = playback()
     app.hub.player = play_ui()
@@ -50,6 +51,35 @@ priv fn playback_slice(f: Frame, r: Rect, b: Screen) -> bool needs { Gdi, Win } 
         }
     }
     true
+}
+
+test "Moonlit Duel is reachable by number, arrows, playlist and schedule" {
+    provide { Win, Shell } {
+        let app = check_studio(box(0, 0, 1024, 720), 96)
+        select_scene(mut app, 19)
+        key(mut app, 54, PUBLIC_SCENES)
+        assert app.state.draft.scene == DUEL && app.edit.tab == 0 && app.edit.page == 1
+        key(mut app, 39, PUBLIC_SCENES)
+        assert app.state.draft.scene == 10
+        key(mut app, 37, PUBLIC_SCENES)
+        assert app.state.draft.scene == DUEL
+        app.hub.page = 5
+        play_action(mut app, 635)
+        assert app.play.list.len() == PUBLIC_SCENES.to_u64() && play_order(app.play, DUEL) == 16
+        assert play_order(app.play, PERSONAL) == 0
+        app.play.interval = 60
+        for id in [686i32, 687] {
+            let p = centre(hub_rect(app, id))
+            assert hub_hit(app, p.x, p.y) == id
+        }
+        play_action(mut app, 602)
+        assert app.hub.player.scene == DUEL
+        play_action(mut app, 667)
+        assert app.hub.player.scene == 19
+        play_action(mut app, 668)
+        play_action(mut app, 669)
+        assert app.play.schedule.len() == 1 && app.play.schedule[0].scene == DUEL
+    }
 }
 
 priv fn playback_surfaces(lib: Library) -> bool needs { Win, Gdi, Art, std.tasks.Tasks } {

@@ -113,7 +113,7 @@ priv fn tip_for(app: Studio, id: i32) -> str {
     if id >= 30 && id <= 36 { return "${swatch_name(id-30)} colours" }
     if id >= 39 && id <= 57 { return colour_tip(id) }
     if id >= 300 && id < 350 { return canvas_tip(id) }
-    if id >= 100 && id < 126 { return "${title(id-100)}   ·   ${hint(id-100)}" }
+    if id >= 100 && id <= 100 + PERSONAL { return "${title(id-100)}   ·   ${hint(id-100)}" }
     match id {
         1 => if app.state.resume { "Hide to the notification area" } else { "Close Nocturne" },
         2 => "Minimise", 29 => if app.ui.maximized { "Restore window" } else { "Maximise" },
@@ -177,7 +177,7 @@ priv fn draw_toolbar(dc: u64, app: Studio) needs { Gdi,Art } {
         let _ = Gdi.restore(dc,saved)
     }
     if app.state.resume {
-        let r = action_rect(app,15,25)
+        let r = action_rect(app,15,PUBLIC_SCENES)
         let fill = wash(app,15,PANEL,HOT)
         panel(dc,r.x,r.y,r.w,r.h,10,fill,fill)
         text_at(dc,centre(r).x,17,13,600,WHITE,"Stop wallpaper",6)
@@ -187,7 +187,7 @@ priv fn draw_toolbar(dc: u64, app: Studio) needs { Gdi,Art } {
     panel(dc,prefs.x,prefs.y,prefs.w,prefs.h,10,base,base)
     text_at(dc,centre(prefs).x,17,13,600,if app.hub.pending.is_empty() { WHITE } else { MINT },"Settings",6)
     for key in [2i32,29,1] {
-        let b = action_rect(app,key,25)
+        let b = action_rect(app,key,PUBLIC_SCENES)
         let fill = wash(app,key,bg,if key == 1 { 0xb12439 } else { HOT })
         panel(dc,b.x,b.y,b.w,b.h,0,fill,fill)
         glyph_icon(dc,if key == 29 && app.ui.maximized { 37 } else { key },centre(b).x,26,0xced0dc)
@@ -200,7 +200,7 @@ priv fn gallery(dc: u64,images: [Sheet],app: Studio) needs { Gdi,Win,Art } {
     let tab = app.edit.tab
     let scenes = images.len().to_i32()
     let labels = ["Originals","Anime","Create","My Creations"]
-    let nums = [15i32,scenes-15,0,app.edit.items.len().to_i32()]
+    let nums = [total_in(0,scenes),total_in(1,scenes),0,app.edit.items.len().to_i32()]
     for id in [13i32,14,17,16] {
         let k = library_tab(id)
         let r = strip_rect(app,id)

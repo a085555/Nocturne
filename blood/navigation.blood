@@ -155,7 +155,7 @@ priv fn keyboard(mut app: Studio,lib: Library,code: u64) needs { Win, Login, She
         if app.edit.picker { colour_focus(mut app,42) }
     } else {
         key(mut app,code,n)
-        if id >= 100 && id < 126 { app.ui.focus = app.state.draft.scene+100 }
+        if id >= 100 && id < 100 + n { app.ui.focus = app.state.draft.scene+100 }
     }
 }
 

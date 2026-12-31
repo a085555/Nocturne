@@ -85,7 +85,7 @@ priv fn select_scene(mut app: Studio, id: i32) {
     app.gaze = motion()
     if id == 9 { app.gaze.time = 0.24 }
     if id == PERSONAL { app.gaze.time = 0.08 }
-    if id == CREATED { app.gaze.time = 0.0 }
+    if id == CREATED || id == DUEL { app.gaze.time = 0.0 }
     app.dirty = true
 }
 
@@ -349,7 +349,7 @@ priv fn key(mut app: Studio, code: u64, scenes: i32) needs { Win } {
         }
     } else if code == 37 || code == 39 {
         let id = app.state.draft.scene
-        let n = if id == CREATED { -1 } else { ordinal(id) + 15 * collection(id) }
+        let n = if id == CREATED { -1 } else { scene_position(id) }
         let next = (n + scenes + (if code == 37 { -1 } else { 1 })) % scenes
         select_scene(mut app, ordered_scene(next))
     }

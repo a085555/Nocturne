@@ -68,7 +68,7 @@ priv fn play_map(app: Studio, r: Rect, k: i32) -> Rect {
 
 // One source for painting, hit-testing, focus traversal and disabled states.
 priv fn play_rect(app: Studio, id: i32, r: Rect) -> Rect {
-    if id < 600 || id > 685 || (app.hub.page != 4 && app.hub.page != 5) { return empty_box() }
+    if id < 600 || id >= 700 || (app.hub.page != 4 && app.hub.page != 5) { return empty_box() }
     let x = r.x
     let y = r.y
     if id <= 602 { return box(x + (id - 600) * 101, y, 94, 35) }
@@ -96,14 +96,14 @@ priv fn play_rect(app: Studio, id: i32, r: Rect) -> Rect {
         if id == 632 || id == 633 { return box(x + 68 + (id - 632) * 126, y + 52, 32, 32) }
         if id == 634 { return box(x + 268, y + 52, 115, 32) }
         if id == 635 { return box(x + 460, y + 52, 130, 32) }
-        if id >= 636 && id <= 660 {
+        if id >= 636 && id < 636 + PUBLIC_SCENES {
             let k = id - 636
             return box(x + k / 9 * 199, y + 100 + (k % 9) * 32, 192, 30)
         }
-        if id == 661 && app.play.list.len() > 1 && app.play.interval > 0 && !app.play.schedule_on {
+        if id == 686 && app.play.list.len() > 1 && app.play.interval > 0 && !app.play.schedule_on {
             return box(x + 333, y + 410, 82, 41)
         }
-        if id == 662 && !app.play.list.is_empty() { return box(x + 425, y + 410, 165, 41) }
+        if id == 687 && !app.play.list.is_empty() { return box(x + 425, y + 410, 165, 41) }
     } else {
         if id >= 663 && id <= 666 {
             return box(x + (id - 663) / 2 * 113 + (id - 663) % 2 * 70, y + 81, 30, 32)
@@ -135,7 +135,7 @@ priv fn play_label(app: Studio, id: i32) -> str {
         let rate = play_rate(id - 620)
         return if rate == 0 { "Automatic frame rate" } else { "Target $rate FPS" }
     }
-    if id >= 636 && id <= 660 {
+    if id >= 636 && id < 636 + PUBLIC_SCENES {
         let scene = ordered_scene(id - 636)
         let name = title(scene)
         return if play_order(app.play, scene) > 0 { "Remove $name from playlist" } else { "Add $name to playlist" }
@@ -155,8 +155,8 @@ priv fn play_label(app: Studio, id: i32) -> str {
         631 => if play_layout(app) == 1 { "Assign to display ${play_monitor(app).id}" } else { "Apply preview" },
         632 => "Shorter interval", 633 => "Longer interval", 634 => "Shuffle playlist",
         635 => if app.play.list.is_empty() { "Select all" } else { "Clear selection" },
-        661 => "Next scene",
-        662 => if app.play.interval > 0 && !app.play.schedule_on { "Stop playlist" } else { "Start playlist" },
+        686 => "Next scene",
+        687 => if app.play.interval > 0 && !app.play.schedule_on { "Stop playlist" } else { "Start playlist" },
         663 => "Previous hour", 664 => "Next hour", 665 => "Earlier minute", 666 => "Later minute",
         667 => "Previous scene", 668 => "Next scene",
         669 => if app.hub.player.editing != app.hub.player.minute && play_pending(app) { "Replace" }
@@ -246,7 +246,7 @@ priv fn play_action(mut app: Studio, id: i32) needs { Win, Shell } {
         app.play.bag = []
     } else if id == 635 {
         if app.play.list.is_empty() {
-            for k in 0i32..25 { app.play.list.push(ordered_scene(k)) }
+            for k in 0i32..PUBLIC_SCENES { app.play.list.push(ordered_scene(k)) }
         } else {
             app.play.list = []
             app.play.interval = 0
@@ -255,12 +255,12 @@ priv fn play_action(mut app: Studio, id: i32) needs { Win, Shell } {
         app.play.dealt = false
         app.play.index = 0
         app.play.elapsed = 0.0
-    } else if id >= 636 && id <= 660 {
+    } else if id >= 636 && id < 636 + PUBLIC_SCENES {
         playlist_toggle(mut app.play, ordered_scene(id - 636))
         if app.play.list.is_empty() { app.play.interval = 0 }
-    } else if id == 661 {
+    } else if id == 686 {
         next_wallpaper(mut app.play)
-    } else if id == 662 {
+    } else if id == 687 {
         if app.play.interval > 0 && !app.play.schedule_on {
             app.play.period = app.play.interval
             app.play.interval = 0
@@ -271,8 +271,9 @@ priv fn play_action(mut app: Studio, id: i32) needs { Win, Shell } {
         return
     } else if id == 667 || id == 668 {
         let s = app.hub.player.scene
-        let k = if s >= PERSONAL { 0 } else { ordinal(s) + collection(s) * 15 }
-        app.hub.player.scene = ordered_scene((k + (if id == 667 { 24 } else { 1 })) % 25)
+        let k = if s >= PERSONAL { 0 } else { scene_position(s) }
+        let step = if id == 667 { PUBLIC_SCENES - 1 } else { 1 }
+        app.hub.player.scene = ordered_scene((k + step) % PUBLIC_SCENES)
         return
     } else if id == 669 {
         let minute = app.hub.player.minute
@@ -426,7 +427,7 @@ priv fn play_playlist(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
     play_switch(dc, app, r, 634, app.play.shuffle)
     play_button(dc, app, 635, play_rect(app, 635, r), play_label(app, 635), false, false)
     let playing = app.play.interval > 0 && !app.play.schedule_on && !app.play.list.is_empty()
-    for k in 0i32..25 {
+    for k in 0i32..PUBLIC_SCENES {
         let scene = ordered_scene(k)
         let id = 636 + k
         let b = play_rect(app, id, r)
@@ -443,8 +444,8 @@ priv fn play_playlist(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
     let status = if playing { "Playing ${title(rotation_scene(app.play))}" }
         else if n == 0 { "Choose scenes in playback order." } else if n == 1 { "1 scene selected" } else { "$n scenes selected" }
     text_at(dc, x, y + 420, 14, 500, if playing { MINT } else { MUTED }, status, 0)
-    if playing && n > 1 { play_button(dc, app, 661, play_rect(app, 661, r), "Next", false, false) }
-    play_button(dc, app, 662, box(x + 425, y + 410, 165, 41), play_label(app, 662), false, !playing)
+    if playing && n > 1 { play_button(dc, app, 686, play_rect(app, 686, r), "Next", false, false) }
+    play_button(dc, app, 687, box(x + 425, y + 410, 165, 41), play_label(app, 687), false, !playing)
 }
 
 priv fn play_schedule(dc: u64, app: Studio, r: Rect) needs { Gdi, Art } {
@@ -554,7 +555,7 @@ test "playback controls fit the content area with unique targets and names" {
     }
     app.hub.page = 5
     assert play_controls_fit(app)
-    for k in 0i32..25 { playlist_toggle(mut app.play, ordered_scene(k)) }
+    for k in 0i32..PUBLIC_SCENES { playlist_toggle(mut app.play, ordered_scene(k)) }
     app.play.interval = 60
     assert play_controls_fit(app)
     app.hub.player.calendar = true

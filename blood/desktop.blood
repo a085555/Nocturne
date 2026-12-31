@@ -115,7 +115,7 @@ priv fn apply(mut d: Desktop, screens: [Screen], o: Options) -> bool needs { Win
             return false
         }
         let gaze = motion()
-        if o.scene == CREATED { gaze.time = 0.0 }
+        if o.scene == CREATED || o.scene == DUEL { gaze.time = 0.0 }
         if o.scene == PERSONAL { gaze.time = 0.08 }
         next.surfaces.push(Surface { hwnd, screen: s, gaze, fresh: true })
     }

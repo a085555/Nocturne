@@ -1,0 +1,274 @@
+namespace nocturne
+
+// One minute at normal playback speed. Both ends share the same planted guard.
+priv const DUEL_ROUND: f64 = 60.0
+// Integer cycles per minute make even a recorded clip join cleanly.
+// The frequencies stay independent of the timing of the sword strokes.
+priv fn duel_phase(t: f64, cycles: f64) -> f64 {
+    t * (6.283185307179586 / DUEL_ROUND) * cycles
+}
+priv const DUEL_DEG: f64 = 0.017453292519943295
+
+priv struct Stance {
+    shift: f64, height: f64, lean: f64
+    reach: f64, wrist: f64, blade: f64
+    off_x: f64, off_y: f64, kick: f64
+}
+priv fn stance(shift: f64, height: f64, lean: f64, reach: f64, wrist: f64, blade: f64, off_x: f64, off_y: f64) -> Stance {
+    Stance { shift, height, lean, reach, wrist, blade, off_x, off_y, kick: 0.0 }
+}
+
+@derive(Copy)
+priv enum DuelMove {
+    Guard, Wait, Coil, Sprint, Wind, Cut, Block, Press, Recoil, Sweep, Turn, Slip, Point, Crouch, Tuck, Fly,
+    Dive, Roof, Draw, Throw, Chamber, Heel, Brace, Rise, Fend, Vault, Stoop, Slice, Retreat, Salute
+}
+
+@derive(Copy)
+priv struct DuelBeat {
+    at: f64, left: f64, right: f64, first: DuelMove, second: DuelMove, clash: f64
+}
+priv fn beat_pose(at: f64, left: f64, right: f64, first: DuelMove, second: DuelMove) -> DuelBeat {
+    DuelBeat { at, left, right, first, second, clash: 0.0 }
+}
+priv fn bind_blades(at: f64, left: f64, right: f64, first: DuelMove, second: DuelMove, clash: f64) -> DuelBeat {
+    DuelBeat { at, left, right, first, second, clash }
+}
+
+priv fn duel_pose(action: DuelMove) -> Stance {
+    // Hip travel and height, spine angle, sword hand relative to shoulder,
+    // blade angle in degrees, then the counterbalancing hand.
+    match action {
+        .Guard => stance(2.0, 164.0, 14.0, 98.0, 55.0, -39.0, 49.0, 39.0),
+        .Wait => stance(-9.0, 172.0, 4.0, 88.0, 84.0, -13.0, 67.0, -21.0),
+        .Coil => stance(-32.0, 108.0, 33.0, -26.0, 55.0, -153.0, 88.0, 34.0),
+        .Sprint => stance(38.0, 116.0, 52.0, -94.0, 52.0, -172.0, 82.0, 25.0),
+        .Wind => stance(1.0, 154.0, 12.0, -27.0, -92.0, -153.0, 111.0, 31.0),
+        .Cut => stance(39.0, 139.0, 28.0, 112.0, 3.0, -34.0, -84.0, 81.0),
+        .Block => stance(-12.0, 151.0, 8.0, 105.0, 61.0, -53.0, 79.0, 72.0),
+        .Press => stance(18.0, 150.0, 19.0, 100.0, 39.0, -44.0, 79.0, 51.0),
+        .Recoil => stance(-29.0, 141.0, -12.0, 66.0, -32.0, -78.0, -58.0, 81.0),
+        .Sweep => stance(51.0, 109.0, 50.0, 113.0, 46.0, 18.0, -114.0, -19.0),
+        .Turn => stance(-12.0, 144.0, 6.0, 111.0, 14.0, 60.0, 60.0, 54.0),
+        .Slip => stance(-18.0, 82.0, 61.0, 56.0, 84.0, 6.0, -124.0, 10.0),
+        .Point => stance(62.0, 143.0, 34.0, 137.0, -28.0, -3.0, -117.0, 46.0),
+        .Crouch => stance(22.0, 91.0, 43.0, 51.0, 119.0, -22.0, -61.0, 105.0),
+        .Tuck => stance(0.0, 143.0, 35.0, 49.0, 85.0, -66.0, 63.0, 41.0),
+        .Fly => stance(0.0, 168.0, 43.0, -69.0, -96.0, -167.0, 110.0, -2.0),
+        .Dive => stance(10.0, 143.0, 38.0, 109.0, 54.0, 34.0, -106.0, 27.0),
+        .Roof => stance(-30.0, 119.0, 0.0, 116.0, -19.0, -63.0, 97.0, -2.0),
+        .Draw => stance(-27.0, 156.0, 0.0, 31.0, 109.0, 23.0, -80.0, -45.0),
+        .Throw => stance(28.0, 131.0, 35.0, -90.0, 83.0, 10.0, 137.0, -20.0),
+        .Chamber => {
+            let p = stance(-18.0, 181.0, -11.0, 21.0, 91.0, -67.0, 61.0, 11.0)
+            p.kick = 0.53
+            p
+        },
+        .Heel => {
+            let p = stance(27.0, 172.0, -28.0, -61.0, 78.0, -148.0, 102.0, -13.0)
+            p.kick = 1.0
+            p
+        },
+        .Brace => stance(-13.0, 155.0, -10.0, 103.0, 8.0, -58.0, 88.0, 24.0),
+        .Rise => stance(37.0, 173.0, 16.0, 110.0, -19.0, -52.0, -85.0, 68.0),
+        .Fend => stance(-5.0, 172.0, -6.0, 94.0, 8.0, -23.0, 73.0, 25.0),
+        .Vault => stance(0.0, 163.0, 14.0, 67.0, 90.0, 16.0, -88.0, -69.0),
+        .Stoop => stance(-26.0, 99.0, 21.0, 51.0, 51.0, -85.0, 94.0, -33.0),
+        .Slice => stance(33.0, 154.0, 31.0, 127.0, 27.0, -2.0, -114.0, -32.0),
+        .Retreat => stance(-48.0, 137.0, -30.0, 85.0, 62.0, -71.0, -78.0, -9.0),
+        .Salute => stance(1.0, 179.0, 1.0, 64.0, 66.0, -88.0, 65.0, 41.0),
+    }
+}
+
+priv fn duel_score() -> Vec<DuelBeat> {
+    [
+        // Draw, opening cut, a low counter and a shoulder-to-shoulder bind.
+        beat_pose(0.0, -427.0, 427.0, .Guard, .Guard),
+        beat_pose(0.53, -427.0, 427.0, .Wait, .Block),
+        beat_pose(1.03, -427.0, 427.0, .Coil, .Guard),
+        beat_pose(1.33, -344.0, 416.0, .Sprint, .Wait),
+        beat_pose(1.54, -206.0, 365.0, .Wind, .Guard),
+        bind_blades(1.72, -159.0, 337.0, .Cut, .Block, 1.0),
+        beat_pose(1.90, -149.0, 345.0, .Cut, .Block),
+        beat_pose(2.19, -149.0, 345.0, .Recoil, .Crouch),
+        bind_blades(2.43, -218.0, 281.0, .Turn, .Sweep, 0.72),
+        beat_pose(2.74, -218.0, 281.0, .Crouch, .Wind),
+        bind_blades(2.95, -236.0, 254.0, .Block, .Cut, 0.9),
+        beat_pose(3.22, -248.0, 243.0, .Press, .Press),
+        beat_pose(3.53, -248.0, 243.0, .Guard, .Recoil),
+        beat_pose(3.84, -183.0, 217.0, .Point, .Slip),
+        beat_pose(4.14, -183.0, 217.0, .Guard, .Crouch),
+        // Back somersault away from the sweep, leap back into a high parry.
+        beat_pose(4.36, -183.0, 217.0, .Wind, .Crouch),
+        beat_pose(4.67, -103.0, 291.0, .Sweep, .Tuck),
+        beat_pose(5.13, -103.0, 466.0, .Crouch, .Tuck),
+        beat_pose(5.54, -80.0, 517.0, .Wait, .Crouch),
+        beat_pose(5.92, -80.0, 517.0, .Guard, .Coil),
+        beat_pose(6.30, -96.0, 374.0, .Roof, .Fly),
+        bind_blades(6.64, -161.0, 275.0, .Roof, .Dive, 1.14),
+        beat_pose(6.88, -191.0, 266.0, .Recoil, .Crouch),
+        beat_pose(7.10, -191.0, 197.0, .Guard, .Chamber),
+        beat_pose(7.38, -130.0, 165.0, .Brace, .Heel),
+        beat_pose(7.59, -228.0, 165.0, .Recoil, .Chamber),
+        beat_pose(7.94, -228.0, 165.0, .Crouch, .Guard),
+        beat_pose(8.19, -228.0, 165.0, .Crouch, .Wind),
+        beat_pose(8.54, -316.0, 97.0, .Tuck, .Point),
+        beat_pose(8.97, -462.0, 97.0, .Tuck, .Guard),
+        beat_pose(9.35, -514.0, 115.0, .Crouch, .Wait),
+        // The second fighter throws a star. The first catches it on the blade.
+        beat_pose(9.91, -514.0, 231.0, .Wait, .Draw),
+        beat_pose(10.25, -514.0, 231.0, .Guard, .Throw),
+        beat_pose(10.72, -514.0, 231.0, .Block, .Throw),
+        beat_pose(11.01, -514.0, 231.0, .Wind, .Wait),
+        beat_pose(11.53, -465.0, 309.0, .Guard, .Guard),
+        beat_pose(12.05, -465.0, 408.0, .Wait, .Guard),
+        // Both spring from the roof. Hang on the contact and land separately.
+        beat_pose(12.55, -465.0, 408.0, .Coil, .Coil),
+        beat_pose(12.91, -404.0, 375.0, .Sprint, .Crouch),
+        beat_pose(13.33, -316.0, 316.0, .Fly, .Wind),
+        beat_pose(13.61, -263.0, 263.0, .Wind, .Roof),
+        bind_blades(13.86, -231.0, 231.0, .Cut, .Block, 1.4),
+        beat_pose(14.04, -237.0, 237.0, .Press, .Press),
+        beat_pose(14.46, -346.0, 323.0, .Recoil, .Recoil),
+        beat_pose(14.81, -391.0, 383.0, .Crouch, .Crouch),
+        beat_pose(15.17, -391.0, 383.0, .Guard, .Coil),
+        // Pursuit to the left, a feint, rising cut and a push off the bind.
+        beat_pose(15.49, -391.0, 247.0, .Guard, .Sprint),
+        beat_pose(15.71, -391.0, 108.0, .Crouch, .Wind),
+        bind_blades(15.91, -408.0, 83.0, .Block, .Cut, 0.84),
+        beat_pose(16.16, -408.0, 83.0, .Crouch, .Recoil),
+        bind_blades(16.36, -351.0, 149.0, .Sweep, .Turn, 0.82),
+        beat_pose(16.58, -351.0, 149.0, .Wind, .Guard),
+        bind_blades(16.78, -298.0, 185.0, .Cut, .Block, 0.95),
+        beat_pose(17.01, -248.0, 226.0, .Press, .Press),
+        beat_pose(17.45, -209.0, 241.0, .Press, .Press),
+        beat_pose(17.74, -209.0, 241.0, .Guard, .Recoil),
+        beat_pose(18.12, -158.0, 211.0, .Slip, .Point),
+        beat_pose(18.46, -158.0, 211.0, .Crouch, .Guard),
+        beat_pose(18.78, -120.0, 211.0, .Chamber, .Guard),
+        beat_pose(19.07, -88.0, 211.0, .Heel, .Brace),
+        beat_pose(19.29, -88.0, 312.0, .Chamber, .Recoil),
+        beat_pose(19.62, -88.0, 312.0, .Coil, .Crouch),
+        beat_pose(19.93, -37.0, 399.0, .Fly, .Roof),
+        bind_blades(20.34, 6.0, 442.0, .Dive, .Roof, 1.19),
+        beat_pose(20.57, 6.0, 466.0, .Crouch, .Block),
+        beat_pose(20.89, 6.0, 466.0, .Recoil, .Wind),
+        bind_blades(21.13, -48.0, 447.0, .Block, .Cut, 0.93),
+        beat_pose(21.46, -111.0, 373.0, .Press, .Press),
+        beat_pose(21.81, -111.0, 373.0, .Wind, .Wind),
+        bind_blades(22.07, -111.0, 373.0, .Cut, .Cut, 1.32),
+        beat_pose(22.37, -232.0, 410.0, .Recoil, .Recoil),
+        beat_pose(22.86, -405.0, 480.0, .Crouch, .Crouch),
+        beat_pose(23.48, -427.0, 427.0, .Guard, .Wait),
+        // A second throwing star, then a vault over a low running cut.
+        beat_pose(24.07, -427.0, 427.0, .Draw, .Wait),
+        beat_pose(24.37, -427.0, 427.0, .Throw, .Guard),
+        beat_pose(24.92, -427.0, 427.0, .Throw, .Block),
+        beat_pose(25.22, -427.0, 427.0, .Wait, .Recoil),
+        beat_pose(25.65, -341.0, 427.0, .Sprint, .Stoop),
+        beat_pose(26.03, -136.0, 363.0, .Wind, .Crouch),
+        bind_blades(26.25, -136.0, 363.0, .Cut, .Block, 1.0),
+        beat_pose(26.52, -154.0, 363.0, .Recoil, .Wind),
+        beat_pose(26.91, -154.0, 263.0, .Slip, .Slice),
+        beat_pose(27.27, -154.0, 263.0, .Crouch, .Coil),
+        beat_pose(27.62, -48.0, 172.0, .Fly, .Sprint),
+        beat_pose(27.97, 98.0, 13.0, .Vault, .Sweep),
+        beat_pose(28.37, 276.0, -195.0, .Tuck, .Slip),
+        beat_pose(28.76, 381.0, -268.0, .Crouch, .Stoop),
+        // Now on opposite sides. A rising parry forces a retreat.
+        beat_pose(29.10, 381.0, -268.0, .Salute, .Guard),
+        beat_pose(29.46, 381.0, -268.0, .Coil, .Wait),
+        beat_pose(29.75, 297.0, -220.0, .Sweep, .Recoil),
+        bind_blades(30.04, 252.0, -230.0, .Rise, .Fend, 0.93),
+        beat_pose(30.35, 252.0, -230.0, .Guard, .Wind),
+        bind_blades(30.56, 309.0, -191.0, .Turn, .Sweep, 0.84),
+        beat_pose(30.91, 309.0, -191.0, .Recoil, .Chamber),
+        beat_pose(31.19, 288.0, -8.0, .Brace, .Heel),
+        beat_pose(31.46, 354.0, -8.0, .Recoil, .Chamber),
+        beat_pose(31.77, 354.0, -8.0, .Crouch, .Wind),
+        beat_pose(32.05, 403.0, 73.0, .Tuck, .Sweep),
+        beat_pose(32.54, 491.0, 73.0, .Tuck, .Wait),
+        beat_pose(32.93, 520.0, 73.0, .Crouch, .Guard),
+        // Counter-charge down the length of the roof.
+        beat_pose(33.31, 520.0, 73.0, .Coil, .Stoop),
+        beat_pose(33.65, 396.0, 27.0, .Slice, .Slip),
+        beat_pose(33.98, 335.0, -143.0, .Wind, .Recoil),
+        bind_blades(34.18, 271.0, -222.0, .Cut, .Block, 1.06),
+        beat_pose(34.41, 202.0, -286.0, .Press, .Press),
+        beat_pose(34.70, 134.0, -341.0, .Crouch, .Guard),
+        bind_blades(34.95, 97.0, -387.0, .Rise, .Fend, 0.82),
+        beat_pose(35.22, 97.0, -387.0, .Wind, .Recoil),
+        beat_pose(35.53, -50.0, -387.0, .Slice, .Retreat),
+        beat_pose(35.89, -50.0, -414.0, .Crouch, .Crouch),
+        // An aerial escape over the blade, followed by a falling strike.
+        beat_pose(36.28, 56.0, -368.0, .Sweep, .Vault),
+        beat_pose(36.64, 89.0, -342.0, .Roof, .Wind),
+        bind_blades(37.01, 139.0, -297.0, .Roof, .Dive, 1.2),
+        beat_pose(37.29, 173.0, -297.0, .Recoil, .Crouch),
+        beat_pose(37.60, 173.0, -297.0, .Chamber, .Wait),
+        beat_pose(37.89, 120.0, -179.0, .Heel, .Brace),
+        beat_pose(38.22, 120.0, -278.0, .Chamber, .Crouch),
+        beat_pose(38.56, 120.0, -310.0, .Wait, .Coil),
+        beat_pose(38.97, 202.0, -384.0, .Guard, .Draw),
+        beat_pose(39.28, 202.0, -384.0, .Guard, .Throw),
+        beat_pose(39.58, 202.0, -384.0, .Block, .Throw),
+        beat_pose(39.86, 202.0, -384.0, .Recoil, .Draw),
+        beat_pose(40.12, 202.0, -384.0, .Guard, .Throw),
+        beat_pose(40.45, 202.0, -384.0, .Block, .Throw),
+        beat_pose(40.79, 202.0, -384.0, .Wind, .Sprint),
+        // Double feint, crossed blades overhead and a sustained blade lock.
+        bind_blades(41.04, 202.0, -275.0, .Cut, .Block, 0.97),
+        beat_pose(41.43, 202.0, -275.0, .Stoop, .Wait),
+        beat_pose(41.84, 202.0, -275.0, .Guard, .Wind),
+        beat_pose(42.10, 202.0, -164.0, .Slip, .Point),
+        beat_pose(42.41, 202.0, -164.0, .Crouch, .Guard),
+        bind_blades(42.71, 202.0, -265.0, .Rise, .Fend, 0.98),
+        beat_pose(43.01, 202.0, -265.0, .Recoil, .Crouch),
+        bind_blades(43.22, 202.0, -283.0, .Turn, .Sweep, 0.79),
+        beat_pose(43.51, 202.0, -283.0, .Wind, .Wind),
+        bind_blades(43.75, 202.0, -283.0, .Cut, .Cut, 1.07),
+        beat_pose(44.09, 181.0, -253.0, .Press, .Press),
+        beat_pose(44.61, 137.0, -282.0, .Press, .Press),
+        beat_pose(45.09, 288.0, -176.0, .Press, .Press),
+        beat_pose(45.39, 288.0, -176.0, .Recoil, .Recoil),
+        bind_blades(45.67, 288.0, -176.0, .Cut, .Cut, 1.22),
+        beat_pose(46.15, 438.0, -329.0, .Crouch, .Crouch),
+        beat_pose(46.64, 438.0, -329.0, .Wait, .Salute),
+        // Reverse the pass, this time the other ninja jumps.
+        beat_pose(47.15, 438.0, -329.0, .Coil, .Guard),
+        beat_pose(47.55, 247.0, -260.0, .Sprint, .Crouch),
+        beat_pose(47.92, 143.0, -201.0, .Slice, .Fly),
+        beat_pose(48.30, -33.0, -15.0, .Sweep, .Vault),
+        beat_pose(48.68, -226.0, 197.0, .Slip, .Tuck),
+        beat_pose(49.04, -356.0, 323.0, .Stoop, .Crouch),
+        beat_pose(49.51, -356.0, 323.0, .Salute, .Wait),
+        // A fast sequence of high and low reversals, then the last jump.
+        beat_pose(49.94, -356.0, 323.0, .Wind, .Coil),
+        bind_blades(50.29, -265.0, 215.0, .Cut, .Block, 0.91),
+        beat_pose(50.53, -265.0, 215.0, .Guard, .Crouch),
+        bind_blades(50.74, -265.0, 215.0, .Fend, .Rise, 0.84),
+        beat_pose(50.98, -265.0, 215.0, .Recoil, .Wind),
+        bind_blades(51.22, -305.0, 181.0, .Block, .Cut, 0.92),
+        beat_pose(51.46, -305.0, 181.0, .Crouch, .Recoil),
+        bind_blades(51.71, -234.0, 249.0, .Sweep, .Turn, 0.76),
+        beat_pose(51.98, -234.0, 249.0, .Wind, .Guard),
+        beat_pose(52.27, -108.0, 249.0, .Slice, .Slip),
+        beat_pose(52.56, -108.0, 249.0, .Crouch, .Chamber),
+        beat_pose(52.81, -108.0, 190.0, .Brace, .Heel),
+        beat_pose(53.09, -254.0, 190.0, .Retreat, .Chamber),
+        beat_pose(53.50, -401.0, 312.0, .Crouch, .Guard),
+        beat_pose(53.98, -401.0, 402.0, .Salute, .Salute),
+        beat_pose(54.54, -401.0, 402.0, .Coil, .Coil),
+        beat_pose(54.87, -383.0, 380.0, .Crouch, .Crouch),
+        beat_pose(55.31, -326.0, 326.0, .Vault, .Fly),
+        beat_pose(55.70, -261.0, 261.0, .Wind, .Wind),
+        bind_blades(56.02, -232.0, 232.0, .Cut, .Cut, 1.56),
+        beat_pose(56.27, -248.0, 248.0, .Press, .Press),
+        beat_pose(56.77, -380.0, 380.0, .Tuck, .Tuck),
+        beat_pose(57.17, -479.0, 479.0, .Crouch, .Crouch),
+        beat_pose(57.63, -479.0, 479.0, .Slip, .Crouch),
+        beat_pose(58.36, -479.0, 479.0, .Wait, .Guard),
+        beat_pose(59.10, -427.0, 427.0, .Salute, .Salute),
+        beat_pose(DUEL_ROUND, -427.0, 427.0, .Guard, .Guard)
+    ]
+}

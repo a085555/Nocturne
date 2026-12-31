@@ -19,7 +19,7 @@ priv fn title(id: i32) -> str {
         14 => "Sakura Shrine",
         15 => "Koi Tide", 16 => "Astrarium", 17 => "Neon Run", 18 => "Solar Forge", 19 => "Boreal Stag",
         20 => "Jade Shinobi", 21 => "Corsair Dawn", 22 => "Kraken Gold", 23 => "Aether Wing", 24 => "Sky Dragon",
-        25 => "The Almighty", _ => "My creation"
+        DUEL => "Moonlit Duel", PERSONAL => "The Almighty", _ => "My creation"
     }
 }
 
@@ -50,23 +50,47 @@ priv fn hint(id: i32) -> str {
         22 => "Disturb the guardian of the treasure.",
         23 => "Bank the armour and fire the thrusters.",
         24 => "Lead a cloud dragon through the stars.",
-        25 => "Draw the gaze of every eye.",
+        DUEL => "Move to stir the petals and shift the view.",
+        PERSONAL => "Draw the gaze of every eye.",
         _ => "Open Create to adjust the image or sample a colour."
     }
 }
 
-// The first 15 IDs stay stable across upgrades. Each tab displays ten cards.
-priv const PERSONAL: i32 = 25
-priv const CREATED: i32 = 26
+// Rendering and thumbnails need contiguous indices. Keep optional personal
+// content last and the imported-media sentinel outside both catalogues.
+priv const DUEL: i32 = 25
+priv const ORIGINALS: i32 = 16
+priv const PERSONAL: i32 = 26
+priv const CREATED: i32 = 27
+priv const PUBLIC_SCENES: i32 = PERSONAL
+
+// Format 3 profiles and .nocturne recipes already reserve 25 for Personal
+// and 26 for creations. New built-ins start at 27 on disk.
+priv fn saved_scene(id: i32) -> i32 {
+    if id == PERSONAL { 25 } else if id == CREATED { 26 } else if id >= 25 { id + 2 } else { id }
+}
+priv fn read_scene(v: str) -> i32 {
+    let id = number(v, -1, -1, PUBLIC_SCENES + 2)
+    if id == 25 { PERSONAL } else if id == 26 { CREATED }
+    else if id < 25 { id } else if id < PUBLIC_SCENES + 2 { id - 2 } else { -1 }
+}
+
 priv fn collection(id: i32) -> i32 {
-    if id == CREATED { 2 } else if id < 10 || (id >= 15 && id < 20) { 0 } else { 1 }
+    if id == CREATED { 2 } else if id < 10 || (id >= 15 && id < 20) || id == DUEL { 0 } else { 1 }
 }
 priv fn ordinal(id: i32) -> i32 {
+    if id == DUEL { return 15 }
+    if id == PERSONAL { return 10 }
     if id < 10 { id } else if id < 15 { id - 10 } else if id < 20 { id - 5 } else { id - 15 }
 }
 priv fn card_id(tab: i32, slot: i32) -> i32 {
-    if tab == 0 { if slot < 10 { slot } else { slot + 5 } }
-    else if slot < 5 { slot + 10 } else { slot + 15 }
+    if tab == 0 { if slot < 10 { slot } else if slot == 15 { DUEL } else { slot + 5 } }
+    else if slot < 5 { slot + 10 } else if slot == 10 { PERSONAL } else { slot + 15 }
 }
-priv fn total_in(tab: i32, scenes: i32) -> i32 { if tab == 0 { 15 } else { scenes - 15 } }
-priv fn ordered_scene(index: i32) -> i32 { if index < 15 { card_id(0, index) } else { card_id(1, index - 15) } }
+priv fn total_in(tab: i32, scenes: i32) -> i32 { if tab == 0 { ORIGINALS } else { scenes - ORIGINALS } }
+priv fn ordered_scene(index: i32) -> i32 {
+    if index < ORIGINALS { card_id(0, index) } else { card_id(1, index - ORIGINALS) }
+}
+priv fn scene_position(id: i32) -> i32 {
+    ordinal(id) + collection(id) * ORIGINALS
+}

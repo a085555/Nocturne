@@ -119,7 +119,7 @@ priv fn action_rect(app: Studio,id: i32,scenes: i32) -> Rect {
         if page_count(app.edit,scenes) > 1 { return strip_rect(app,id) }
         return empty_box()
     }
-    if id >= 100 && id < 126 {
+    if id >= 100 && id <= 100 + PERSONAL {
         let i = id-100
         if i < scenes && collection(i) == app.edit.tab && ordinal(i)/10 == app.edit.page { return card_rect(dock(app), ordinal(i)%10) }
         return empty_box()
@@ -187,6 +187,11 @@ test "gallery layout and ordering keep the optional scene private" {
             assert b.x >= r.x && b.x+b.w <= r.x+r.w && b.y+b.h <= r.y+r.h
         }
     }
-    for i in 0i32..26 { assert card_id(collection(i),ordinal(i)) == i }
-    assert total_in(1,25) == 10 && total_in(1,26) == 11
+    for i in 0i32..(PUBLIC_SCENES + 1) {
+        assert card_id(collection(i),ordinal(i)) == i
+        assert scene_position(ordered_scene(i)) == i
+        assert (ordered_scene(i) == PERSONAL) == (i == PUBLIC_SCENES)
+    }
+    assert total_in(0,PUBLIC_SCENES) == 16 && card_id(0,15) == DUEL
+    assert total_in(1,PUBLIC_SCENES) == 10 && total_in(1,PUBLIC_SCENES + 1) == 11
 }

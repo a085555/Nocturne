@@ -317,8 +317,8 @@ priv fn playback_lines(p: Playback) -> str {
     let text = "Playback.Mode=${p.mode}\nPlayback.FPS=${p.fps}\nPlayback.Gaming=${flag(p.gaming)}\n"
     text.push("Playback.Interval=${p.interval}\nPlayback.Period=${p.period}\nPlayback.Shuffle=${flag(p.shuffle)}\n")
     text.push("Playback.Scheduled=${flag(p.schedule_on)}\n")
-    for scene in p.list { text.push("Playback.Entry=$scene\n") }
-    for item in p.schedule { text.push("Playback.At=${item.minute},${item.scene}\n") }
+    for scene in p.list { text.push("Playback.Entry=${saved_scene(scene)}\n") }
+    for item in p.schedule { text.push("Playback.At=${item.minute},${saved_scene(item.scene)}\n") }
     for o in p.picks { text.push(lines(o, "Playback.Screen.${o.display}.")) }
     text
 }
@@ -341,7 +341,7 @@ priv fn read_playback(data: str) -> Playback {
         else if k == "Playback.Shuffle" { p.shuffle = v == "True" }
         else if k == "Playback.Scheduled" { p.schedule_on = v == "True" }
         else if k == "Playback.Entry" {
-            let id = number(v, -1, -1, PERSONAL + 1)
+            let id = read_scene(v)
             let exists = false
             for scene in p.list { if scene == id { exists = true } }
             if id >= 0 && id <= PERSONAL && !exists { p.list.push(id) }
@@ -349,7 +349,7 @@ priv fn read_playback(data: str) -> Playback {
             let cells = v.split(",")
             if cells.len() == 2 {
                 let at = number(cells[0], -1, -1, 1440)
-                let scene = number(cells[1], -1, -1, PERSONAL + 1)
+                let scene = read_scene(cells[1])
                 if scene >= 0 { schedule_set(mut p, at, scene) }
             }
         } else if k.starts_with("Playback.Screen.") {
@@ -400,7 +400,7 @@ test "playback preserves independent imported creations across displays" {
     assert app.play.picks.len() == 2 && output_options(app, 1).media == 24 && output_options(app, 2).media == 72
     clear_display(mut app.play, 1)
     assert app.play.picks.len() == 1 && output_options(app, 2) == next
-    assert decode(data, 25) == initial()
+    assert decode(data, PUBLIC_SCENES) == initial()
 }
 
 test "playback selection stays ordered, supports midnight and ignores incomplete data" {
@@ -433,6 +433,15 @@ test "playback selection stays ordered, supports midnight and ignores incomplete
     assert saved.schedule == p.schedule && saved.list == p.list
     schedule_set(mut p, 360, -1)
     assert p.schedule.len() == 1 && scheduled_scene(p.schedule, 360) == 4
+}
+
+test "new, private and imported scenes stay distinct across playback modes" {
+    let p = read_playback("Playback.Entry=27\nPlayback.Entry=25\nPlayback.Entry=26\nPlayback.At=60,27\nPlayback.At=180,25\nPlayback.Screen.1.Scene=27\nPlayback.Screen.2.Scene=26\n")
+    assert p.list.len() == 2 && p.list[0] == DUEL && p.list[1] == PERSONAL
+    assert p.schedule.len() == 2 && p.schedule[0].scene == DUEL && p.schedule[1].scene == PERSONAL
+    assert p.picks.len() == 2 && p.picks[0].scene == DUEL && p.picks[1].scene == CREATED
+    let saved = read_playback(playback_lines(p))
+    assert saved.list == p.list && saved.schedule == p.schedule && saved.picks == p.picks
 }
 
 test "playback shuffle covers each cycle and avoids repeating the boundary" {

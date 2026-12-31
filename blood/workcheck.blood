@@ -17,7 +17,7 @@ priv fn check_studio(r: Rect, dpi: i32) -> Studio {
 priv fn check_target(app: Studio, id: i32) -> Rect {
     if id >= 350 && id < 358 { return monitor_rect(app, id - 350) }
     if id >= 300 && id <= 325 { return canvas_option(app, id) }
-    action_rect(app, id, 25)
+    action_rect(app, id, PUBLIC_SCENES)
 }
 
 // Round trip the centre through physical screen coordinates as input does.
@@ -26,7 +26,7 @@ priv fn check_hit(app: Studio, id: i32, mut log: str) -> bool {
     let p = point_for(app, b)
     let x = (p.x - app.bounds.x) * app.ui.w / app.bounds.w
     let y = (p.y - app.bounds.y) * app.ui.h / app.bounds.h
-    let found = hit(app, x, y, 25)
+    let found = hit(app, x, y, PUBLIC_SCENES)
     if found == id && b.w > 0 && b.h > 0 && b.x >= 0 && b.y >= 0 &&
         b.x + b.w <= app.ui.w && b.y + b.h <= app.ui.h { return true }
     log.push("target=$id hit=$found x=$x y=$y\n")
@@ -39,15 +39,15 @@ priv fn check_traversal(mut app: Studio, mut log: str) -> bool {
     let before = app.ui.focus
     defer { app.ui.focus = before }
     app.ui.focus = 0
-    let first = next_focus(app, 25, false)
-    let last = next_focus(app, 25, true)
+    let first = next_focus(app, PUBLIC_SCENES, false)
+    let last = next_focus(app, PUBLIC_SCENES, true)
     let previous = last
     for k in 0i32..64 {
-        let id = next_focus(app, 25, false)
+        let id = next_focus(app, PUBLIC_SCENES, false)
         if id == first && k > 0 { return first == 12 && previous == 1 && last == previous }
         if !check_hit(app, id, mut log) { return false }
         app.ui.focus = id
-        if next_focus(app, 25, true) != previous { return false }
+        if next_focus(app, PUBLIC_SCENES, true) != previous { return false }
         previous = id
     }
     false
@@ -57,11 +57,11 @@ priv fn check_path(mut app: Studio, lib: Library, ids: [i32], mut log: str) -> b
     for id in ids {
         // Never dispatch a hit result. Only send known in-memory actions.
         if !(id == 9 || id == 12 || id == 14 || id == 17 || id == 19 || id == 77 ||
-            id == 316 || id == 325 || id == 352 || (id >= 100 && id < 125)) { return false }
+            id == 316 || id == 325 || id == 352 || (id >= 100 && id < 100 + PUBLIC_SCENES)) { return false }
         if !check_hit(app, id, mut log) { return false }
         let cursor = point_for(app, check_target(app, id))
         click(mut app, lib, id, cursor)
-        if id >= 100 && id < 125 && app.state.draft.scene != id - 100 { return false }
+        if id >= 100 && id < 100 + PUBLIC_SCENES && app.state.draft.scene != id - 100 { return false }
     }
     true
 }
@@ -69,13 +69,13 @@ priv fn check_path(mut app: Studio, lib: Library, ids: [i32], mut log: str) -> b
 priv fn check_inputs(mut app: Studio, lib: Library, scale: i32, mut log: str) -> bool needs { Win, Shell, Login } {
     let w = app.ui.w
     let h = app.ui.h
-    if hit(app, -1, 0, 25) != 0 || hit(app, w, h, 25) != 0 ||
-        hit(app, 1, 1, 25) != 405 || hit(app, w - 1, h - 1, 25) != 410 ||
-        hit(app, rail(app) + 1, TOOLBAR + 12, 25) != 0 { return false }
+    if hit(app, -1, 0, PUBLIC_SCENES) != 0 || hit(app, w, h, PUBLIC_SCENES) != 0 ||
+        hit(app, 1, 1, PUBLIC_SCENES) != 405 || hit(app, w - 1, h - 1, PUBLIC_SCENES) != 410 ||
+        hit(app, rail(app) + 1, TOOLBAR + 12, PUBLIC_SCENES) != 0 { return false }
     let gap = card_rect(dock(app), 0)
-    if hit(app, gap.x + gap.w + 3, gap.y + 10, 25) != 0 { return false }
+    if hit(app, gap.x + gap.w + 3, gap.y + 10, PUBLIC_SCENES) != 0 { return false }
     let centre_pt = centre(preview_rect(app))
-    if hit(app, centre_pt.x, centre_pt.y, 25) != 21 || !check_traversal(mut app, mut log) { return false }
+    if hit(app, centre_pt.x, centre_pt.y, PUBLIC_SCENES) != 21 || !check_traversal(mut app, mut log) { return false }
     let prior = snapshot(app.state)
     let cursor = point_for(app, preview_rect(app))
     click(mut app, lib, 21, cursor)
@@ -91,15 +91,15 @@ priv fn check_inputs(mut app: Studio, lib: Library, scale: i32, mut log: str) ->
         monitor_step(mut app, -1)
         let blocked = centre(sidebar_rect(app, 10))
         return app.ui.menu && app.ui.focus == 352 && app.state.draft.display == 0 &&
-            hit(app, blocked.x, blocked.y, 25) == 0
+            hit(app, blocked.x, blocked.y, PUBLIC_SCENES) == 0
     }
     if scale == 150 {
-        if !check_path(mut app, lib, [19, 117], mut log) || app.edit.page != 1 ||
+        if !check_path(mut app, lib, [19, 100 + DUEL], mut log) || app.edit.page != 1 ||
             !check_traversal(mut app, mut log) { return false }
-        let blank = centre(card_rect(dock(app), 5))
-        app.ui.focus = 116
-        app.ui.focus = next_focus(app, 25, false)
-        return app.ui.focus == 117 && hit(app, blank.x, blank.y, 25) == 0
+        let blank = centre(card_rect(dock(app), 6))
+        app.ui.focus = 119
+        app.ui.focus = next_focus(app, PUBLIC_SCENES, false)
+        return app.ui.focus == 100 + DUEL && hit(app, blank.x, blank.y, PUBLIC_SCENES) == 0
     }
     if scale == 175 {
         if !check_path(mut app, lib, [104, 9, 352], mut log) || app.ui.menu ||
@@ -112,7 +112,7 @@ priv fn check_inputs(mut app: Studio, lib: Library, scale: i32, mut log: str) ->
     if !check_path(mut app, lib, [105, 17], mut log) || app.edit.tab != 3 ||
         !check_traversal(mut app, mut log) { return false }
     app.ui.focus = 16
-    app.ui.focus = next_focus(app, 25, false)
+    app.ui.focus = next_focus(app, PUBLIC_SCENES, false)
     app.ui.focus == 60 && app.edit.items.is_empty() && app.state.draft.scene == 5
 }
 
@@ -149,14 +149,14 @@ priv fn check_surface(lib: Library, images: [Sheet], w: i32, h: i32, scale: i32,
 
 priv fn workspace_check(mut app: Studio, lib: Library, images: [Sheet], mut log: str) -> bool
     needs { Win, Gdi, Art, Shell, Login, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
-    if images.len() < 25 { return false }
+    if images.len() < PUBLIC_SCENES.to_u64() { return false }
     let original = snapshot(app.state)
     let public_lib = Library { points: lib.points.view_of().to_vec(), reel: [],
         font: lib.font.view_of().to_vec(), imports: [] }
     let ok = true
     for (w, h, scale, hover) in [(1024i32, 720i32, 100i32, 12i32), (1232, 844, 125, 351),
         (1440, 840, 150, 118), (1024, 720, 175, 316), (1024, 720, 200, 17)] {
-        if !check_surface(public_lib, images[0..25], w, h, scale, hover, mut log)? {
+        if !check_surface(public_lib, images[0..PUBLIC_SCENES.to_u64()], w, h, scale, hover, mut log)? {
             log.push("failed scale=$scale\n")
             ok = false
         }

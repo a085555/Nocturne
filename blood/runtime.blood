@@ -37,7 +37,7 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
     if exe.len() < 5 { return 2 }
     let probe = mode == "--settings-test"
     let normal = !smoke && !gallery_test
-    let public = count(lib) == 25
+    let public = count(lib) == PUBLIC_SCENES
     let path = profile_name(exe,!public)
     let fresh = normal && file_stamp(path) == 0
     let source = if fresh && public { legacy_name(exe) } else { path.clone() }
@@ -327,7 +327,7 @@ priv fn run(mut lib: Library, sign_in: bool, mode: str, smoke: bool, check_shell
                 let render_end = ticks()
                 wait_frame(timer,deadline,hz)
                 let copy_start = ticks()
-                present(mut app, jobs, view, studio, count(lib) == 26)
+                present(mut app, jobs, view, studio, !public)
                 app.hub.frames += 1
                 app.hub.cost += (render_end - start + (ticks() - copy_start)).to_f64()/hz
                 // The keyed pace resets on entering/leaving media. Keep the

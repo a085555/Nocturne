@@ -1,0 +1,225 @@
+namespace nocturne
+
+@derive(Copy)
+priv struct Silk { dye: i32, light: i32, fold: i32, edge: i32 }
+priv fn silk(first: bool) -> Silk {
+    if first { Silk { dye: 0x15dffa, light: 0xa5fcff, fold: 0x1166ae, edge: 0xdfffff } }
+    else { Silk { dye: 0xff3940, light: 0xff9979, fold: 0xba193d, edge: 0xffefd4 } }
+}
+
+priv fn stroke_joint(g: Brushwork, ink: i32, a: Joint, b: Joint, width: f64, alpha: i32) needs { Art } {
+    line(g, ink, width, a.x, a.y, b.x, b.y, alpha)
+}
+priv fn round_joint(g: Brushwork, ink: i32, p: Joint, width: f64) needs { Art } {
+    oval(g, ink, p.x, p.y, width * 0.5, width * 0.5, 255)
+}
+
+// Two tapered strokes and a round hinge. Wraps sit in the same local frame
+// as the lower limb so they turn on the forearm and shin.
+priv fn limb(g: Brushwork, c: Silk, a: Joint, knee: Joint, b: Joint, width: f64, near: bool) needs { Art } {
+    let rim = if near { c.light } else { c.dye }
+    let core = if near { 0x080e23 } else { 0x17132a }
+    for depth in 0i32..3 {
+        let w = width + (if depth == 0 { 13.0 } else if depth == 1 { 2.0 } else { -14.0 })
+        let col = if depth == 0 { 0x030514 } else if depth == 1 { rim } else { core }
+        stroke_joint(g, col, a, knee, w + 2.0, 255)
+        round_joint(g, col, knee, w + 2.0)
+        stroke_joint(g, col, knee, b, w, 255)
+        round_joint(g, col, b, w)
+    }
+    stroke_joint(g, c.fold, between(knee, b, 0.28), between(knee, b, 0.88), width - 7.0, 248)
+    for band in [0.32f64, 0.57, 0.81] {
+        stroke_joint(g, rim, between(knee, b, band), between(knee, b, band + 0.091), width + 5.0, 247)
+    }
+    if near {
+        round_joint(g, c.fold, knee, width + 7.0)
+        round_joint(g, c.edge, knee, width - 11.0)
+        round_joint(g, 0x101024, knee, width - 22.0)
+    }
+}
+priv fn boot(g: Brushwork, c: Silk, p: Joint, n: Ninja) needs { Art } {
+    let tip = joint(p.x + 26.0 * n.facing_x * std.f64.cos(n.rotation), p.y + 24.0 * std.f64.sin(n.rotation))
+    stroke_joint(g, c.dye, p, tip, 23.0, 255)
+    stroke_joint(g, 0x070819, p, tip, 11.0, 255)
+}
+
+priv fn ribbons(g: Brushwork, c: Silk, n: Ninja, late: Ninja, t: f64) needs { Art } {
+    let p = n.neck
+    let flutter = std.f64.sin(duel_phase(t, 58.0) + n.facing * 1.1)
+    let dx = late.neck.x - p.x
+    let dy = late.neck.y - p.y
+    let wind = n.facing_x + n.facing * 0.49 * (1.0 - square(n.facing_x))
+    for j in 0i32..2 {
+        let side = j.to_f64() * 2.0 - 1.0
+        let x = p.x - wind * (212.0 + 31.0 * side) + dx * 0.62
+        let y = p.y - 37.0 + 40.0 * side + 28.0 * flutter + dy * 0.61
+        let u = p.x - wind * 83.0 + dx * 0.33
+        let v = p.y - 46.0 - 31.0 * std.f64.cos(duel_phase(t, 48.0) + side) + dy * 0.32
+        let a = x + wind * 48.0
+        let b = y + 64.0 * std.f64.sin(duel_phase(t, 49.0) + side)
+        let col = if j == 0 { c.fold } else { c.dye }
+        curve(g, col, 17.0, p.x, p.y, u, v, a, b, x, y, 255)
+        curve(g, c.light, 5.0, p.x, p.y - 7.0, u, v - 7.0, a, b - 7.0, x, y - 7.0, 234)
+        shape(g, col, [x, y - 8.0, x - 37.0 * wind, y + (y - b) * 0.36, x, y + 8.0])
+    }
+}
+priv fn masked_head(g: Brushwork, c: Silk, n: Ninja) needs { Art } {
+    let k = save(g)
+    translate(g, n.head.x, n.head.y)
+    rotate(g, n.rotation * n.facing_x / DUEL_DEG)
+    let dx = n.facing_x
+    oval(g, 0x020412, 0.0, 0.0, 52.0, 52.0, 255)
+    oval(g, c.dye, 0.0, 0.0, 46.0, 46.0, 255)
+    oval(g, c.light, 0.0, -5.0, 44.0, 40.0, 255)
+    oval(g, 0x060819, 0.0, 1.0, 38.0, 39.0, 255)
+    curve(g, c.fold, 9.0, -28.0 * dx, -10.0, -26.0 * dx, -32.0, -17.0 * dx, -33.0, 12.0 * dx, -33.0, 216)
+    line(g, c.dye, 13.0, -43.0, -13.0 - dx * 5.0, 43.0, -13.0 + dx * 5.0, 255)
+    line(g, c.light, 4.0, -40.0, -19.0 - dx * 5.0, 40.0, -19.0 + dx * 5.0, 255)
+    // The crescent clasp and forked gold crest keep the fighters distinct
+    // even with a single-colour palette.
+    if n.facing > 0.0 {
+        oval(g, c.edge, 21.0 * dx, -14.0, 12.0, 13.0, 255)
+        oval(g, c.fold, 26.0 * dx, -19.0, 9.0, 10.0, 255)
+    } else {
+        shape(g, 0xffbe58, [-36.0 * dx, -56.0, 9.0 * dx, -26.0, 38.0 * dx, -56.0,
+            25.0 * dx, -19.0, 10.0 * dx, -9.0, -13.0 * dx, -22.0])
+    }
+    shape(g, c.fold, [-22.0 * dx, 4.0, 21.0 * dx, 12.0, 45.0 * dx, 8.0, 31.0 * dx, 32.0, 8.0 * dx, 39.0])
+    line(g, c.dye, 6.0, -24.0 * dx, 7.0, 14.0 * dx, 27.0, 255)
+    line(g, 0x040617, 19.0, -6.0 * dx, 0.0, 41.0 * dx, 5.0, 255)
+    line(g, c.edge, 12.0, -3.0 * dx, 0.0, 37.0 * dx, 6.0, 255)
+    line(g, c.edge, 8.0, -21.0 * (1.0 - std.f64.abs(dx)), 5.0, 18.0 * dx, 3.0, 255)
+    line(g, c.light, 5.0, 30.0 * dx, 6.0, 69.0 * dx, 4.0, 146)
+    oval(g, c.dye, -41.0 * dx, -12.0, 11.0, 12.0, 255)
+    restore(g, k)
+}
+
+priv fn katana(g: Brushwork, c: Silk, n: Ninja, t: f64) needs { Art } {
+    let a = n.grip
+    let b = n.end
+    let k = save(g)
+    translate(g, a.x, a.y)
+    rotate(g, std.f64.atan2(b.y - a.y, b.x - a.x) / DUEL_DEG)
+    scale(g, std.num.max(0.045, apart(a, b) / 209.0), n.facing)
+    // Tempered steel, polished cutting edge, spine and forged tip.
+    line(g, c.dye, 54.0, 24.0, 2.0, 202.0, 2.0, 53)
+    line(g, c.dye, 35.0, 24.0, 2.0, 202.0, 2.0, 116)
+    if n.facing > 0.0 {
+        shape(g, c.fold, [19.0, -12.0, 126.0, -5.0, 210.0, -3.0, 183.0, 13.0, 108.0, 16.0, 19.0, 11.0])
+        curve(g, c.dye, 12.0, 22.0, -6.0, 91.0, 0.0, 139.0, 6.0, 195.0, 1.0, 255)
+        shape(g, c.edge, [23.0, 2.0, 128.0, 7.0, 209.0, -3.0, 184.0, 10.0, 138.0, 17.0, 23.0, 14.0])
+        shape(g, c.light, [12.0, -42.0, 39.0, -28.0, 52.0, -11.0, 21.0, -18.0, 9.0, 2.0])
+    } else {
+        shape(g, c.dye, [21.0, -18.0, 56.0, -12.0, 51.0, -27.0, 96.0, -9.0, 87.0, -22.0,
+            139.0, -8.0, 211.0, 0.0, 164.0, 16.0, 21.0, 17.0])
+        shape(g, 0xffaf38, [27.0, -12.0, 83.0, 0.0, 78.0, -9.0, 170.0, 1.0, 39.0, 13.0])
+        shape(g, c.edge, [22.0, 6.0, 159.0, 5.0, 211.0, -1.0, 165.0, 16.0, 21.0, 17.0])
+    }
+    // Braided hilt, rim of the guard, ferrule and a moving glint.
+    line(g, 0x090819, 25.0, -66.0, 0.0, 26.0, 0.0, 255)
+    line(g, c.fold, 17.0, -64.0, 0.0, 26.0, 0.0, 255)
+    for i in 0i32..3 {
+        let x = -59.0 + 16.0 * i.to_f64()
+        line(g, c.light, 7.0, x, -9.0, x + 9.0, 9.0, 255)
+    }
+    line(g, 0xffcd73, 11.0, -65.0, -12.0, -65.0, 12.0, 255)
+    oval(g, 0x1c1035, 25.0, 0.0, 14.0, 37.0, 255)
+    oval(g, 0xffcd73, 26.0, 0.0, 8.0, 33.0, 255)
+    let u = frac(t * 53.0 / DUEL_ROUND + n.facing * 0.19)
+    ink_star(g, 42.0 + u * 156.0, 8.0, 26.0 * std.f64.sin(u * 3.141592653589793), 0xffffff)
+    restore(g, k)
+    round_joint(g, c.dye, a, 34.0)
+    round_joint(g, 0x120e25, a, 19.0)
+}
+
+priv fn lamellar(g: Brushwork, c: Silk, n: Ninja) needs { Art } {
+    let state = save(g)
+    translate(g, n.hip.x, n.hip.y)
+    rotate(g, std.f64.atan2(n.neck.x - n.hip.x, n.hip.y - n.neck.y) / DUEL_DEG)
+    let side = n.facing_x
+    // Layered waist flaps, crossing harness and enamel studs.
+    shape(g, c.fold, [-23.0 * side, -11.0, 12.0 * side, -6.0, 33.0 * side, 41.0,
+        -14.0 * side, 24.0, -62.0 * side, 42.0])
+    line(g, c.light, 6.0, -54.0 * side, 36.0, -12.0 * side, 19.0, 250)
+    for i in 0i32..3 {
+        let y = -81.0 + i.to_f64() * 18.0
+        line(g, c.fold, 14.0, -21.0, y, 21.0, y + 6.0, 255)
+        line(g, c.dye, 5.0, -21.0, y + 6.0, 21.0, y + 12.0, 255)
+    }
+    line(g, 0x070b21, 16.0, -22.0 * side, -94.0, 25.0 * side, -23.0, 255)
+    line(g, 0xffce7e, 7.0, -23.0 * side, -94.0, 24.0 * side, -23.0, 255)
+    shape(g, c.light, [-35.0, -111.0, -8.0, -128.0, 29.0, -109.0, 38.0, -84.0, 0.0, -91.0, -43.0, -76.0])
+    line(g, c.fold, 13.0, -33.0, -92.0, 24.0, -104.0, 255)
+    oval(g, 0xffcf81, 11.0 * side, -5.0, 10.0, 10.0, 255)
+    restore(g, state)
+}
+
+priv fn shinobi(g: Brushwork, c: Silk, n: Ninja, late: Ninja, t: f64) needs { Art } {
+    ribbons(g, c, n, late, t)
+    limb(g, c, n.hip, n.shin, n.heel, 28.0, false)
+    boot(g, c, n.heel, n)
+    limb(g, c, n.neck, n.arm, n.fist, 24.0, false)
+    limb(g, c, n.hip, n.knee, n.front, 31.0, true)
+    boot(g, c, n.front, n)
+    stroke_joint(g, 0x020413, n.hip, n.neck, 56.0, 255)
+    stroke_joint(g, c.light, n.hip, n.neck, 45.0, 255)
+    stroke_joint(g, 0x0a0d20, n.hip, n.neck, 31.0, 255)
+    stroke_joint(g, c.dye, n.hip, between(n.hip, n.neck, 0.15), 52.0, 255)
+    stroke_joint(g, c.fold, n.hip, between(n.hip, n.neck, 0.06), 53.0, 255)
+    limb(g, c, n.neck, n.elbow, n.grip, 27.0, true)
+    lamellar(g, c, n)
+    masked_head(g, c, n)
+    katana(g, c, n, t)
+}
+
+// Sample the same path backwards in time, independent of how many frames
+// were presented. A still sword has no sweep, even at low refresh rates.
+priv fn blade_ribbon(g: Brushwork, keys: [DuelBeat], now: f64, first: bool, n: Ninja) needs { Art } {
+    let c = silk(first)
+    let tip = n.end
+    let grip = n.grip
+    for j in 1i32..10 {
+        let past = ninja_at(keys, now - j.to_f64() * 0.016, first)
+        let speed = sat((std.f64.abs(past.end.x - tip.x) + std.f64.abs(past.end.y - tip.y) - 4.0) / 36.0)
+        let fade = speed * square(1.0 - j.to_f64() * 0.1)
+        if fade > 0.004 {
+            let a = between(grip, tip, 0.21)
+            let b = between(past.grip, past.end, 0.21)
+            let pts = [a.x.to_f32(), a.y.to_f32(), tip.x.to_f32(), tip.y.to_f32(),
+                past.end.x.to_f32(), past.end.y.to_f32(), b.x.to_f32(), b.y.to_f32()]
+            let _ = Art.set_fill(g.brush, argb(c.dye, (fade * 194.0).to_i32()))
+            let _ = Art.polygon(g.dc, g.brush, pts, 4, 0)
+            stroke_joint(g, c.light, tip, past.end, 10.0, (fade * 255.0).to_i32())
+            stroke_joint(g, c.dye, between(grip, tip, 0.84), between(past.grip, past.end, 0.84), 6.0, (fade * 236.0).to_i32())
+            blade_cinders(g, past.end, first, j, now, speed)
+        }
+        tip = past.end
+        grip = past.grip
+    }
+}
+
+priv fn duel_shadow(g: Brushwork, n: Ninja) needs { Art } {
+    let fade = 1.0 - sat(n.elevation / 433.0)
+    oval(g, 0x02020e, n.hip.x, 286.0, 159.0, 15.0, (236.0 * fade).to_i32())
+}
+
+priv fn moonlit_duel(g: Brushwork, m: Motion) needs { Art } {
+    let keys = duel_score()
+    let t = m.time - std.f64.floor(m.time / DUEL_ROUND) * DUEL_ROUND
+    let a = ninja_at(keys, t, true)
+    let b = ninja_at(keys, t, false)
+    duel_scenery(g, m)
+    plum_blizzard(g, m)
+    let stage = save(g)
+    // Scale around the bridge deck so feet and landing effects stay planted.
+    translate(g, 0.0, 28.5)
+    scale(g, 0.9, 0.9)
+    duel_shadow(g, a)
+    duel_shadow(g, b)
+    blade_ribbon(g, keys, t, true, a)
+    blade_ribbon(g, keys, t, false, b)
+    shinobi(g, silk(false), b, ninja_at(keys, t - 0.18, false), t)
+    shinobi(g, silk(true), a, ninja_at(keys, t - 0.18, true), t)
+    duel_impacts(g, keys, t)
+    restore(g, stage)
+}

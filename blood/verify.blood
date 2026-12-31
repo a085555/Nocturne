@@ -78,10 +78,38 @@ priv fn verify_preview(mut report: str) -> bool needs { std.tasks.Tasks } {
     true
 }
 
+// Offset the grid in both directions and leave a partial final band.
+// Compare full pixels, including the empty margins left by the live sampler.
+priv fn verify_duel(lib: Library, mut report: str) -> bool needs { Art, std.tasks.Tasks } {
+    let reference = frame(lib, 1371, 773, 7)
+    let live = buffer_job(frame(lib, 1371, 773, 7))
+    let opts = defaults()
+    opts.scene = DUEL
+    let m = motion()
+    m.x = 0.37
+    m.y = -0.21
+    for t in [0.0f64, 1.74, 13.94, 27.97, 48.27, 56.08, 59.99] {
+        m.time = t
+        if t > 10.0 { opts.palette = 4 }
+        if t > 30.0 { opts.target_area = 2 }
+        artwork(mut reference, lib, opts, m, 1.0, 0)
+        m.time += DUEL_ROUND
+        queue(mut live, opts, m, true)
+        render_live(mut live, lib)
+        if reference.pixels != live.frame.pixels || signature(reference.pixels) == 0 {
+            report.push("Moonlit Duel loop or parallel output differs at $t seconds.\n")
+            return false
+        }
+    }
+    report.push("Moonlit Duel repeats after 60 seconds with matching serial and parallel pixels.\n")
+    true
+}
+
 priv fn verify(lib: Library) -> u8 needs { Art, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let report = ""
     let ok = verify_workers(lib, mut report)
     if !verify_preview(mut report) { ok = false }
+    if !verify_duel(lib, mut report) { ok = false }
     for pair in [(800i32, 600i32), (1366, 768), (1920, 1080), (2560, 1440), (3440, 1440),
         (5120, 1440), (1080, 1920), (1440, 2560), (3840, 2160), (7680, 4320)] {
         let (w, h) = pair

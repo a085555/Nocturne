@@ -19,15 +19,40 @@ priv fn stroke_glyph(p: i32, q: i32, r: i32, s: i32, shade: f64, grain: f64) -> 
     tone(shade, grain)
 }
 
+priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art } {
+    let wash = illustrate(scene, m, grid.cols * 2, grid.rows * 2, grid.sx, grid.sy)
+    let pad = (grid.height - grid.rows * grid.ch) / 2 * grid.width
+    ink_rows(mut pixels, grid, scene, m, wash, 0, grid.rows, pad)
+}
+
+// The backdrop illuminates nearly every glyph. Draw its vectors once,
+// then split the immutable samples into complete output rows.
+priv fn live_duel(mut pixels: [u32], grid: Grid, m: Motion) needs { Art, std.tasks.Tasks } {
+    let wash = illustrate(DUEL, m, grid.cols * 2, grid.rows * 2, grid.sx, grid.sy)
+    let pitch = (grid.width * grid.ch).to_u64()
+    let top = ((grid.height - grid.rows * grid.ch) / 2 * grid.width).to_u64()
+    let end = top + grid.rows.to_u64() * pitch
+    for p in 0..top { pixels[p] = 0 }
+    for p in end..pixels.len() { pixels[p] = 0 }
+    let rows = std.num.max(4, (grid.rows.to_u64() + 15) / 16)
+    std.tasks.par_for_chunks_mut(mut pixels[top..end], pitch * rows) { index, mut chunk =>
+        for p in 0..chunk.len() { chunk[p] = 0 }
+        let first = (index * rows).to_i32()
+        let count = (chunk.len() / pitch).to_i32()
+        ink_rows(mut chunk, grid, DUEL, m, wash, first, count, 0)
+    }
+}
+
 // Samples are 24-bit RGB and the grid is bounded by the 4K pixel budget.
 @overflow(wrap)
-priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art } {
+priv fn ink_rows(mut pixels: [u32], grid: Grid, scene: i32, m: Motion, wash: [i32],
+    first: i32, count: i32, pad: i32) {
     let w: i32 = grid.cols * 2
-    let h: i32 = grid.rows * 2
     let orb_y = 49.0 * m.y - 99.0 + 14.0 * std.f64.sin(2.32 * m.time)
     let orb_r2 = square(197.0 + 7.0 * std.f64.sin(3.7 * m.time) + 21.0 * m.activity)
-    let wash = illustrate(scene, m, w, h, grid.sx, grid.sy)
-    for j in 0..grid.rows {
+    let left = (grid.width - grid.cols * grid.cw) / 2
+    for j in first..(first + count) {
+        let dest = pad + (j - first) * grid.ch * grid.width + left
         for i in 0..grid.cols {
             let k: i32 = (j * 2) * w + i * 2
             let p: i32 = wash[k.to_u64()] & 0xffffff
@@ -59,9 +84,14 @@ priv fn anime(mut pixels: [u32], grid: Grid, scene: i32, m: Motion) needs { Art 
                     dx * dx + dy * dy <= orb_r2 && blue > red * 1.1
                 },
                 14 => red > 0.86 && red > 1.3 * green && blue > 1.1 * green && blue > 0.25,
+                DUEL => blue > 0.46 && green > red * 1.28 && green > blue * 0.72,
                 _ => anime_extra_focus(scene - 20, red, green, blue)
             }
-            mark_role(mut pixels, grid, i, j, stroke_glyph(p, q, r, s, b, grain), rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b), ((3.0 + b * 12.0)).to_i32(), focus)
+            let ch = stroke_glyph(p, q, r, s, b, grain)
+            if ch == 32 { continue }
+            let color = rgb(spark * red + 0.05 * b, spark * green + 0.04 * b, spark * blue + 0.04 * b).to_u32()
+            let ink = if accented(grid, focus) { colorize(color, grid.tint) } else { color }
+            stamp_at(mut pixels, grid, (dest + i * grid.cw).to_u64(), ch, ink, (3.0 + b * 12.0).to_u32())
         }
     }
 }

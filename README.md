@@ -4,7 +4,7 @@
 
 **[Download Nocturne-Blood.exe](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe)** · [Release notes](https://github.com/a085555/Nocturne/releases/latest) · [Build from source](#build-from-source)
 
-Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Explore **15 Originals and 10 Anime scenes**, or turn a local photo, GIF or short video into a wallpaper. Follow the cursor with a blinking eye, race down a neon highway or sail past a golden sun.
+Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Explore **16 Originals and 10 Anime scenes**, or turn a local photo, GIF or short video into a wallpaper. Watch two ninjas duel on a moonlit bridge, guide a blinking eye with your cursor or race down a neon highway.
 
 **Blood is the default edition.** It runs as a single portable executable on Windows 10 and 11 x64 with Windows Explorer. No installer or .NET runtime is required.
 
@@ -18,6 +18,12 @@ Nocturne draws animated ASCII wallpapers behind your Windows desktop icons. Expl
 4. Close the gallery to keep the wallpaper running. Click the eye in the notification area to reopen it, or right-click to change scenes, pause, stop or exit.
 
 The gallery and applied wallpaper have separate settings in `Nocturne-Blood.profile.ini` beside the executable. **Exit** keeps the last wallpaper for your next launch. **Stop wallpaper** clears that choice until you apply a scene again.
+
+### Moonlit Duel
+
+Open **Originals → page 2 → Moonlit Duel**. The two fighters trade sides during a minute of swordplay at **1.00×** speed. Watch for the throwing-star deflections and the last aerial clash. The fighters return to their opening guard as the wind keeps moving through the trees.
+
+Move the pointer to shift the view and stir the petals. In the colour picker, choose **Ice** to tint the blue fighter’s highlights. Choose **All** to recolour the full scene. The duel runs locally and needs no video files.
 
 ### Workspace controls
 

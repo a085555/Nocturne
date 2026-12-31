@@ -49,7 +49,7 @@ priv fn durable(path: str, data: str) -> bool needs { std.sys.Fs } fails { std.s
 priv fn valid_snapshot(text: str) -> bool {
     if !text.starts_with("Format=3\n") || !text.ends_with("\n") || !text.contains("\nScene=") ||
         !text.contains("\nPaused=") || !text.contains("\nResume=") { return false }
-    let s = decode(text,25)
+    let s = decode(text,PUBLIC_SCENES)
     let e = editor(text)
     let play = read_playback(text)
     for o in play.picks { if o.scene == CREATED && find_art(e,o.media) < 0 { return false } }

@@ -767,7 +767,7 @@ test "studio controls have matching focus and hit targets at compact and large s
                 let r = fx_rect(app,id)
                 let p = centre(r)
                 assert r.x >= rail(app) && r.y >= TOOLBAR && r.x+r.w <= app.ui.w && r.y+r.h <= app.ui.h
-                assert hit(app,p.x,p.y,25) == id
+                assert hit(app,p.x,p.y,PUBLIC_SCENES) == id
                 assert !accessible_name(app,id).is_empty()
                 for prev in placed {
                     assert prev.x+prev.w <= r.x || prev.y+prev.h <= r.y || r.x+r.w <= prev.x || r.y+r.h <= prev.y
@@ -789,7 +789,7 @@ test "studio brush strokes undo per gesture and refresh a held preview" {
     let r = preview_rect(app)
     let p = centre(r)
     assert preview_options(app).crop.style == -2 && app.state.draft.crop.style >= 0
-    assert hit(app,p.x,p.y,25) == 799
+    assert hit(app,p.x,p.y,PUBLIC_SCENES) == 799
     fx_click(mut app,lib,799,p.x-39,p.y)
     fx_drag(mut app,lib,p.x+39,p.y)
     app.held = 0

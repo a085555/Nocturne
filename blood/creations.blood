@@ -71,7 +71,7 @@ priv fn editor(data: str) -> Editor {
         let o = defaults()
         o.scene = CREATED
         let keys = ["Media", "", "Palette", "RGB", "Region", "Contrast", "Brightness", "Sample", "Effect", "Size", "Speed", "Cursor"]
-        for k in 0..keys.len() { option(mut o, keys[k], cells[k + 1], 25) }
+        for k in 0..keys.len() { option(mut o, keys[k], cells[k + 1], PUBLIC_SCENES) }
         if cells.len() >= 16 { o.crop = read_crop(cells[15]) }
         if cells.len() >= 17 { o.still = number(cells[16], 0, 0, 2047).to_i16() }
         if cells.len() >= 18 { o.fx = read_effects(cells[17]) }
@@ -256,7 +256,7 @@ priv fn finish_removal(mut app: Studio, confirmed: bool) {
     }
     app.edit.items = move items
     app.edit.tab = 3
-    app.edit.page = std.num.min(page, page_count(app.edit, 25) - 1)
+    app.edit.page = std.num.min(page, page_count(app.edit, PUBLIC_SCENES) - 1)
     app.ui.focus = if app.edit.items.is_empty() { 60 } else { 80 }
     feedback(mut app, "Creation removed. Original file kept.")
     app.edit.changed = true
@@ -340,7 +340,7 @@ test "motion settings and painted layers round trip in recipes without changing 
     state.draft = image.opts
     state.applied = image.opts
     state.resume = true
-    assert decode(encode(state), 25) == state
+    assert decode(encode(state), PUBLIC_SCENES) == state
     assert read_paint("0001").is_empty()
     assert read_paint("${paint_line(image.mask)}0000").is_empty()
 }

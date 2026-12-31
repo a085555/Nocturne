@@ -1,0 +1,61 @@
+namespace nocturne
+
+test "Duel timeline runs for one minute with contact on both blades" {
+    let score = duel_score()
+    assert score[0].at == 0.0
+    assert score[score.len() - 1].at == 60.0
+    let last = -1.0
+    let contacts: i32 = 0
+    for beat in score {
+        assert beat.at > last
+        last = beat.at
+        if beat.clash <= 0.0 { continue }
+        contacts += 1
+        for cycle in [0.0f64, 60.0, 480.0] {
+            let a = ninja_at(score, beat.at + cycle, true)
+            let b = ninja_at(score, beat.at + cycle, false)
+            let p = blade_contact(a, b)
+            let gap = apart(p, b.grip) + apart(p, b.end) - apart(b.grip, b.end)
+            assert gap < 0.1
+            assert apart(p, a.grip) > 25.0 && apart(p, b.grip) > 25.0
+        }
+    }
+    assert contacts == 27
+}
+
+test "Duel vaults clear the opponent and kicks reach the blocking hand" {
+    let keys = duel_score()
+    let kicks: i32 = 0
+    for k in keys {
+        if k.first is .Heel || k.second is .Heel {
+            let a = ninja_at(keys, k.at, k.first is .Heel)
+            let b = ninja_at(keys, k.at, k.second is .Heel)
+            assert apart(a.front, b.grip) < 20.0
+            kicks += 1
+        }
+    }
+    assert kicks == 5
+    for i in 0i32..3600 {
+        let t = i.to_f64() / 60.0
+        let a = ninja_at(keys, t, true)
+        let b = ninja_at(keys, t, false)
+        assert apart(a.head, b.head) > 103.0
+        if std.f64.abs(a.hip.x - b.hip.x) < 120.0 {
+            assert std.f64.abs(a.hip.y - b.hip.y) > 270.0
+        }
+    }
+}
+
+test "Duel crosses the minute without a jump in pose or a reset of breathing" {
+    let score = duel_score()
+    for first in [true, false] {
+        for t in [0.0f64, 60.0, 120.0, 3600.0] {
+            let prev = ninja_at(score, t - 1.0 / 60.0, first)
+            let n = ninja_at(score, t, first)
+            let next = ninja_at(score, t + 1.0 / 60.0, first)
+            assert apart(n.head, prev.head) < 1.0 && apart(n.head, next.head) < 1.0
+            assert apart(n.end, prev.end) < 2.0 && apart(n.end, next.end) < 2.0
+            assert apart(prev.front, next.front) < 0.01 && apart(prev.heel, next.heel) < 0.01
+        }
+    }
+}

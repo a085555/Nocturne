@@ -102,7 +102,9 @@ priv fn illustrate(scene: i32, m: Motion, w: i32, h: i32, sx: f64, sy: f64) -> V
     scale(g, 0.004 / sx, 0.004 / sy)
     match scene {
         10 => mask(g, m), 11 => sword(g, m), 12 => moon(g, m),
-        13 => chakra(g, m), 14 => shrine(g, m), _ => anime_extra_art(g, m, scene - 20)
+        13 => chakra(g, m), 14 => shrine(g, m),
+        DUEL => moonlit_duel(g, m),
+        _ => anime_extra_art(g, m, scene - 20)
     }
     let _ = Art.dispose_dc(dc)
     let _ = Art.dispose_pen(pen)

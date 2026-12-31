@@ -9,20 +9,20 @@ test "gallery package export stays reachable and separate from PNG and paging" {
         defer std.sync.Channel.release(move requests)
         for width in [1024i32, 1232, 1536] {
             let app = check_studio(box(0, 0, width, 720), 96)
-            let r = action_rect(app, 79, 25)
+            let r = action_rect(app, 79, PUBLIC_SCENES)
             let create = strip_rect(app, 16)
             assert r.w >= 100 && r.x > create.x + create.w && r.x + r.w < strip_rect(app, 18).x
-            assert checked_hit(app, 79, 25) == 79 && !tip_for(app, 79).is_empty()
+            assert checked_hit(app, 79, PUBLIC_SCENES) == 79 && !tip_for(app, 79).is_empty()
             let p = point_for(app, r)
             click(mut app, lib, 79, p)
             assert app.edit.loading && !app.edit.exporting && app.edit.pending == -3
-            assert action_rect(app, 79, 25).w == 0 && queue_file(requests, app)
+            assert action_rect(app, 79, PUBLIC_SCENES).w == 0 && queue_file(requests, app)
             let .Ok(op) = requests.try_recv() else { assert false
                 return }
             assert op.output.is_none() && op.package.is_some() && op.path.is_empty()
             app.edit.loading = false
             app.state.draft.scene = PERSONAL
-            assert action_rect(app, 79, 26).w == 0 && !queue_file(requests, app)
+            assert action_rect(app, 79, PUBLIC_SCENES + 1).w == 0 && !queue_file(requests, app)
         }
     }
 }

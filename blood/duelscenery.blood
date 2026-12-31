@@ -1,0 +1,252 @@
+namespace nocturne
+
+// A continuous clock drives the valley, independent of every exchange.
+// The moon and distant ridges barely move, the overhanging bough leans
+// with the pointer, and the stage stays fixed under the fighters' feet.
+priv fn duel_sky(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    let _ = Art.smooth(g.dc, 3)
+    // Paint adjacent indigo bands, covering each row just once.
+    for i in 0i32..30 {
+        let u = i.to_f64() / 30.0
+        let k = 0.5 - 0.5 * std.f64.cos(3.14159265359 * u)
+        let col = rgb(0.014 + 0.33 * k, 0.015 + 0.365 * k, 0.092 + 0.542 * k)
+        let y = -710.0 + 28.0 * i.to_f64()
+        line(g, col, 29.0, -2430.0, y, 2430.0, y, 255)
+    }
+    // The upper reaches are visible on rotated displays.
+    for i in 0i32..9 {
+        let y = -751.0 - 56.0 * i.to_f64()
+        line(g, 0x04051a, 57.0, -2430.0, y, 2430.0, y, 235 - i * 26)
+    }
+    let _ = Art.smooth(g.dc, 4)
+    let sky = save(g)
+    translate(g, 8.0 * m.x, 5.0 * m.y)
+    for i in 0i32..56 {
+        let x = (hash(713, i) - 0.5) * 2570.0
+        let y = -90.0 - 1250.0 * square(hash(125, i))
+        let strength = 0.58 + 0.32 * std.f64.sin(duel_phase(t, 15.0) + i.to_f64())
+        let r = 1.7 + hash(i, 198) * 2.3
+        if x * x + square(y + 303.0) > 28900.0 {
+            oval(g, 0xc9dafa, x, y, r, r, (222.0 * strength).to_i32())
+        }
+    }
+
+    for i in 0i32..23 {
+        let x = 1490.0 * (hash(i, 102) - 0.5)
+        let y = -640.0 - 774.0 * hash(951, i)
+        let r = 3.3 + 2.4 * hash(128, i)
+        let a = 126.0 + 84.0 * std.f64.sin(i.to_f64() - duel_phase(t, 12.0))
+        oval(g, 0xb4bdf0, x, y, r, r, a.to_i32())
+    }
+    let _ = Art.smooth(g.dc, 3)
+    for band in 0i32..4 {
+        let r = 231.0 - 25.0 * band.to_f64()
+        oval(g, 0xffbdab, 0.0, -300.0, r, r, 12 + 12 * band)
+    }
+    let _ = Art.smooth(g.dc, 4)
+    oval(g, 0xffc193, 0.0, -300.0, 143.0, 143.0, 68)
+    oval(g, 0xffdeb1, 0.0, -300.0, 130.0, 130.0, 255)
+    oval(g, 0xfff6d9, -5.0, -313.0, 115.0, 114.0, 255)
+    // Warm seas on cold paper. Leave a thin bright lip around the disc.
+    shape(g, 0xffe3b7, [-97.0, -331.0, -84.0, -378.0, -50.0, -399.0, -36.0, -385.0,
+        -46.0, -365.0, -13.0, -350.0, -29.0, -325.0, -67.0, -326.0, -66.0, -295.0])
+    oval(g, 0xe49681, 54.0, -353.0, 26.0, 23.0, 88)
+    oval(g, 0xd77467, 88.0, -320.0, 14.0, 11.0, 71)
+    // Parallel wisps move at different speeds across the lower limb.
+    for k in 0i32..5 {
+        let u = k.to_f64()
+        let x = 226.0 * std.f64.sin(duel_phase(t, 1.0) - 1.7 * u) + 80.0
+        let y = -278.0 + 35.0 * u + 9.0 * std.f64.cos(duel_phase(t, 2.0) + u)
+        let a = 0x64518d
+        oval(g, a, x, y, 311.0, 11.0 + 8.0 * hash(k, 188), 126)
+        oval(g, 0x7c7db4, x + 93.0, y - 10.0, 247.0, 9.0, 92)
+        oval(g, 0xf4bdce, x + 57.0, y - 19.0, 134.0, 4.0, 113)
+    }
+    restore(g, sky)
+}
+
+// Ragged skylines sit on successively darker, lower contours. One closed
+// polygon per ridge keeps the small peaks inexpensive even on ultrawides.
+priv fn duel_ridge(g: Brushwork, m: Motion, band: i32, ink: i32) needs { Art } {
+    let level = band.to_f64()
+    let pts: Vec<f64> = [-2520.0, 344.0]
+    for i in 0i32..241 {
+        let x = (i - 120).to_f64() * 20.0
+        let y = 100.0 + 82.0 * level - 118.0 * sat(std.f64.abs(x) / 740.0)
+              - 94.0 * std.f64.sin(x * 0.0081 + level * 1.83 + 0.47)
+              - 97.0 * noise(x * 0.011, 33.0 + level)
+              - 46.0 * hash(i, 141 + band)
+        pts.push(x + m.x * (11.0 + 8.0 * level))
+        pts.push(y + m.y * (7.0 + 4.0 * level))
+    }
+    pts.push(2520.0)
+    pts.push(344.0)
+    shape(g, ink, pts)
+}
+
+// Upturned ridge tiles, lit screens and the rings of the pagoda's finial.
+priv fn duel_temple(g: Brushwork, m: Motion) needs { Art } {
+    let tower = save(g)
+    translate(g, -680.0 + 21.0 * m.x, -162.0 + 12.0 * m.y)
+    let ink = 0x0c1022
+    line(g, ink, 11.0, 0.0, -164.0, 0.0, -44.0, 255)
+    oval(g, 0xe69e70, 0.0, -153.0, 7.0, 10.0, 247)
+    for i in 0i32..6 {
+        let u = i.to_f64()
+        oval(g, ink, 0.0, -131.0 + 13.0 * u, 9.0 + 2.5 * u, 4.8, 255)
+    }
+    shape(g, ink, [-85.0, 0.0, 85.0, 0.0, 115.0, 442.0, -115.0, 442.0])
+    for i in 0i32..4 {
+        let tier = save(g)
+        translate(g, 0.0, i.to_f64() * 83.0)
+        scale(g, 0.85 + i.to_f64() * 0.15, 1.0)
+        shape(g, ink, [-180.0, -29.0, -144.0, -12.0, -73.0, -22.0, -15.0, -63.0, 15.0, -63.0,
+            73.0, -22.0, 144.0, -12.0, 180.0, -29.0, 154.0, 4.0, 102.0, 19.0,
+            85.0, 54.0, -85.0, 54.0, -102.0, 19.0, -154.0, 4.0])
+        curve(g, 0xbdb0d7, 5.0, 16.0, -63.0, 113.0, 4.0, 147.0, -9.0, 177.0, -30.0, 205)
+        curve(g, 0xb35351, 8.0, -158.0, 0.0, -80.0, 15.0, 78.0, 15.0, 158.0, 0.0, 226)
+        for window in 0i32..6 {
+            let x = (window.to_f64() - 2.5) * 28.0
+            let bright = 0.76 + 0.20 * std.f64.sin(duel_phase(m.time, 16.0) + x + i.to_f64())
+            line(g, 0xe67c52, 17.0, x, 19.0, x, 39.0, (202.0 * bright).to_i32())
+            line(g, 0xffcd8f, 10.0, x, 19.0, x, 30.0, (232.0 * bright).to_i32())
+        }
+        restore(g, tier)
+    }
+    restore(g, tower)
+}
+
+priv fn duel_valley(g: Brushwork, m: Motion) needs { Art } {
+    let _ = Art.smooth(g.dc, 3)
+    duel_ridge(g, m, 0, 0x333665)
+    duel_ridge(g, m, 1, 0x1b2142)
+    let _ = Art.smooth(g.dc, 4)
+    duel_temple(g, m)
+    let _ = Art.smooth(g.dc, 3)
+    duel_ridge(g, m, 2, 0x0b1027)
+    // Lights in the distant streets, banked in little clusters.
+    for i in 0i32..34 {
+        let x = 2600.0 * (hash(i, 790) - 0.5)
+        let y = 160.0 + 30.0 * std.f64.sin(x * 0.012) + 37.0 * hash(892, i)
+        let a = 100.0 + 61.0 * std.f64.sin(i.to_f64() + duel_phase(m.time, 10.0))
+        oval(g, 0xffac6c, x + 26.0 * m.x, y + 14.0 * m.y, 5.0, 5.0, a.to_i32())
+    }
+    oval(g, 0x403a7d, 54.0 * std.f64.sin(duel_phase(m.time, 3.0)), 217.0, 622.0, 64.0, 68)
+    for i in 0i32..10 {
+        let k = i.to_f64() / 10.0
+        let y = 816.0 - k * 590.0
+        line(g, rgb(0.015 + k * 0.132, 0.022 + k * 0.146, 0.12 + k * 0.20), 61.0, -1500.0, y, 1500.0, y, 255)
+    }
+    for i in 0i32..7 {
+        let y = 883.0 + i.to_f64() * 71.0
+        line(g, 0x04071e, 72.0, -1500.0, y, 1500.0, y, 227 - i * 31)
+    }
+    let _ = Art.smooth(g.dc, 4)
+    for i in 0i32..49 {
+        let d = if i < 37 { hash(i, 677) } else { 0.9 + 0.69 * hash(i, 677) }
+        let phase = i.to_f64() + duel_phase(m.time, 8.0 + std.f64.round(d * 7.0))
+        let x = (hash(197, i) - 0.5) * (164.0 + 390.0 * d) + 47.0 * std.f64.sin(phase)
+        let y = 339.0 + d * 570.0 + 14.0 * std.f64.sin(phase + duel_phase(m.time, 4.0))
+        let a = (1.0 - 0.61 * d) * (64.0 + 47.0 * std.f64.sin(phase + 1.0))
+        oval(g, 0xffcfa0, x + 19.0 * m.x, y, 14.0 + 66.0 * hash(928, i), 4.0 + 4.0 * d, a.to_i32())
+    }
+}
+
+priv fn duel_bridge(g: Brushwork) needs { Art } {
+    let _ = Art.smooth(g.dc, 3)
+    let ink = 0x070716
+    // Tall arch reads through the edge of the frame on a portrait screen.
+    curve(g, ink, 94.0, -836.0, 808.0, -786.0, 229.0, 786.0, 229.0, 836.0, 808.0, 255)
+    curve(g, 0x514464, 10.0, -810.0, 812.0, -776.0, 280.0, 776.0, 280.0, 810.0, 812.0, 255)
+    for side in [-1.0f64, 1.0] {
+        let half = save(g)
+        scale(g, side, 1.0)
+        shape(g, ink, [461.0, 321.0, 2330.0, 321.0, 2330.0, 1170.0, 870.0, 1170.0,
+            718.0, 599.0, 590.0, 446.0, 327.0, 335.0])
+        for i in 0i32..4 {
+            let x = 253.0 + 114.0 * i.to_f64()
+            let y = 322.0 + x * x * 0.00049
+            line(g, ink, 42.0, x, 311.0, x, y, 255)
+            line(g, 0x604057, 6.0, x - 17.0, 332.0, x - 17.0, y - 12.0, 200)
+        }
+        restore(g, half)
+    }
+    line(g, ink, 50.0, -2330.0, 307.0, 2330.0, 307.0, 255)
+    line(g, 0x564169, 12.0, -2330.0, 291.0, 2330.0, 291.0, 255)
+    line(g, 0x875356, 7.0, -2330.0, 322.0, 2330.0, 322.0, 255)
+    line(g, 0x9c9bd4, 6.0, -1840.0, 285.0, 1840.0, 285.0, 255)
+    oval(g, 0xfbe4ca, 0.0, 286.0, 299.0, 5.0, 154)
+    for i in 0i32..35 {
+        let x = 76.0 * (i - 17).to_f64()
+        line(g, 0x3d2a43, 18.0, x, 296.0, x, 324.0, 235)
+        line(g, 0xdca772, 12.0, x, 298.0, x, 305.0, 190)
+    }
+    let _ = Art.smooth(g.dc, 4)
+}
+
+priv fn duel_lamp(g: Brushwork, m: Motion, x: f64, y: f64, size: f64) needs { Art } {
+    let suspension = save(g)
+    translate(g, x, y)
+    let t = m.time + 5.3 * size
+    rotate(g, 4.0 * std.f64.sin(duel_phase(t, 15.0)) + 2.0 * std.f64.sin(duel_phase(t, 29.0)) - 5.0 * m.x)
+    scale(g, size, size)
+    line(g, 0x120816, 7.0, 0.0, -5.0, 0.0, 206.0, 255)
+    let _ = Art.smooth(g.dc, 3)
+    glow(g, 0xff5331, 0.0, 99.0, 118.0, 142.0, (28.0 + 6.0 * std.f64.sin(duel_phase(t, 40.0))).to_i32())
+    let _ = Art.smooth(g.dc, 4)
+    oval(g, 0xe9392d, 0.0, 98.0, 35.0, 53.0, 255)
+    oval(g, 0xff933a, 0.0, 96.0, 27.0, 50.0, 255)
+    oval(g, 0xffdf8b, -7.0, 95.0, 16.0, 46.0, 246)
+    line(g, 0x371227, 13.0, -20.0, 49.0, 20.0, 49.0, 255)
+    line(g, 0x371227, 13.0, -20.0, 147.0, 20.0, 147.0, 255)
+    for i in 0i32..4 {
+        let v = i.to_f64() * 18.0 + 69.0
+        line(g, 0x801f26, 3.5, -27.0, v, 27.0, v, 156)
+    }
+    line(g, 0xc64446, 9.0, 0.0, 157.0, 0.0, 188.0, 255)
+    restore(g, suspension)
+}
+
+priv fn duel_bough(g: Brushwork, m: Motion) needs { Art } {
+    let trunk = save(g)
+    translate(g, 49.0 * m.x, 34.0 * m.y)
+    let ink = 0x100918
+    shape(g, ink, [2120.0, -1210.0, 2240.0, -631.0, 967.0, -316.0, 816.0, -309.0, 682.0, -344.0,
+        530.0, -326.0, 375.0, -367.0, 289.0, -352.0, 378.0, -385.0, 535.0, -361.0,
+        702.0, -404.0, 812.0, -382.0, 963.0, -421.0])
+    shape(g, ink, [879.0, -328.0, 765.0, -227.0, 590.0, -219.0, 491.0, -176.0, 581.0, -234.0,
+        741.0, -259.0, 816.0, -354.0])
+    shape(g, ink, [751.0, -377.0, 607.0, -465.0, 433.0, -477.0, 323.0, -532.0, 448.0, -493.0,
+        628.0, -493.0, 817.0, -366.0])
+    curve(g, ink, 11.0, 481.0, -347.0, 403.0, -328.0, 368.0, -275.0, 245.0, -276.0, 255)
+    curve(g, ink, 9.0, 366.0, -303.0, 352.0, -278.0, 373.0, -259.0, 299.0, -202.0, 255)
+    duel_lamp(g, m, 709.0, -244.0, 1.0)
+    duel_lamp(g, m, 518.0, -340.0, 0.62)
+    // Scatter light and shade across the ends of the flowering spurs.
+    for (x, y) in [(319.0f64, -364.0f64), (400.0, -381.0), (486.0, -357.0), (274.0, -282.0),
+                    (359.0, -292.0), (318.0, -230.0), (569.0, -226.0), (643.0, -244.0),
+                    (758.0, -247.0), (806.0, -301.0), (685.0, -397.0), (558.0, -469.0),
+                    (468.0, -481.0), (343.0, -526.0), (934.0, -334.0), (1021.0, -412.0)] {
+        let seed = x.to_i32()
+        let breeze = 5.0 * std.f64.sin(duel_phase(m.time, 16.0) + x * 0.018)
+        oval(g, 0x50203f, x, y, 38.0, 20.0, 255)
+        for i in 0i32..10 {
+            let u = (hash(seed, i) - 0.5) * 101.0
+            let v = (hash(i, seed) - 0.5) * 67.0
+            let rad = 5.0 + 10.0 * hash(i, seed + 50)
+            let c = if i < 4 { 0x853457 } else if i < 8 { 0xd75276 } else { 0xffb2af }
+            let skew = 0.4 * rad * std.f64.sin(i.to_f64() + 0.3 * breeze)
+            let py = y + v + breeze
+            line(g, c, 1.31 * rad, x + u - rad, py - skew, x + u + rad, py + skew, 227)
+        }
+    }
+    restore(g, trunk)
+}
+
+priv fn duel_scenery(g: Brushwork, m: Motion) needs { Art } {
+    duel_sky(g, m)
+    duel_valley(g, m)
+    duel_bough(g, m)
+    duel_bridge(g)
+}

@@ -41,8 +41,8 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     request_item(mut app, lib, -1)
     received(mut app, mut lib, Loaded { path: file.clone(), image, recipe: .None })
     capture_editor("create.bgra", mut app, lib, mut view, studio, images, mut jobs)?
-    let icon = centre(action_rect(app,78,25))
-    if hit(app,icon.x,icon.y,25) != 78 { return false }
+    let icon = centre(action_rect(app,78,PUBLIC_SCENES))
+    if hit(app,icon.x,icon.y,PUBLIC_SCENES) != 78 { return false }
     fx_open(mut app)
     if !app.fxui.open { return false }
     for page in 0i32..4 {
@@ -85,7 +85,7 @@ priv fn probe_media(file: str, mut app: Studio, mut lib: Library, mut view: View
     let serialized = encode(app.state)
     serialized.push(creation_line(app.edit.items[0]))
     let saved = editor(serialized)
-    if decode(serialized, 25) != app.state || saved.items.len() != 1 || saved.items[0].opts != recipe { return false }
+    if decode(serialized, PUBLIC_SCENES) != app.state || saved.items.len() != 1 || saved.items[0].opts != recipe { return false }
     let pw = jobs[0].frame.grid.width
     let ph = jobs[0].frame.grid.height
     let proof = frame(lib,pw,ph,cell(pw,ph,65))

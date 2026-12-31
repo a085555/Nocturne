@@ -318,6 +318,7 @@ priv fn region_name(o: Options, k: i32) -> str {
     if k == 1 { return "All" }
     if k == 2 { return "Rest" }
     if o.scene == 0 { return "Iris" }
+    if o.scene == DUEL { return "Ice" }
     if o.scene == CREATED { return if o.sample < 0 { "Auto" } else { "Sample" } }
     "Accent"
 }
@@ -461,5 +462,5 @@ test "hex, RGB, favourites and scope survive a restart" {
     s.draft.target_area = 2
     save_colour(mut s, 0x654321)
     save_colour(mut s, 0)
-    assert decode(encode(s), 25) == s
+    assert decode(encode(s), PUBLIC_SCENES) == s
 }

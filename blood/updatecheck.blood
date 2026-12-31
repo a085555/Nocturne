@@ -32,7 +32,7 @@ priv fn profile_probe(source: str) -> bool needs { Storage, Clock, Art, MediaIO,
     let copy = load_media(other.items[0].path)
     if copy.width != image.width || copy.height != image.height || copy.pixels != image.pixels { return false }
     let clean = encode(initial())
-    if !restore_profile(path,clean,"backup")? || decode(profile_text(path),25) != state { return false }
+    if !restore_profile(path,clean,"backup")? || decode(profile_text(path),PUBLIC_SCENES) != state { return false }
     if !restore_profile(path,backup,"undo")? || profile_text(path) != clean { return false }
     std.sys.Fs.write_atomic("$path.before.ini",data)?
     std.sys.Fs.write_atomic("$exe.install.exe","unrelated file")?
@@ -52,7 +52,7 @@ priv fn update_controls(mut app: Studio,lib: Library) -> bool needs { Win, Login
     let actions = [500i32,514,514,502,503,509,500,523,540,523,541,525]
     for id in actions {
         let p = centre(hub_rect(app,id))
-        if hit(app,p.x,p.y,25) != id { return false }
+        if hit(app,p.x,p.y,PUBLIC_SCENES) != id { return false }
         let at = p.x.to_u64() | (p.y.to_u64()<<16)
         let _ = Win.post(app.hwnd,513,1,at)
         let _ = Win.post(app.hwnd,514,0,at)
@@ -79,12 +79,12 @@ test "settings hit targets stay inside the studio and respect modal confirmation
         app.hub.backup = true
         for id in [501i32,502,503,509,510,511,512,513,514,515,520,521,524] {
             let p = centre(hub_rect(app,id))
-            assert hit(app,p.x,p.y,25) == id
+            assert hit(app,p.x,p.y,PUBLIC_SCENES) == id
         }
         hub_action(mut app,502)
         hub_action(mut app,531)
         assert app.hub.request == 0 && app.ui.focus == 540
-        assert hit(app,20,20,25) == 0
+        assert hit(app,20,20,PUBLIC_SCENES) == 0
         hub_keyboard(mut app,27,false)
         assert app.hub.confirm == 0 && app.hub.page == 2
         hub_keyboard(mut app,27,false)
@@ -113,10 +113,10 @@ test "restart confirmation locks repeated clicks and stays visible after relaunc
     hub_action(mut app,523)
     assert app.hub.confirm == 523 && app.hub.request == 0
     let p = centre(hub_rect(app,541))
-    assert hit(app,p.x,p.y,25) == 541
+    assert hit(app,p.x,p.y,PUBLIC_SCENES) == 541
     hub_action(mut app,541)
     assert app.hub.preparing && app.hub.request == 523
-    assert hit(app,p.x,p.y,25) == 0
+    assert hit(app,p.x,p.y,PUBLIC_SCENES) == 0
     hub_action(mut app,520)
     assert app.hub.request == 523
     report_restart(mut app.hub,true,"Installed")

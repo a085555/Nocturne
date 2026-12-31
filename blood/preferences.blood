@@ -59,7 +59,7 @@ priv fn hub_hit(app: Studio,x: i32,y: i32) -> i32 {
     for id in 501i32..561 { if in_box(hub_rect(app,id),x,y) { return id } }
     if app.hub.page == 4 || app.hub.page == 5 {
         let b = hub_body(app)
-        for id in 600i32..686 { if in_box(play_rect(app,id,b),x,y) { return id } }
+        for id in 600i32..700 { if in_box(play_rect(app,id,b),x,y) { return id } }
     }
     0
 }
@@ -127,7 +127,7 @@ priv fn hub_keyboard(mut app: Studio,code: u64,back: bool) {
         let ids: Vec<i32> = []
         for id in 501i32..561 { if hub_rect(app,id).w > 0 { ids.push(id) } }
         if app.hub.page == 4 || app.hub.page == 5 {
-            for id in 600i32..686 { if hub_rect(app,id).w > 0 { ids.push(id) } }
+            for id in 600i32..700 { if hub_rect(app,id).w > 0 { ids.push(id) } }
         }
         app.ui.focus = pop_next(ids,app.ui.focus,back || code == 38)
         app.dirty = true

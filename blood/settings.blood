@@ -27,8 +27,8 @@ priv fn number(v: str, fallback: i32, lo: i32, hi: i32) -> i32 {
 }
 priv fn option(mut o: Options, key: str, v: str, scenes: i32) {
     if key == "Scene" {
-        let k = number(v, 0, 0, scenes)
-        o.scene = if v == "26" { CREATED } else if k < scenes { k } else { 0 }
+        let id = read_scene(v)
+        o.scene = if id == CREATED || (id >= 0 && id < scenes) { id } else { 0 }
     } else if key == "Palette" { o.palette = number(v, 0, 0, 7) }
     else if key == "RGB" { o.custom = number(v, 0xff304c, 0, 16777215) }
     else if key == "Region" { o.target_area = number(v, 0, 0, 2) }
@@ -71,7 +71,7 @@ priv fn decode(data: str, scenes: i32) -> Settings {
 }
 
 priv fn lines(o: Options, p: str) -> str {
-    let text = "${p}Scene=${o.scene}\n${p}Palette=${o.palette}\n${p}Size=${o.size}\n${p}Speed=${o.speed}\n"
+    let text = "${p}Scene=${saved_scene(o.scene)}\n${p}Palette=${o.palette}\n${p}Size=${o.size}\n${p}Speed=${o.speed}\n"
     text.push("${p}RGB=${o.custom}\n${p}Region=${o.target_area}\n${p}Media=${o.media}\n${p}Effect=${o.effect}\n")
     text.push("${p}Still=${o.still}\n${p}Crop=${crop_line(o.crop)}\n")
     text.push("${p}Effects=${effects_line(o.fx)}\n")
@@ -128,4 +128,22 @@ test "unknown scenes and extreme settings stay in bounds" {
     assert s.draft.size == 40
     assert s.draft.scene == 0
     assert s.draft.speed == 200
+}
+
+test "Moonlit Duel keeps Personal and creation IDs stable on disk" {
+    let old = "Format=3\nScene=26\nMedia=45\nResume=True\nApplied.Scene=25\n"
+    let legacy = decode(old, PUBLIC_SCENES + 1)
+    assert legacy.draft.scene == CREATED && legacy.draft.media == 45
+    assert legacy.applied.scene == PERSONAL && decode(old, PUBLIC_SCENES).applied.scene == 0
+    assert decode("Scene=15\n", PUBLIC_SCENES + 1).draft.scene == PERSONAL
+    assert saved_scene(CREATED) == 26 && saved_scene(PERSONAL) == 25 && saved_scene(DUEL) == 27
+    for i in 0i32..PUBLIC_SCENES {
+        let s = initial()
+        s.resume = true
+        s.draft.scene = i
+        s.applied.scene = i
+        if i != DUEL { assert saved_scene(i) == i }
+        assert decode(encode(s), PUBLIC_SCENES) == s
+    }
+    assert read_scene("28") == -1 && read_scene("invalid") == -1
 }

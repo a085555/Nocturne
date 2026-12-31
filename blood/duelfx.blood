@@ -1,0 +1,149 @@
+namespace nocturne
+
+// Petals wrap above and below the illustrated area, never in the fight.
+priv fn plum_blizzard(g: Brushwork, m: Motion) needs { Art } {
+    let t = m.time
+    for i in 0i32..103 {
+        let z = hash(i, 521)
+        let u = frac((t + m.y * 0.48) * (3.0 + std.f64.round(z * 3.0)) / DUEL_ROUND + hash(i, 977))
+        let phase = i.to_f64() + duel_phase(t, 12.0 + std.f64.round(z * 10.0))
+        let x = 711.0 + (hash(i, 297) - 0.5) * 2190.0 - u * 1700.0 +
+            124.0 * std.f64.sin(phase) + m.x * (72.0 + z * 212.0)
+        let y = -720.0 + u * 1430.0 + 26.0 * std.f64.cos(phase)
+        let dx = (4.0 + z * 11.0) * std.f64.cos(phase + duel_phase(t, 11.0))
+        let dy = 7.0 * std.f64.sin(phase + duel_phase(t, 11.0))
+        let alpha = (225.0 * ease(u * 9.0) * ease((1.0 - u) * 3.5)).to_i32()
+        line(g, if z > 0.7 { 0xffc4c5 } else { 0xf47799 }, 3.0 + z * 4.8, x, y, x + dx - 13.0 * m.activity, y + dy, alpha)
+    }
+}
+
+priv fn steel_flash(g: Brushwork, p: Joint, age: f64, intensity: f64, seed: i32) needs { Art } {
+    if age < 0.0 || age >= 0.56 { return }
+    let flash = square(sat(1.0 - age / 0.22)) * intensity
+    if flash > 0.01 {
+        glow(g, 0xff8142, p.x, p.y, 106.0 * flash, 99.0 * flash, 48)
+        oval(g, 0xffdf9e, p.x, p.y, 158.0 * flash, 5.0 * flash, 215)
+        ink_star(g, p.x, p.y, 69.0 * flash, 0xfffeed)
+    }
+    if intensity >= 0.95 && age < 0.38 {
+        // Two interrupted expanding arcs. Ease out as they clear the blades.
+        let q = age / 0.38
+        let r = (1.0 - square(1.0 - q)) * 142.0 * intensity
+        let ring = save(g)
+        translate(g, p.x, p.y)
+        rotate(g, seed.to_f64() + 111.0 * q)
+        for side in 0i32..2 {
+            rotate(g, 180.0)
+            let col = if side == 0 { 0xffad66 } else { 0x94fcff }
+            curve(g, col, 9.0 - 5.0 * q, -r, 0.0, -r, -r * 0.73, -r * 0.28, -1.17 * r,
+                0.52 * r, -0.82 * r, (226.0 * square(1.0 - q)).to_i32())
+        }
+        restore(g, ring)
+    }
+    for i in 0i32..29 {
+        let angle = i.to_f64() * 2.39996 + hash(i, seed) * 0.3
+        let u = age / (0.21 + 0.35 * hash(seed, i + 144))
+        if u >= 1.0 { continue }
+        let speed = intensity * (195.0 + hash(seed, i) * 483.0)
+        let dx = speed * std.f64.cos(angle)
+        let dy = speed * std.f64.sin(angle) - 78.0
+        let x = p.x + age * dx
+        let y = p.y + age * (dy + 566.0 * age)
+        let length = (0.011 + 0.051 * square(1.0 - u))
+        let alpha = (255.0 * sat(1.5 - 1.5 * u)).to_i32()
+        line(g, if i % 3 == 0 { 0xff8834 } else { 0xffed97 }, 6.5 - 3.0 * u,
+            x, y, x + dx * length, y + (dy + 1132.0 * age) * length, alpha)
+    }
+}
+
+// Follow the old tip, so bright fragments peel off along the same arc as
+// the sword. Blue sheds splinters. Red leaves a trail of rising embers.
+priv fn blade_cinders(g: Brushwork, p: Joint, first: bool, j: i32, t: f64, speed: f64) needs { Art } {
+    let phase = j.to_f64() * 2.39996 + (if first { 0.0 } else { 1.7 })
+    let age = frac(t * 148.0 / DUEL_ROUND + 0.29 * j.to_f64())
+    let gain = std.f64.sin(age * 3.141592653589793) * speed
+    let x = p.x + (14.0 + 45.0 * age) * std.f64.cos(phase)
+    let y = p.y + (19.0 + 37.0 * age) * std.f64.sin(phase)
+    if first {
+        line(g, 0x7cffff, 7.0, x, y, x + 18.0 * std.f64.cos(phase), y + 18.0 * std.f64.sin(phase), (255.0 * gain).to_i32())
+    } else {
+        oval(g, 0xff5a25, x, y - 45.0 * age, 11.0 * gain, 13.0 * gain, 204)
+        oval(g, 0xffdf72, x, y - 45.0 * age, 6.0 * gain, 7.0 * gain, 251)
+    }
+}
+
+priv fn throwing_star(g: Brushwork, keys: [DuelBeat], cycle: f64, t: f64, start: f64, finish: f64, first: bool) needs { Art } {
+    if t < start || t > finish + 0.57 { return }
+    let src = ninja_at(keys, cycle + start, first)
+    let dst = ninja_at(keys, cycle + finish, !first)
+    let point = between(dst.grip, dst.end, 0.58)
+    let q = (t - start) / (finish - start)
+    let p = between(src.fist, point, sat(q))
+    let dt = t - finish
+    let dir = src.facing_x
+    let c = silk(first)
+    if dt > 0.0 {
+        steel_flash(g, point, dt, 0.78, 655)
+        p.x -= dir * dt * 754.0
+        p.y -= dt * (1410.0 - dt * 408.0)
+    } else {
+        p.y -= 127.0 * q * (1.0 - q)
+    }
+    let state = save(g)
+    translate(g, p.x, p.y)
+    let fade = 1.0 - ease((dt - 0.25) / 0.31)
+    scale(g, fade, fade)
+    let x = if dt > 0.0 { 91.0 } else { -129.0 }
+    let y = if dt > 0.0 { 121.0 } else { 28.0 * (1.0 - 2.0 * q) }
+    line(g, c.dye, 15.0, 0.0, 0.0, x * dir, y, 140)
+    line(g, c.edge, 5.0, 0.0, 0.0, x * 0.71 * dir, y * 0.71, 233)
+    rotate(g, dir * t * 1340.0)
+    oval(g, c.dye, 0.0, 0.0, 43.0, 43.0, 96)
+    for k in 0i32..4 {
+        rotate(g, 90.0)
+        shape(g, if k % 2 == 0 { c.edge } else { c.light }, [-18.0, 3.0, -8.0, -18.0, 18.0, -39.0, 11.0, -11.0, 18.0, 7.0])
+    }
+    oval(g, 0x101227, 0.0, 0.0, 9.0, 9.0, 255)
+    restore(g, state)
+}
+
+priv fn roof_dust(g: Brushwork, x: f64, age: f64, hue: i32) needs { Art } {
+    let u = age / 0.51
+    if u < 0.0 || u >= 1.0 { return }
+    let alpha = (205.0 * square(1.0 - u)).to_i32()
+    oval(g, hue, x, 285.0, 116.0 + u * 221.0, 9.0, alpha)
+    for k in 0i32..21 {
+        let d = (if k % 2 == 0 { 1.0 } else { -1.0 }) * (64.0 + hash(k, 113) * 164.0)
+        let px = x + d * (0.49 + u)
+        let py = 277.0 - (u - u * u) * 194.0 * hash(k, 669)
+        line(g, if k % 3 == 0 { 0xffc6bc } else { hue }, 6.0, px, py, px + d * 0.099, py - 4.0, alpha)
+    }
+}
+
+priv fn duel_impacts(g: Brushwork, keys: [DuelBeat], clock: f64) needs { Art } {
+    let cycle = std.f64.floor(clock / DUEL_ROUND) * DUEL_ROUND
+    let t = clock - cycle
+    for k in keys {
+        let age = t - k.at
+        if age < 0.0 { break }
+        if age >= 0.56 { continue }
+        let hit = k.at + cycle
+        if k.clash > 0.0 {
+            let p = blade_contact(ninja_at(keys, hit, true), ninja_at(keys, hit, false))
+            steel_flash(g, p, age, k.clash, (k.at * 100.0).to_i32())
+        }
+        if k.first is .Heel || k.second is .Heel {
+            let foot = ninja_at(keys, hit, k.first is .Heel)
+            steel_flash(g, foot.front, age, 0.63, 52)
+        }
+        for first in [true, false] {
+            if leap_height(k.at, first) == 0.0 && leap_height(k.at - 0.02, first) > 0.0 {
+                roof_dust(g, if first { k.left } else { k.right }, age, silk(first).dye)
+            }
+        }
+    }
+    throwing_star(g, keys, cycle, t, 10.25, 10.72, false)
+    throwing_star(g, keys, cycle, t, 24.37, 24.92, true)
+    throwing_star(g, keys, cycle, t, 39.28, 39.58, false)
+    throwing_star(g, keys, cycle, t, 40.12, 40.45, false)
+}

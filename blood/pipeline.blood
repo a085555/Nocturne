@@ -34,6 +34,13 @@ priv fn render_job(mut slot: Job, lib: Library) needs { Art } {
 priv fn render_live(mut slot: Job, lib: Library) needs { Art, std.tasks.Tasks } {
     if !slot.render { return }
     let o = slot.choice
+    if o.scene == DUEL {
+        fit_artwork(mut slot.frame, o, 1.0)
+        live_duel(mut slot.frame.pixels, slot.frame.grid, slot.gaze)
+        slot.cached = -1
+        slot.ready = true
+        return
+    }
     if o.scene == CREATED && o.crop.style >= 0 {
         for entry in lib.imports {
             if entry.id != o.media { continue }
@@ -114,7 +121,7 @@ priv fn plan_surface(mut slot: Job, mut gaze: Motion, lib: Library, o: Options, 
     if !fresh && !changed && paused && !repaint { return false }
     if changed && (!slot.ready || slot.choice.scene != o.scene || slot.choice.media != o.media) {
         gaze = motion()
-        if o.scene == CREATED { gaze.time = 0.0 }
+        if o.scene == CREATED || o.scene == DUEL { gaze.time = 0.0 }
         if o.scene == PERSONAL { gaze.time = 0.08 }
     }
     if !paused {

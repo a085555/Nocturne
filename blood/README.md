@@ -1,6 +1,6 @@
 # Nocturne for Windows x64
 
-Blood is the default edition of Nocturne. [Download the Windows executable](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe). It includes 25 public scenes, a live gallery, a local ASCII creator, custom colours, cursor interaction, per-display fitting, full-screen preview and a tray menu. The renderer, Windows integration, UI and resource packer are Blood code. The skull geometry and icon are prebuilt artwork shared with the classic app.
+Blood is the default edition of Nocturne. [Download the Windows executable](https://github.com/a085555/Nocturne/releases/latest/download/Nocturne-Blood.exe). It includes 26 public scenes, a live gallery, a local ASCII creator, custom colours, cursor interaction, per-display fitting, full-screen preview and a tray menu. The renderer, Windows integration, UI and resource packer are Blood code. The skull geometry and icon are prebuilt artwork shared with the classic app.
 
 ## Run
 
@@ -69,7 +69,7 @@ Run these modes from a scratch folder using `Start-Process -Wait -PassThru` and 
 
 | Mode | What it checks |
 | --- | --- |
-| `--verify` | Parallel and serial image agreement, preview scaling at three sizes, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
+| `--verify` | Parallel and serial image agreement, Moonlit Duel pixel comparisons one minute apart, preview scaling at three sizes, motion, non-empty output, screen proportions and detail limits. Writes `screen-checks.txt`. |
 | `--smoke` | Checks native input, toolbar, gallery, inspector, keyboard traversal, monitor selection and the creator. Writes `smoke.txt`, a 1232 × 844 `studio.bgra` and five offscreen workspace captures at 100%, 125%, 150%, 175% and 200%. Physical sizes are in the log. |
 | `--smoke "image-or-animation"` | Adds a local fixture, checks iris isolation, playback, cursor response at a fixed timestamp and saved recipes. Captures the editor and removal prompt, PNG exports, animation samples and render timings. Use an empty scratch folder. |
 | `--outputs` | Measures a moving cursor across three simultaneous render jobs, including preview resampling. Writes `outputs.csv`. |

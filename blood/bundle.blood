@@ -118,7 +118,7 @@ priv fn parcel_options(text: str) -> Option<Options> {
     for line in text.lines() {
         let pair = line.split("=")
         if pair.len() != 2 { return .None }
-        option(mut o, pair[0], pair[1], 25)
+        option(mut o, pair[0], pair[1], PUBLIC_SCENES)
     }
     // Require canonical output so duplicate/unknown keys, private scenes,
     // nonlocal IDs and out-of-range values cannot be silently substituted.
@@ -284,6 +284,10 @@ test "public package is independent of local displays, library IDs and startup s
     assert parcel_options(text.replace("Display=0", "Display=1")).is_none()
     o.scene = PERSONAL
     assert bundle_bytes(o, [], empty_media()).is_empty()
+    o.scene = DUEL
+    let .Some(duel) = parse_bundle(bundle_bytes(o, [], empty_media())) else { assert false
+        return }
+    assert duel.options == portable_options(o) && duel.image.pixels.is_empty()
 }
 
 test "portable artwork preserves frame timing, alpha, crop and brush strokes" {
